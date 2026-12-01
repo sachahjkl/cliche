@@ -9,7 +9,6 @@ package cliche
 import "core:fmt"
 import "core:math"
 import host "gt:host"
-import lucide "gt:lucide"
 import "gt:platform"
 import "gt:ui"
 
@@ -23,7 +22,7 @@ window_title_bar :: proc(h: ^host.Host, title: string, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(math.round(ui.dense(em * TITLE_BAR_EM)))})
 	if ui.title_bar("###titlebar") {
 		ui.space(ui.SPACE_2)
-		ui.icon(lucide.SCAN, math.round(em * 1.5), ui.color("accent"))
+		ui.logo("logo", math.round(em * 1.5))
 		ui.space(ui.ICON_GAP)
 		// (a text that is not clickable moves the window too)
 		ui.next({width = ui.text_size(), height = ui.pct(1)})

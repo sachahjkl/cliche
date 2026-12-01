@@ -342,6 +342,8 @@ app_windows_close :: proc(app: ^App) {
 // (prefs_page.standard_watch). The renderer and the fonts are every window's: each watch gives them the same values.
 app_standard_follow :: proc(app: ^App, h: ^host.Host) {
 	ui.keymap_use(&h.state, &app.keymap)
+	// (the title bar and the About modal draw it; three sizes cover the em sizes the settings allow)
+	ui.set_logo(&h.state, {ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
 	w := new(prefs_page.Standard_Watch)
 	prefs_page.standard_watch(w, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
 	append(&app.standards, w)

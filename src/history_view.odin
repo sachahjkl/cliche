@@ -31,7 +31,6 @@ import "gt:platform"
 import prefs_page "gt:prefs_page"
 import crash_bar "gt:crash_bar"
 import "gt:render"
-import setup "gt:setup"
 import timefmt "gt:timefmt"
 import "gt:ui"
 import i18n "gt:i18n"
@@ -168,7 +167,6 @@ History_Window :: struct {
 	workflow_mode: Workflow_Mode,   // workflow_view.odin
 	delete_ids:  [dynamic]u64,    // the files the question HISTORY_DELETE_VIEW asks about
 	about_open:  bool,            // the About modal (about.odin)
-	about_logo:  Maybe(setup.Logo),
 	setup_due:   bool,            // the setup's view opens at the next build (asked outside one: cliche --setup)
 	status:      string,          // what the last action did, under the view (owned)
 }
@@ -377,7 +375,6 @@ history_window_open :: proc(app: ^App, headless: bool) -> bool {
 	// (the setup's "By" line, in its modal and on the settings' Installation page: a texture of this window's renderer,
 	// made before the offer opens the modal; install_end frees it)
 	_ = prefs_page.install_vendor_mark(&app.install, &app.shared.r, #load("../assets/froment-software-64.png"))
-	if logo, ok := setup.logo_make(&app.shared.r, ICON_PNGS[3].png); ok { hw.about_logo = logo }
 	// (the install read on a task, once the main window is there to show its dialog: offered on Windows; never to a
 	// window of the screenshots. The worker's reading at the start (updates_installed) may have said `known` already: the
 	// offer still runs, once, as this window opens once)
@@ -512,7 +509,6 @@ history_after_frame :: proc(app: ^App) {
 // host_close.
 history_window_free :: proc(app: ^App) {
 	hw := &app.history_window
-	setup.logo_destroy(&app.shared.r, &hw.about_logo)
 	history_textures_drop(app)
 	delete(hw.thumbs)
 	ui.palette_destroy(&hw.palette)   // (its usage memory written)

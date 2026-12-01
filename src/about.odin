@@ -7,7 +7,6 @@ package cliche
 import "core:fmt"
 import "core:strings"
 import i18n "gt:i18n"
-import lucide "gt:lucide"
 import prefs_page "gt:prefs_page"
 import "gt:render"
 import "gt:ui"
@@ -50,20 +49,14 @@ about_diagnostics :: proc(app: ^App, allocator := context.temp_allocator) -> str
 
 // Metadata for ui.about_modal; `links` lives on the caller's stack for the build.
 about_info :: proc(app: ^App, links: ^[1]ui.About_Link) -> ui.About_Info {
-	hw := &app.history_window
 	links^ = {
 		{label = i18n.tr("Repository"), url = ABOUT_REPOSITORY_URL},
 	}
-	logo_tex: render.Texture
-	if l, ok := hw.about_logo.?; ok { logo_tex = l.texture }
 	return {
 		name         = APP_TITLE,
 		version      = APP_VERSION,
 		licence      = "MIT",
 		copyright    = "© 2026 Froment Software",
-		logo         = logo_tex,
-		icon         = lucide.SCAN,
-		icon_font    = hw.icons,
 		on_whats_new = proc(user: rawptr) { about_whats_new((^App)(user)) },
 		website_url  = ABOUT_WEBSITE_URL,
 		releases_url = ABOUT_RELEASES_URL,
