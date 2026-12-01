@@ -3,6 +3,14 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.31.0] - 2026-12-01 12:51
+
+### Added
+- **Binary cache for `nix run`**: `nix run github:sachahjkl/cliche` downloads the built program from https://cache.froment.software instead of building it.
+
+### Changed
+- **Paper Mono for monospaced text, and lighter rendering**: the recording timer and code fields use Paper Mono. Settings › Appearance › Text can change this font and its OpenType features. Drawing uses less GPU work.
+
 ## [0.30.1] - 2026-11-28 15:42
 
 ### Added
@@ -463,6 +471,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.31.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.31.0
 [0.30.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.30.1
 [0.30.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.30.0
 [0.29.7]: https://github.com/sachahjkl/cliche/releases/tag/v0.29.7
