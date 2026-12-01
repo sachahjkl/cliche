@@ -3,6 +3,11 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.32.0] - 2026-12-01 13:28
+
+### Changed
+- **The Cliche logo in the title bar and About box**: the windows show the program's logo instead of a generic icon. Buttons and pills are spaced more evenly. The file chooser opens smb:// and sftp:// addresses typed in its path bar, and zoom goes from x0.25 to x8.
+
 ## [0.31.0] - 2026-12-01 12:51
 
 ### Added
@@ -471,6 +476,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.32.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.32.0
 [0.31.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.31.0
 [0.30.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.30.1
 [0.30.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.30.0
