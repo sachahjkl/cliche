@@ -161,6 +161,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           mv dist/notes.md notes.md
           if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
