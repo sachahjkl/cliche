@@ -37,6 +37,15 @@ prepare_windows_warp :: proc(p: toolbox.Project) -> bool {
 	}
 }
 
+// `prepare`: builds the native library and Windows runtime assets so CI can cache them before tests.
+run_prepare :: proc(args: []string) -> cli.Exit {
+	if len(args) > 0 { fmt.eprintln("clichetool prepare"); return .Usage }
+	p := project()
+	if !toolbox.build_native(p) { return .Failed }
+	if !prepare_windows_warp(p) { return .Failed }
+	return .Done
+}
+
 // The settings' pages, the editor, the history and the workflows, drawn offscreen by a build of the program with
 // CLICHE_SHOTS (src/shots.odin): no window opens.
 run_shots :: proc(args: []string) -> cli.Exit {

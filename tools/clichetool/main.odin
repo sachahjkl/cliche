@@ -73,7 +73,9 @@ main :: proc() {
 	l := toolbox.licence_commands(LICENCE_TOOL)
 	b := toolbox.build_commands(build_options())
 	toolbox.tool_main("clichetool", {
-		b[0], b[1], b[2],
+		b[0],
+		{name = "prepare", usage = ": builds the native library and Windows runtime assets (for CI caching)", run = run_prepare},
+		b[1], b[2],
 		{name = "shots", usage = "[folder [window...]]: (window: settings, editor, history, workflows, record, or motion: the Workflows mode frame by frame) the windows drawn offscreen, as PNG files (default build/shots)", run = run_shots},
 		toolbox.logo_command(logo()),
 		tk_changelog.command(p),

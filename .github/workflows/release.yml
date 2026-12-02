@@ -1,10 +1,8 @@
 name: Release
 
-# A version tag vX.Y.Z (clichetool ship makes it) builds cliche and publishes it: the Linux and the Windows archives, each
-# with its SHA-256, the programs alone and their update manifests signed by the secret UPDATE_SIGNING_KEY (what installed
-# copies update themselves from), on a GitHub release whose notes are the changelog's section of that version. The Linux job makes the
-# release as a draft; the Windows job adds its files and publishes it. The tag must be APP_VERSION's (clichetool package
-# checks).
+# A version tag vX.Y.Z (clichetool ship makes it) builds cliche for Linux and Windows in parallel, keeping fat LTO
+# and codegen-units = 1 for shipping binaries, then publishes both archives, SHA-256 sums, standalone binaries, and
+# signed update manifests in one GitHub release. The tag must match APP_VERSION (clichetool package checks).
 on:
   push:
     tags: ['v*']
@@ -13,45 +11,65 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  release-linux:
+    name: Linux x64
     runs-on: ubuntu-24.04
     container: debian:bookworm
     timeout-minutes: 40
     steps:
-      # Debian 12 (bookworm): its glibc 2.36, the oldest a Linux build then needs. First: checkout needs git for the
-      # submodules.
+      # Debian 12 (bookworm): glibc 2.36 is the oldest a shipped Linux binary then requires.
       - name: Debian's packages
-        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates curl jq xz-utils zstd unzip clang lld binutils libfontconfig-dev libfreetype-dev libvulkan1 mesa-vulkan-drivers gh >/dev/null
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates curl jq xz-utils zstd unzip clang lld binutils libfontconfig-dev libfreetype-dev libvulkan1 mesa-vulkan-drivers >/dev/null
 
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      # (the container's root does not own the runner's checkout: git, and gh through it, refuse it otherwise)
+      # (the container's root does not own the runner's checkout: git refuses it otherwise)
       - name: The checkout trusted
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: ./.github/actions/setup-odin-linux
-      - name: Build and test
+
+      - name: Restore native library cache (release fat LTO)
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ext/gui_toolkit/build/native/libgt_native.a
+            ext/gui_toolkit/build/native/STAMP
+          key: native-release-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+
+      - name: Build clichetool and native library
         run: |
           mkdir -p build
           odin build tools/clichetool -collection:gt=ext/gui_toolkit/src -out:build/clichetool -vet
-          build/clichetool check
-      - name: Package
+          build/clichetool prepare
+
+      - name: Save native library cache (release fat LTO)
+        if: always() && steps.native-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/native/STAMP') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ext/gui_toolkit/build/native/libgt_native.a
+            ext/gui_toolkit/build/native/STAMP
+          key: native-release-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+
+      - name: Check and package
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: build/clichetool package ${{ github.ref_name }}
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
+          build/clichetool check
+          build/clichetool package ${{ github.ref_name }}
           build/clichetool notes ${{ github.ref_name }} > build/notes.md
-          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            gh release upload "${{ github.ref_name }}" build/dist/* --clobber
-          else
-            gh release create "${{ github.ref_name }}" build/dist/* --draft --title "cliche ${GITHUB_REF_NAME#v}" --notes-file build/notes.md
-          fi
 
-  windows:
-    needs: release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: |
+            build/dist/*
+            build/notes.md
+
+  release-windows:
+    name: Windows x64
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -59,25 +77,91 @@ jobs:
         with:
           submodules: recursive
       - uses: ./ext/gui_toolkit/.github/actions/setup-odin
-      - name: Build, test, package
+
+      - name: Restore native library cache (release fat LTO)
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ext/gui_toolkit/build/native/gt_native.lib
+            ext/gui_toolkit/build/native/STAMP
+          key: native-release-windows-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+
+      - name: Restore Direct3D 12 runtime cache
+        id: d3d12-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+
+      - name: Build clichetool and native library
         shell: pwsh
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
           odin build tools/clichetool -collection:gt=ext/gui_toolkit/src -out:build/clichetool.exe -vet
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build/clichetool.exe prepare
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Save native library cache (release fat LTO)
+        if: always() && steps.native-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/native/STAMP') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ext/gui_toolkit/build/native/gt_native.lib
+            ext/gui_toolkit/build/native/STAMP
+          key: native-release-windows-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+
+      - name: Save Direct3D 12 runtime cache
+        if: always() && steps.d3d12-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/D3D12/D3D12Core.dll.zlib') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+
+      - name: Check and package
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
           build/clichetool.exe check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/clichetool.exe package ${{ github.ref_name }}
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: build/dist/*
+
+  publish:
+    name: Publish GitHub release
+    needs: [release-linux, release-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-linux
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-windows
+          path: dist
       - name: Publish
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${{ github.ref_name }}" (Get-ChildItem build/dist/*).FullName --clobber
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # (public once both systems' files are there)
-          gh release edit "${{ github.ref_name }}" --draft=false --latest
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          mv dist/notes.md notes.md
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release upload "${{ github.ref_name }}" dist/* --clobber
+            gh release edit "${{ github.ref_name }}" --draft=false --latest --notes-file notes.md
+          else
+            gh release create "${{ github.ref_name }}" dist/* --title "cliche ${GITHUB_REF_NAME#v}" --notes-file notes.md --latest
+          fi
