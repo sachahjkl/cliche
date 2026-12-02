@@ -32,6 +32,7 @@ jobs:
       - uses: ./.github/actions/setup-odin-linux
       - name: Build and test
         run: |
+          mkdir -p build
           odin build tools/clichetool -collection:gt=ext/gui_toolkit/src -out:build/clichetool -vet
           build/clichetool check
       - name: Package
