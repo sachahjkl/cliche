@@ -491,12 +491,18 @@ app_capture_start :: proc(app: ^App, asked: Source, target: Capture_Target, use:
 	if !app_step(app, Flow_Trigger{source}) { return false }
 	render.trace_start(SOURCE_NAMES[source])
 	app.capture_target, app.capture_use = target, use
-	// (the renderer's device made while the desktop is read: the overlay's first show does not wait for the driver)
-	if source in SOURCES_SELECTED && app.shared.main == nil && render.device_preload_state() == .Not_Started { render.preload_device() }
 	// (a recording's region, a scrolling capture's page, a colour and the ruler: no workflow's options; a colour is read
 	// without the pointer over it)
-	o: Capture_Options
-	if use == .Picture && source != .Color && source != .Ruler { o = capture_options(workflows_target(&app.workflows, target)) }
+	wf := use == .Picture && source != .Color && source != .Ruler ? workflows_target(&app.workflows, target) : nil
+	// (the renderer's device made while the desktop is read: the overlay's or editor's first show does not wait for the driver)
+	if source in SOURCES_SELECTED || (wf != nil && workflow_has(wf, .Annotate)) {
+		if app.shared.main == nil && render.device_preload_state() == .Not_Started {
+			render.preload_device()
+		} else if app.shared.main != nil && render.resting(&app.shared.r) {
+			render.wake(&app.shared.r)
+		}
+	}
+	o := wf != nil ? capture_options(wf) : Capture_Options{}
 	worker_send(&app.worker, Job_Grab{source = source, delay_ms = o.delay_s * 1000, cursor = o.cursor, rect = app.last_region})
 	return true
 }
@@ -599,6 +605,8 @@ app_desktop :: proc(app: ^App, d: Result_Desktop) {
 // too. A recording says it its own way; the others say why there is no picture.
 @(private = "file")
 app_desktop_failed :: proc(app: ^App) {
+	// (drop any device woken during app_capture_start when no window opens)
+	if app.shared.main != nil && render.resting(&app.shared.r) { render.release_preloaded_device() }
 	switch app.capture_use {
 	case .Record:
 		app_record_abandoned(app, failed = true)
@@ -671,6 +679,7 @@ app_shot :: proc(app: ^App, r: Result_Shot) {
 	#partial switch s in app.flow {
 	case Flow_Capturing:
 		if r.error != .None {
+			if app.shared.main != nil && render.resting(&app.shared.r) { render.release_preloaded_device() }
 			app_step(app, Flow_Capture_Failed{r.error})
 			app_outcome(app)
 			return

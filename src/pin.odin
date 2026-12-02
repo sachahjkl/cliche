@@ -67,7 +67,7 @@ Pin :: struct {
 	closed:      bool,       // pins_sweep frees it
 	close_due:   bool,       // asked in a frame: acted on after it
 	shot:        Shot,       // the picture (owned)
-	tex:         render.Texture,
+	tex:         render.Kept_Texture,
 	place:       Pin_Place,
 	placed:      bool,       // the first build placed it (the window's size is known then)
 	gesture:     Pin_Gesture,
@@ -179,17 +179,14 @@ pin_open :: proc(app: ^App, shot: Shot) {
 			app_announce(app, .Info, i18n.tr("Pinned in a normal window"), i18n.tr("This desktop lets no window stay above the others."))
 		}
 	}
-	r := &app.shared.r
-	p.tex = render.create_texture_rgba(r, shot.size.x, shot.size.y, mips = true)
-	if p.tex == 0 {
+	most := render.max_texture_size(&app.shared.r)
+	if shot.size.x > most || shot.size.y > most {
 		app_announce(app, .Bad, i18n.tr("The picture cannot be pinned"), "")
 		app_host_close(app, &p.host)
 		shot_free(&p.shot)
 		free(p)
 		return
 	}
-	// (mips: a pin made smaller stays sharp)
-	render.update_texture_rgba(r, p.tex, 0, 0, shot.size.x, shot.size.y, shot.rgba)
 	app_standard_follow(app, &p.host)
 	views_window(app, &p.host)
 	p.host.input = pin_input
@@ -293,8 +290,7 @@ pins_close_all :: proc(app: ^App) {
 @(private = "file")
 pin_close :: proc(p: ^Pin) {
 	app := p.app
-	if p.tex != 0 { render.destroy_texture(&app.shared.r, p.tex) }
-	p.tex = 0
+	render.kept_release(&p.tex)
 	shot_free(&p.shot)
 	p.closed = true
 	// (no other thread wakes a window about to go)
@@ -377,7 +373,7 @@ pin_zoom :: proc(p: ^Pin, pointer: [2]f32, notches: f32) {
 }
 
 @(private = "file")
-Pin_Draw :: struct { tex: render.Texture, rect: draw.Rect, edge: draw.Color, px: f32 }
+Pin_Draw :: struct { pin: ^Pin, rect: draw.Rect, edge: draw.Color, px: f32 }
 
 @(private = "file")
 pin_build :: proc(h: ^host.Host, size: host.Vec2) {
@@ -390,13 +386,16 @@ pin_build :: proc(h: ^host.Host, size: host.Vec2) {
 	if !ui.menu_any_open() && ui.key_press(.Escape) { p.close_due = true }
 
 	d := ui.frame_new(Pin_Draw)
-	d^ = {tex = p.tex, rect = {p.place.at, p.place.at + pin_size(p.shot.size, p.shot.scale, p.place.zoom)}, edge = {0, 0, 0, 0.35}, px = max(math.round(ui.scale()), 1)}
+	d^ = {pin = p, rect = {p.place.at, p.place.at + pin_size(p.shot.size, p.shot.scale, p.place.zoom)}, edge = {0, 0, 0, 0.35}, px = max(math.round(ui.scale()), 1)}
 	_, dragging := p.gesture.(Pin_Dragging)
 	ui.next({fixed_x = 0, fixed_y = 0, width = ui.px(size.x), height = ui.px(size.y), cursor = dragging ? platform.Cursor.Grabbing : platform.Cursor.Grab})
 	ui.custom("###pin", proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		d := (^Pin_Draw)(user)
-		if d.tex == 0 { return }
-		draw.image(dc, d.tex, d.rect)
+		p := d.pin
+		// (mips: a pin made smaller stays sharp)
+		t := render.kept_texture(dc.renderer, &p.tex, p.shot.rgba, p.shot.size.x, p.shot.size.y, mips = true)
+		if t == 0 { return }
+		draw.image(dc, t, d.rect)
 		// (a hairline: a pin on a picture of the same colours still shows its edge)
 		draw.rect(dc, draw.rect_pad(d.rect, d.px), d.edge, 0, d.px)
 	}, d)

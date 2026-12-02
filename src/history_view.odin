@@ -158,6 +158,7 @@ History_Window :: struct {
 	preview_asked: u64,
 	preview_tex: render.Texture,
 	preview_size: [2]int,
+	textures_gen: u64,            // app.shared.r.device_generation when thumbs/preview/workflow textures were valid
 
 	enabled:     History_Actions,   // history_enabled's, as of `enabled_stamp`
 	enabled_stamp: [4]u64,
@@ -555,6 +556,12 @@ history_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app := (^App)(h.user)
 	hw := &app.history_window
 	hw.frame += 1
+	// (after rest or device recovery while open, drop empty textures so this build re-requests them from the worker)
+	if gen := app.shared.r.device_generation; hw.textures_gen != gen {
+		history_textures_drop(app)
+		workflow_textures_drop(app)
+		hw.textures_gen = gen
+	}
 	now_ms := f64(time.to_unix_nanoseconds(time.now())) / 1e6
 	hw.today = timefmt.local_day(now_ms, hw.offset_minutes)
 	em := ui.font_size()

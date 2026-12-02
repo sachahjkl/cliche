@@ -263,8 +263,7 @@ Editor :: struct {
 	model:       Edit_Model,
 	has_picture: bool,
 	shot:        Shot,       // the picture as taken (owned while has_picture)
-	tex:         render.Texture,
-	tex_size:    [2]int,
+	tex:         render.Kept_Texture,
 	font_bold:   font.Font_Id,   // the interface's font in bold (a bold text's)
 	filters:     [dynamic]Editor_Filter,
 	mosaics:     [dynamic]Edit_Mosaic,
@@ -335,22 +334,12 @@ editor_open_shot :: proc(ed: ^Editor, shot: Shot, scale: f32 = 1) -> bool {
 	ed.load_problem = ""
 	r := &app.shared.r
 	w, h := shot.size.x, shot.size.y
-	if ed.tex != 0 && ed.tex_size != shot.size {
-		render.destroy_texture(r, ed.tex)
-		ed.tex = 0
-	}
-	if ed.tex == 0 {
-		ed.tex = render.create_texture_rgba(r, w, h, mips = true)
-		ed.tex_size = shot.size
-	}
-	if ed.tex == 0 {
+	most := render.max_texture_size(r)
+	if w <= 0 || h <= 0 || w > most || h > most || len(shot.rgba) < w * h * 4 {
 		log.error("the editor cannot hold the picture")
 		shot_free(&shot)
 		return false
 	}
-	// (mips: a picture shown smaller than its pixels stays sharp, not grainy)
-	render.update_texture_rgba(r, ed.tex, 0, 0, w, h, shot.rgba)
-	render.trace_mark("picture uploaded")
 	ed.shot, ed.has_picture = shot, true
 	edit_model_init(&ed.model, shot.size, scale, editor_measure, ed, editor_sample)
 	editor_choices_load(app, &ed.model)
@@ -597,8 +586,6 @@ editor_window :: proc(app: ^App, id: u64) -> ^host.Host {
 // The texture goes with the renderer, and the palette before its window's State: before the windows close.
 editor_destroy :: proc(ed: ^Editor) {
 	editor_picture_drop(ed)
-	if ed.tex != 0 { render.destroy_texture(&ed.app.shared.r, ed.tex) }
-	ed.tex = 0
 	ui.palette_destroy(&ed.palette)   // (its usage memory written)
 }
 
@@ -619,7 +606,6 @@ editor_free :: proc(ed: ^Editor) {
 }
 
 // The window hidden, the picture and its shapes let go: editors_sweep frees it, or keeps it for the next picture.
-@(private = "file")
 editor_close :: proc(ed: ^Editor) {
 	// (its views go with it, wherever the user put them: the editor is kept for another picture)
 	ui.palette_close(&ed.palette)
@@ -641,6 +627,8 @@ editor_picture_drop :: proc(ed: ^Editor) {
 	editor_filters_stop(ed)
 	editor_paste_stop(ed)
 	editor_picture_stop(ed)
+	// (drop VRAM on hide so the hidden kept editor holds no picture texture at rest)
+	render.kept_release(&ed.tex)
 	ui.view_close(&ed.app.views, EDITOR_SIZE_VIEW, ed.name)   // (it asks about this picture)
 	editor_save_as_stop(ed)
 	edit_export_free(&ed.export)
@@ -722,7 +710,6 @@ editor_picture_follow :: proc(ed: ^Editor) {
 }
 
 // `pixels` (taken; nil: the picture taken) shown, made with `ops`: its texture, and the filters made again from it.
-@(private = "file")
 editor_picture_show :: proc(ed: ^Editor, pixels: []u8, size: [2]int, ops: []Edit_Op) {
 	// (what reads the picture shown stops first: its pixels go)
 	editor_trim_stop(ed)
@@ -732,17 +719,8 @@ editor_picture_show :: proc(ed: ^Editor, pixels: []u8, size: [2]int, ops: []Edit
 	clear(&ed.picture_ops)
 	append(&ed.picture_ops, ..ops)
 	ed.picture_serial += 1
-	rgba, _ := editor_pixels(ed)
-	r := &ed.app.shared.r
-	if ed.tex != 0 && ed.tex_size != size {
-		render.destroy_texture(r, ed.tex)
-		ed.tex = 0
-	}
-	if ed.tex == 0 {
-		ed.tex = render.create_texture_rgba(r, size.x, size.y, mips = true)
-		ed.tex_size = size
-	}
-	if ed.tex != 0 { render.update_texture_rgba(r, ed.tex, 0, 0, size.x, size.y, rgba) }
+	// (release so same-size pixel mutations, such as a flip, upload the new pixels on the next draw)
+	render.kept_release(&ed.tex)
 	ed.host.settle = max(ed.host.settle, 2)
 }
 
@@ -876,16 +854,15 @@ editor_filters_take :: proc(ed: ^Editor) {
 		case .Mosaic:
 			append(&ed.mosaics, work.mosaic)
 		case .Blur:
-			if len(work.blurred) > 0 {
-				r := &ed.app.shared.r
-				w, h := work.blurred_size.x, work.blurred_size.y
-				tex := render.create_texture_rgba(r, w, h)
-				if tex != 0 {
-					render.update_texture_rgba(r, tex, 0, 0, w, h, work.blurred)
-					append(&ed.blurs, Edit_Blur{radius = work.amount, cell = work.cell, tex = tex})
-				}
+			w, h := work.blurred_size.x, work.blurred_size.y
+			most := render.max_texture_size(&ed.app.shared.r)
+			if w > 0 && h > 0 && w <= most && h <= most && len(work.blurred) >= w * h * 4 {
+				// (move blurred pixels without copying so Kept_Texture re-uploads them after rest or device loss)
+				append(&ed.blurs, Edit_Blur{radius = work.amount, cell = work.cell, size = work.blurred_size, rgba = work.blurred})
+				work.blurred = nil
+			} else {
+				delete(work.blurred)
 			}
-			delete(work.blurred)
 		}
 		free(work)
 		ed.host.settle = max(ed.host.settle, 1)
@@ -909,7 +886,10 @@ editor_filters_pending :: proc(ed: ^Editor) -> bool {
 @(private = "file")
 editor_filters_stop :: proc(ed: ^Editor) {
 	editor_filters_reset(ed)
-	for img in ed.images { render.destroy_texture(&ed.app.shared.r, img.tex) }
+	for &img in ed.images {
+		render.kept_release(&img.kept)
+		delete(img.rgba)
+	}
 	clear(&ed.images)
 }
 
@@ -929,7 +909,10 @@ editor_filters_reset :: proc(ed: ^Editor) {
 	clear(&ed.filters)
 	for &x in ed.mosaics { edit_mosaic_free(&x) }
 	clear(&ed.mosaics)
-	for b in ed.blurs { render.destroy_texture(&ed.app.shared.r, b.tex) }
+	for &b in ed.blurs {
+		render.kept_release(&b.kept)
+		delete(b.rgba)
+	}
 	clear(&ed.blurs)
 	ed.filters_revision = 0
 }
@@ -1021,15 +1004,12 @@ editor_paste_take :: proc(ed: ^Editor) {
 	}
 }
 
-// Pixels (not kept) on the picture: a texture of their own, and a shape centred on `at` (picture pixels).
-@(private = "file")
+// Pixels (cloned for device recovery) on the picture: a texture of their own, and a shape centred on `at` (picture pixels).
 editor_image_add :: proc(ed: ^Editor, rgba: []u8, size: [2]int, at: Edit_Vec) {
-	r := &ed.app.shared.r
-	tex := render.create_texture_rgba(r, size.x, size.y, mips = true)
-	if tex == 0 { return }
-	render.update_texture_rgba(r, tex, 0, 0, size.x, size.y, rgba)
+	most := render.max_texture_size(&ed.app.shared.r)
+	if size.x <= 0 || size.y <= 0 || size.x > most || size.y > most || len(rgba) < size.x * size.y * 4 { return }
 	ed.image_next += 1
-	append(&ed.images, Edit_Image{id = ed.image_next, tex = tex, size = size})
+	append(&ed.images, Edit_Image{id = ed.image_next, size = size, rgba = slice.clone(rgba)})
 	edit_paste_image(&ed.model, ed.image_next, size, at)
 	ed.host.settle = max(ed.host.settle, 2)
 }
@@ -2208,12 +2188,22 @@ editor_canvas_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	ed := (^Editor)(user)
 	app := ed.app
 	m := &ed.model
-	if !ed.has_picture || ed.tex == 0 { return }
+	if !ed.has_picture { return }
+	rgba, pic_size := editor_pixels(ed)
+	// (mips: a picture shown smaller than its pixels stays sharp, not grainy; Kept_Texture re-uploads after rest or device loss)
+	tex := render.kept_texture(dc.renderer, &ed.tex, rgba, pic_size.x, pic_size.y, mips = true)
+	if tex == 0 { return }
+	for &b in ed.blurs {
+		if len(b.rgba) > 0 { b.tex = render.kept_texture(dc.renderer, &b.kept, b.rgba, b.size.x, b.size.y) }
+	}
+	for &img in ed.images {
+		if len(img.rgba) > 0 { img.tex = render.kept_texture(dc.renderer, &img.kept, img.rgba, img.size.x, img.size.y, mips = true) }
+	}
 	// (the view follows the canvas of this frame: the next input is placed by it)
 	edit_view_place(m, {b.rect.min, b.rect.max})
 	skip := -1
 	if s, typing := m.mode.(Edit_Typing); typing { skip = s.index }
-	paint := Edit_Paint{doc = &m.doc, picture = ed.tex, mosaics = ed.mosaics[:], blurs = ed.blurs[:], images = ed.images[:],
+	paint := Edit_Paint{doc = &m.doc, picture = tex, mosaics = ed.mosaics[:], blurs = ed.blurs[:], images = ed.images[:],
 		font_id = app.shared.font, font_bold = ed.font_bold, fonts = &app.shared.fonts,
 		zoom = m.view.zoom, origin = m.view.canvas.min + m.view.offset, skip = skip}
 	draw.push_clip(dc, b.rect)

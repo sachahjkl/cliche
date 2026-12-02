@@ -187,6 +187,7 @@
         preCommitCheck.shellHook
         + ''
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
+          export XDG_DATA_DIRS="${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
           export TESSDATA_PREFIX=${pkgs.tesseract}/share/tessdata
         '';
     };

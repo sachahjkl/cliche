@@ -55,6 +55,9 @@ Edit_Blur :: struct {
 	radius: int,   // picture pixels (edit_blur_px)
 	cell:   int,
 	tex:    render.Texture,
+	size:   [2]int,
+	rgba:   []u8,                 // owned (kept for rest and device recovery)
+	kept:   render.Kept_Texture,
 }
 
 // A pasted picture's texture (Edit_Shape.image).
@@ -62,6 +65,8 @@ Edit_Image :: struct {
 	id:   u32,
 	tex:  render.Texture,
 	size: [2]int,
+	rgba: []u8,                   // owned (kept for rest and device recovery)
+	kept: render.Kept_Texture,
 }
 
 // Where and how the document is painted.

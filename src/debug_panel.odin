@@ -5,6 +5,7 @@ package cliche
 
 import "gt:debug"
 import host "gt:host"
+import "gt:render"
 
 DEBUG_PANEL :: "Cliche"
 
@@ -58,6 +59,9 @@ debug_panel_build :: proc(app: ^App) {
 	if debug.section("Windows") {
 		debug.watch("editors", len(app.editors))
 		debug.watch("pins", len(app.pins))
+		debug.watch("gpu device", render.has_device(&app.shared.r))
+		debug.watch("gpu resting", render.resting(&app.shared.r))
+		debug.watch("device generation", app.shared.r.device_generation)
 	}
 	// (tried, not saved: the next read of the preferences sets them back)
 	if debug.section("Region") {

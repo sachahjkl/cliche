@@ -71,8 +71,10 @@ Overlay :: struct {
 	// false: one fullscreen window the compositor places (a desktop with no layer shell), whose output is guessed
 	placed:   bool,
 	visible:  bool,
-	tex:      render.Texture,   // the frozen desktop (RGBA), uploaded at each show; every window draws from it
-	tex_size: [2]int,
+	tex:          render.Texture,   // the frozen desktop (RGBA), uploaded on draw; dropped on hide
+	tex_size:     [2]int,
+	tex_gen:      u64,              // r.device_generation when tex was uploaded
+	tex_uploaded: bool,
 	sel:      Selection,
 	pointer:  Point,            // logical, on the desktop
 	has_pointer: bool,
@@ -96,16 +98,9 @@ overlay_show :: proc(app: ^App, mode: Overlay_Mode) -> bool {
 	if !overlay_windows_match(app) { return false }
 	f := app.desktop.frame
 	r := &app.shared.r
-	if o.tex != 0 && o.tex_size != {int(f.width), int(f.height)} {
-		render.destroy_texture(r, o.tex)
-		o.tex = 0
-	}
-	if o.tex == 0 {
-		o.tex = render.create_texture_rgba(r, int(f.width), int(f.height), mips = false)
-		o.tex_size = {int(f.width), int(f.height)}
-	}
-	if o.tex == 0 { return false }
-	render.update_texture_rgba(r, o.tex, 0, 0, int(f.width), int(f.height), f.pixels, int(f.stride))
+	most := render.max_texture_size(r)
+	if f.width == 0 || f.height == 0 || int(f.width) > most || int(f.height) > most || len(f.pixels) == 0 { return false }
+	o.tex_uploaded = false
 	o.decision = .None
 	o.has_hover = false
 	o.has_pointer = false
@@ -223,15 +218,46 @@ overlay_hide :: proc(app: ^App) {
 		if w.visible { host.host_hide(&w.host) }
 		w.visible = false
 	}
+	overlay_texture_drop(app)
 	o.visible = false
 	o.decision = .None
 }
 
-// The texture goes with the renderer: before the windows close.
-overlay_destroy :: proc(app: ^App) {
+// Releases the frozen desktop texture so it does not stay in VRAM while hidden.
+overlay_texture_drop :: proc(app: ^App) {
 	o := &app.overlay
 	if o.tex != 0 { render.destroy_texture(&app.shared.r, o.tex) }
-	o.tex = 0
+	o.tex, o.tex_size, o.tex_uploaded = 0, {}, false
+}
+
+// Ensures the frozen desktop picture is uploaded on `r` for the current device generation (handling row stride).
+overlay_texture :: proc(app: ^App, r: ^render.Renderer) -> render.Texture {
+	o := &app.overlay
+	if !app.has_desktop || r == nil { return 0 }
+	f := app.desktop.frame
+	w, h := int(f.width), int(f.height)
+	if w <= 0 || h <= 0 || len(f.pixels) == 0 { return 0 }
+	if o.tex != 0 && o.tex_size != {w, h} {
+		render.destroy_texture(r, o.tex)
+		o.tex, o.tex_size, o.tex_uploaded = 0, {}, false
+	}
+	if o.tex == 0 {
+		o.tex = render.create_texture_rgba(r, w, h, mips = false)
+		if o.tex == 0 { return 0 }
+		o.tex_size = {w, h}
+		o.tex_uploaded = false
+	}
+	if !o.tex_uploaded || o.tex_gen != r.device_generation {
+		render.update_texture_rgba(r, o.tex, 0, 0, w, h, f.pixels, int(f.stride))
+		o.tex_gen = r.device_generation
+		o.tex_uploaded = true
+	}
+	return o.tex
+}
+
+// The texture goes with the renderer: before the windows close.
+overlay_destroy :: proc(app: ^App) {
+	overlay_texture_drop(app)
 }
 
 // After the shutdown closed the windows' hosts (app_windows_close: the renderer's own last): the windows freed.
@@ -496,6 +522,7 @@ overlay_confirm :: proc(o: ^Overlay, r: Rect) {
 // What one frame of one window draws, from the overlay's state (frame memory).
 @(private = "file")
 Overlay_Draw :: struct {
+	app:        ^App,
 	tex:        render.Texture,
 	frame:      Frame_Place,
 	out:        Rect,      // the output this window covers
@@ -530,7 +557,7 @@ overlay_build :: proc(h: ^host.Host, size: ui.Vec2) {
 	// (the magnifier on the window the pointer is over only: the others show what is chosen)
 	here := o.has_pointer && rect_contains(w.out, o.pointer)
 	d := ui.frame_new(Overlay_Draw)
-	d^ = {tex = o.tex, frame = {app.desktop.frame.origin, app.desktop.frame.scale}, out = w.out, win_scale = overlay_scale(w), dim = app.settings.dim,
+	d^ = {app = app, frame = {app.desktop.frame.origin, app.desktop.frame.scale}, out = w.out, win_scale = overlay_scale(w), dim = app.settings.dim,
 		pointer = o.pointer, magnifier = app.settings.magnifier && here, font = app.shared.font, font_size = ui.font_size()}
 	// (no widget takes the pointer here: the shape is asked of the state, which the host gives the window after the build)
 	h.state.cursor_request = overlay_cursor(o)
@@ -588,6 +615,7 @@ to_picture :: proc(d: ^Overlay_Draw, r: Rect) -> draw.Rect {
 @(private = "file")
 overlay_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	d := (^Overlay_Draw)(user)
+	d.tex = overlay_texture(d.app, dc.renderer)
 	if d.tex == 0 { return }
 	win := to_window(d, d.out)
 	draw.image(dc, d.tex, win, to_picture(d, d.out))
