@@ -26,11 +26,21 @@ when ODIN_OS == .Windows {
 LINUX_DEFINES := [?]string{"-define:FONT_BACKEND=native"}
 
 // What goes beside the program in a release's archive: the file, and its name there.
-@(rodata)
-DIST_FILES := [?][2]string{
-	{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-	{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
-	{toolbox.NOTICES_FILE, toolbox.NOTICES_FILE},
+when ODIN_OS == .Windows {
+	@(rodata)
+	DIST_FILES := [?][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+		{"ext/gui_toolkit/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
+		{toolbox.NOTICES_FILE, toolbox.NOTICES_FILE},
+	}
+} else {
+	@(rodata)
+	DIST_FILES := [?][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+		{toolbox.NOTICES_FILE, toolbox.NOTICES_FILE},
+	}
 }
 
 project :: proc() -> toolbox.Project {

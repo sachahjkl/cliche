@@ -21,7 +21,7 @@ jobs:
       # Debian 12 (bookworm): its glibc 2.36, the oldest a Linux build then needs. First: checkout needs git for the
       # submodules.
       - name: Debian's packages
-        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates curl jq xz-utils zstd unzip clang lld binutils libfontconfig-dev libfreetype-dev gh >/dev/null
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates curl jq xz-utils zstd unzip clang lld binutils libfontconfig-dev libfreetype-dev libvulkan1 mesa-vulkan-drivers gh >/dev/null
 
       - uses: actions/checkout@v4
         with:

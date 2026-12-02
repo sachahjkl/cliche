@@ -14,7 +14,27 @@ I18N := toolbox.I18n_Catalogues{dirs = {"src"}, folder = "i18n"}
 // (notices: the notices name every crate the executable links: a new crate in the toolkit's native libraries changes them)
 build_options :: proc() -> toolbox.Build_Options {
 	p := project()
-	return {project = p, changelog_command = tk_changelog.command(p), catalogues = I18N, notices = true}
+	return {project = p, changelog_command = tk_changelog.command(p), catalogues = I18N, notices = true, prepare = prepare_windows_warp}
+}
+
+// On Windows, places WARP 1.0.22 (Shader Model 6.9, fetched by build_native -> tk fetch_d3d12) beside the test and shots
+// executables in build/; DIST_FILES never ships it.
+@(private = "file")
+prepare_windows_warp :: proc(p: toolbox.Project) -> bool {
+	when ODIN_OS != .Windows {
+		_ = p
+		return true
+	} else {
+		src := fmt.tprintf("%s/build/d3d10warp.dll", toolbox.toolkit_dir(p))
+		if !os.exists(src) { return true }
+		_ = os.make_directory_all(toolbox.BUILD_DIR)
+		dst := fmt.tprintf("%s/d3d10warp.dll", toolbox.BUILD_DIR)
+		if err := os.copy_file(dst, src); err != nil && !os.exists(dst) {
+			fmt.eprintfln("prepare: %s cannot be copied to %s: %v", src, dst, err)
+			return false
+		}
+		return true
+	}
 }
 
 // The settings' pages, the editor, the history and the workflows, drawn offscreen by a build of the program with
