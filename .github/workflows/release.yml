@@ -38,7 +38,9 @@ jobs:
             ext/gui_toolkit/build/native/STAMP
           key: native-release-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
-      - name: Build clichetool and native library
+      - name: Build clichetool and fetch prebuilt native library
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p build
           odin build tools/clichetool -collection:gt=ext/gui_toolkit/src -out:build/clichetool -vet
@@ -97,8 +99,10 @@ jobs:
             ext/gui_toolkit/build/LICENSE-WARP.txt
           key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
 
-      - name: Build clichetool and native library
+      - name: Build clichetool and fetch prebuilt native library
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
           odin build tools/clichetool -collection:gt=ext/gui_toolkit/src -out:build/clichetool.exe -vet

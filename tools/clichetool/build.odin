@@ -41,7 +41,7 @@ prepare_windows_warp :: proc(p: toolbox.Project) -> bool {
 run_prepare :: proc(args: []string) -> cli.Exit {
 	if len(args) > 0 { fmt.eprintln("clichetool prepare"); return .Usage }
 	p := project()
-	if !toolbox.build_native(p) { return .Failed }
+	if !toolbox.build_native(p, release = true) { return .Failed }
 	if !prepare_windows_warp(p) { return .Failed }
 	return .Done
 }
