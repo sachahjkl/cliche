@@ -3,6 +3,12 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.33.0] - 2026-12-02 15:34
+
+### Changed
+- **Release the GPU device at rest**: when no window is shown for 30 seconds, Cliche releases its graphics device and frees editor and overlay VRAM; the device wakes during the next capture and recreates all textures cleanly. On NVIDIA Linux, this stops the driver's idle wakeups while Cliche waits in the notification area.
+- **Vulkan and Direct3D 12 rendering**: Linux draws directly with Vulkan 1.3 and drops wgpu-native; Windows draws with Direct3D 12 (compressed Agility SDK built in) with automatic Vulkan fallback. Colour pickers gain wheel and component modes, tabs reorder by dragging, and Windows AltGr and mixed-DPI handling are fixed.
+
 ## [0.32.0] - 2026-12-01 13:28
 
 ### Changed
@@ -476,6 +482,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.33.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.33.0
 [0.32.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.32.0
 [0.31.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.31.0
 [0.30.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.30.1
