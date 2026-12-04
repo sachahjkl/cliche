@@ -60,9 +60,10 @@ overlay_mode_of :: proc(s: Source) -> Overlay_Mode {
 
 // One window of the overlay, over one output. On the heap: a Host stays where it is while it is open.
 Overlay_Window :: struct {
-	host:    host.Host,
-	out:     Rect,   // the output it covers, logical
-	visible: bool,
+	host:          host.Host,
+	out:           Rect,   // the output it covers, logical
+	visible:       bool,
+	surface_state: Host_Surface_State,
 }
 
 Overlay :: struct {
@@ -95,11 +96,17 @@ Overlay :: struct {
 overlay_show :: proc(app: ^App, mode: Overlay_Mode) -> bool {
 	o := &app.overlay
 	if !app.has_desktop { return false }
-	if !overlay_windows_match(app) { return false }
 	f := app.desktop.frame
+	// Validate the frame before opening overlay windows so Windows never leaks an unrendered topmost window.
+	if f.width <= 0 || f.height <= 0 || len(f.pixels) == 0 { return false }
+	if !overlay_windows_match(app) { return false }
 	r := &app.shared.r
 	most := render.max_texture_size(r)
-	if f.width == 0 || f.height == 0 || int(f.width) > most || int(f.height) > most || len(f.pixels) == 0 { return false }
+	// While resting on Vulkan, max_texture_size returns a fallback limit; check against the real limit only when awake.
+	if render.has_device(r) && (int(f.width) > most || int(f.height) > most) {
+		overlay_hide_windows(app)
+		return false
+	}
 	o.tex_uploaded = false
 	o.decision = .None
 	o.has_hover = false
@@ -119,7 +126,7 @@ overlay_show :: proc(app: ^App, mode: Overlay_Mode) -> bool {
 			if (w.out == at) != last { continue }
 			if !o.placed { platform.set_fullscreen(w.host.win, true) }
 			if !w.visible {
-				host.host_show(&w.host)
+				app_host_show(&w.host, &w.surface_state)
 				w.visible = true
 			}
 			w.host.settle = max(w.host.settle, 3)
@@ -211,13 +218,22 @@ overlay_window_close :: proc(app: ^App, w: ^Overlay_Window) {
 	free(w)
 }
 
+// Hides every overlay window currently mapped by the OS, including newly opened Windows overlays if show aborts.
+@(private = "file")
+overlay_hide_windows :: proc(app: ^App) {
+	o := &app.overlay
+	for w in o.windows {
+		if w.visible || (w.host.win != nil && platform.is_window_visible(w.host.win)) {
+			app_host_hide(&w.host, &w.surface_state)
+		}
+		w.visible = false
+	}
+}
+
 overlay_hide :: proc(app: ^App) {
 	o := &app.overlay
 	if !o.visible { return }
-	for w in o.windows {
-		if w.visible { host.host_hide(&w.host) }
-		w.visible = false
-	}
+	overlay_hide_windows(app)
 	overlay_texture_drop(app)
 	o.visible = false
 	o.decision = .None
@@ -549,7 +565,6 @@ Overlay_Draw :: struct {
 @(private = "file")
 Frame_Place :: struct { origin: [2]i32, scale: f32 }
 
-@(private = "file")
 overlay_build :: proc(h: ^host.Host, size: ui.Vec2) {
 	app := (^App)(h.user)
 	o := &app.overlay
@@ -616,9 +631,8 @@ to_picture :: proc(d: ^Overlay_Draw, r: Rect) -> draw.Rect {
 overlay_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	d := (^Overlay_Draw)(user)
 	d.tex = overlay_texture(d.app, dc.renderer)
-	if d.tex == 0 { return }
 	win := to_window(d, d.out)
-	draw.image(dc, d.tex, win, to_picture(d, d.out))
+	if d.tex != 0 { draw.image(dc, d.tex, win, to_picture(d, d.out)) }
 	dim := draw.Color{0, 0, 0, d.dim}
 	if !d.has_lit {
 		draw.rect(dc, win, dim)
@@ -637,7 +651,7 @@ overlay_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		if d.handles { overlay_handles(d, dc, full) }
 	}
 	if d.line { overlay_ruler(d, dc, win) }
-	if d.magnifier { overlay_magnifier(d, dc, win) }
+	if d.magnifier && d.tex != 0 { overlay_magnifier(d, dc, win) }
 }
 
 // The ruler's line, through the middle of its end pixels, a dark edge under a light line (it reads on any picture),

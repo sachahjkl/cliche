@@ -361,6 +361,47 @@ app_host_close :: proc(app: ^App, h: ^host.Host) {
 	host.host_close(h)
 }
 
+// Tracks whether host.host_hide dropped a window's renderer surface so its next show remakes it on Windows.
+// Windows platform.hide_window/show_window do not bump Window.shown_again (written when only DXGI existed),
+// so host_frame never calls render.surface_remake after hide+show. That leaves Vulkan windows with surface == 0
+// (solid white on normal windows, blank on overlays) and stalls D3D12 windows hidden during the CPU stage.
+Host_Surface_State :: enum u8 {
+	Ready,
+	Dropped,
+}
+
+// Pure transition when hiding a window: .Dropped when host_hide drops the renderer surface.
+host_surface_on_hide :: proc(was_visible, offscreen: bool) -> Host_Surface_State {
+	return was_visible && !offscreen ? .Dropped : .Ready
+}
+
+// Pure transition when showing a window: bumps `shown_again` once when a dropped surface must be remade.
+host_surface_on_show :: proc(state: ^Host_Surface_State, shown_again: ^u32, needs_bump: bool) -> bool {
+	if state^ != .Dropped { return false }
+	state^ = .Ready
+	if needs_bump && shown_again != nil {
+		shown_again^ += 1
+		return true
+	}
+	return false
+}
+
+// Hides `h` and records when host_hide drops its renderer surface.
+app_host_hide :: proc(h: ^host.Host, surface: ^Host_Surface_State) {
+	if h == nil || h.win == nil { return }
+	if host_surface_on_hide(platform.is_window_visible(h.win), h.win.offscreen) == .Dropped {
+		surface^ = .Dropped
+	}
+	host.host_hide(h)
+}
+
+// Shows `h`, bumping Window.shown_again on Windows when its surface was dropped so host_frame calls surface_remake.
+app_host_show :: proc(h: ^host.Host, surface: ^Host_Surface_State) {
+	if h == nil || h.win == nil { return }
+	host_surface_on_show(surface, &h.win.shown_again, ODIN_OS == .Windows)
+	host.host_show(h)
+}
+
 // Wakes the interface's loop, from any thread. Every open window is woken: on Linux the loop hears the wake of the one
 // window it waits on (host.hosts_wait: the first shown), and which one that is changes from turn to turn.
 app_wake :: proc(user: rawptr) {

@@ -21,6 +21,14 @@ the deadline callback, which calls `host.rest(&app.shared)` and releases the dev
   - `editor_picture_drop` calls `render.kept_release(&ed.tex)` so the hidden kept editor holds no picture texture at rest.
   - `overlay_hide` calls `overlay_texture_drop` so the frozen desktop texture does not stay in VRAM after selection.
   - `history_after_frame` already calls `history_textures_drop` and `workflow_textures_drop` when the main window hides.
+- **Remake dropped surfaces on Windows re-show.** `host.host_hide` drops the renderer surface whenever a window is
+  visible, but the pinned toolkit's Windows `hide_window`/`show_window` do not increment `Window.shown_again`.
+  `app_host_hide` and `app_host_show` track `Host_Surface_State` per window and bump `Window.shown_again` on Windows
+  when re-showing a window whose surface was dropped, so `host_frame` calls `render.surface_remake` (recovering Vulkan
+  swap chains and D3D12 CPU-stage windows).
+- **Check GPU texture limits only when awake.** While resting on Vulkan, `render.max_texture_size` returns a fallback
+  value (`8192`). `overlay_show` and `editor_open_shot` check `max_texture_size` only when `render.has_device` is true
+  so wide multi-monitor captures wake the device and use its real limit.
 - **Every texture owner handles `device_generation`.**
   - **Editor** (`src/editor.odin`, `src/editor_export.odin`): `Editor.tex`, `Edit_Image`, and `Edit_Blur` each hold a
     `render.Kept_Texture` beside their pixels (`editor_pixels`, cloned pasted pixels, moved downscaled blur pixels) and

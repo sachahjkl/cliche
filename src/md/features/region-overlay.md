@@ -45,7 +45,14 @@ picture's texture with it. The toolkit hands the renderer to another window when
 the toolkit's `first-window.md`).
 
 A `Host` stays where it is while it is open, so each window is on the heap (`Overlay.windows`). One procedure closes and
-frees a window (`overlay_window_close`); the shutdown frees what is left (`overlay_free`).
+frees a window (`overlay_window_close`); the shutdown frees what is left (`overlay_free`). `overlay_show` validates the
+captured frame before opening overlay windows and hides any mapped overlay windows if showing aborts, so Windows never
+leaves an unrendered topmost window on screen. If texture creation fails on draw, `overlay_draw` still paints the shade,
+selection outline, handles, and ruler.
+
+For the recording overlay on Windows, `platform.set_input_region` uses `SetWindowRgn`, which clips drawing as well as
+input. `record_overlay_input_rects` includes the four border strips around the recorded region alongside the control bar
+so the frame remains visible while the recorded interior stays click-through.
 
 ## No overlay window: one fullscreen window
 

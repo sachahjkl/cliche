@@ -95,9 +95,10 @@ History_Palette_Can :: struct {
 }
 
 History_Window :: struct {
-	host:        host.Host,
-	opened:      bool,
-	visible:     bool,
+	host:          host.Host,
+	opened:        bool,
+	visible:       bool,
+	surface_state: Host_Surface_State,
 	hide_due:    bool,
 	icons:       font.Font_Id,
 	theme_shown: ui.Theme_Shown,
@@ -352,7 +353,7 @@ history_window_show :: proc(app: ^App, select: u64 = 0) {
 	token := app_take_token(app)
 	defer delete(token)
 	if !hw.visible {
-		host.host_show(&hw.host)
+		app_host_show(&hw.host, &hw.surface_state)
 		hw.visible = true
 		hw.shown_due = true
 		ui.line_edit_select_all(&hw.search)
@@ -499,7 +500,7 @@ history_after_frame :: proc(app: ^App) {
 	ui.view_close(vs, WORKFLOW_DELETE_VIEW)
 	hw.about_open = false
 	ui.menu_close()
-	host.host_hide(&hw.host)
+	app_host_hide(&hw.host, &hw.surface_state)
 	hw.visible = false
 	history_textures_drop(app)
 	workflow_textures_drop(app)

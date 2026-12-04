@@ -245,8 +245,9 @@ Editor :: struct {
 	id:          u64,          // stable for its life: what the worker's results for it name (never 0)
 	ask:         Annotate_Ask, // the run and node its picture is for (run 0: none, as for a picture of the history)
 	name:        string,       // owned, stable for its life: the instance of each of its views (EDITOR_INSTANCE, its id)
-	host:        host.Host,
-	visible:     bool,
+	host:          host.Host,
+	visible:       bool,
+	surface_state: Host_Surface_State,
 	icons:       font.Font_Id,
 	theme_shown: ui.Theme_Shown,
 	// the palette: its commands (every action but Nudge) and the moves of the editor's views, the toolkit's sources
@@ -335,7 +336,8 @@ editor_open_shot :: proc(ed: ^Editor, shot: Shot, scale: f32 = 1) -> bool {
 	r := &app.shared.r
 	w, h := shot.size.x, shot.size.y
 	most := render.max_texture_size(r)
-	if w <= 0 || h <= 0 || w > most || h > most || len(shot.rgba) < w * h * 4 {
+	// Skip the fallback texture limit while resting so a wide capture wakes the device and uses the real GPU limit.
+	if w <= 0 || h <= 0 || (render.has_device(r) && (w > most || h > most)) || len(shot.rgba) < w * h * 4 {
 		log.error("the editor cannot hold the picture")
 		shot_free(&shot)
 		return false
@@ -359,7 +361,7 @@ editor_show :: proc(ed: ^Editor) {
 	token := app_take_token(ed.app)
 	defer delete(token)
 	if !ed.visible {
-		host.host_show(&ed.host)
+		app_host_show(&ed.host, &ed.surface_state)
 		ed.visible = true
 	}
 	platform.raise_window_token(ed.host.win, token)
@@ -615,7 +617,7 @@ editor_close :: proc(ed: ^Editor) {
 	ed.color_target = .None
 	ed.ask = {}
 	if ed.visible {
-		host.host_hide(&ed.host)
+		app_host_hide(&ed.host, &ed.surface_state)
 		ed.visible = false
 	}
 	editor_picture_drop(ed)

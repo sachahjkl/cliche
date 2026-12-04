@@ -34,15 +34,17 @@ RECORD_FRAME_PX :: 2   // the frame's width, logical pixels
 Record_Overlay_Decision :: enum u8 { None, Start, Stop, Cancel }
 
 Record_Overlay :: struct {
-	host:        host.Host,
-	opened:      bool,
-	visible:     bool,
-	area:        Rect,           // the output it covers, logical
-	icons:       font.Font_Id,
-	theme_shown: ui.Theme_Shown,
-	decision:    Record_Overlay_Decision,
-	bar:         [4]int,         // the bar as the last build placed it: x, y, width, height, logical, in the window
-	bar_set:     [4]int,         // the input region given to the system last
+	host:          host.Host,
+	opened:        bool,
+	visible:       bool,
+	surface_state: Host_Surface_State,
+	area:          Rect,           // the output it covers, logical
+	icons:         font.Font_Id,
+	theme_shown:   ui.Theme_Shown,
+	decision:      Record_Overlay_Decision,
+	bar:           [4]int,         // the bar as the last build placed it: x, y, width, height, logical, in the window
+	bar_set:       [4]int,         // the input region given to the system last
+	region_set:    Rect,           // the recording region included in the window region last (Windows)
 }
 
 // Opens the overlay over the region's output (app.record_output) and shows it. False: no overlay here (no layer shell).
@@ -68,11 +70,11 @@ record_overlay_show :: proc(app: ^App, headless := false) -> bool {
 		app_wake_add(app, ro.host.win)
 	}
 	ro.decision = .None
-	ro.bar, ro.bar_set = {}, {}
+	ro.bar, ro.bar_set, ro.region_set = {}, {}, {}
 	// (no pointer anywhere until the first build places the bar: the screen stays usable from the start)
 	platform.set_input_region(ro.host.win, nil)
 	if !ro.visible {
-		host.host_show(&ro.host)
+		app_host_show(&ro.host, &ro.surface_state)
 		ro.visible = true
 	}
 	ro.host.settle = max(ro.host.settle, 3)
@@ -86,14 +88,14 @@ record_overlay_close :: proc(app: ^App) {
 	if !ro.opened { return }
 	ro.decision = .None
 	if app.shared.main == &ro.host {
-		if ro.visible { host.host_hide(&ro.host) }
+		if ro.visible { app_host_hide(&ro.host, &ro.surface_state) }
 		ro.visible = false
 		return
 	}
 	// (no other thread wakes a window about to go)
 	app_wake_remove(app, ro.host.win)
 	app_host_close(app, &ro.host)
-	ro.opened, ro.visible = false, false
+	ro.opened, ro.visible, ro.surface_state = false, false, .Ready
 }
 
 // A frame is owed: the recording's state or time changed.
@@ -102,13 +104,42 @@ record_overlay_redraw :: proc(app: ^App) {
 	if ro.visible { ro.host.settle = max(ro.host.settle, 2) }
 }
 
-// After the frame: the input region follows the bar; the decision is acted on.
+// Logical window-relative rects for platform.set_input_region: the bar, plus the four frame strips outside `region`
+// when `include_frame` is true (Windows SetWindowRgn clips drawing as well as input, so omitting the frame hides it).
+record_overlay_input_rects :: proc(bar: [4]int, region, area: Rect, frame_px: int, include_frame: bool) -> (rects: [5][4]int, count: int) {
+	if bar[2] > 0 && bar[3] > 0 {
+		rects[count] = bar
+		count += 1
+	}
+	if !include_frame || frame_px <= 0 || region.w <= 0 || region.h <= 0 || area.w <= 0 || area.h <= 0 { return }
+	win_w, win_h := int(area.w), int(area.h)
+	rx, ry := int(region.x - area.x), int(region.y - area.y)
+	rw, rh := int(region.w), int(region.h)
+	x0, y0 := max(rx - frame_px, 0), max(ry - frame_px, 0)
+	x1, y1 := min(rx + rw + frame_px, win_w), min(ry + rh + frame_px, win_h)
+	ix0, iy0 := clamp(rx, 0, win_w), clamp(ry, 0, win_h)
+	ix1, iy1 := clamp(rx + rw, 0, win_w), clamp(ry + rh, 0, win_h)
+	add :: proc(rects: ^[5][4]int, count: ^int, x, y, w, h: int) {
+		if w <= 0 || h <= 0 || count^ >= len(rects^) { return }
+		rects[count^] = {x, y, w, h}
+		count^ += 1
+	}
+	add(&rects, &count, x0, y0, x1 - x0, iy0 - y0)     // top strip
+	add(&rects, &count, x0, iy1, x1 - x0, y1 - iy1)    // bottom strip
+	add(&rects, &count, x0, iy0, ix0 - x0, iy1 - iy0)  // left strip
+	add(&rects, &count, ix1, iy0, x1 - ix1, iy1 - iy0) // right strip
+	return
+}
+
+// After the frame: the input region follows the bar (and the frame on Windows); the decision is acted on.
 record_overlay_after_frame :: proc(app: ^App) {
 	ro := &app.record_overlay
-	if ro.bar != ro.bar_set && ro.bar[2] > 0 && ro.bar[3] > 0 {
-		rects := [1][4]int{ro.bar}
-		platform.set_input_region(ro.host.win, rects[:])
+	need_update := ro.bar != ro.bar_set || (ODIN_OS == .Windows && app.record_region != ro.region_set)
+	if need_update && ro.bar[2] > 0 && ro.bar[3] > 0 {
+		rects, n := record_overlay_input_rects(ro.bar, app.record_region, ro.area, RECORD_FRAME_PX, ODIN_OS == .Windows)
+		platform.set_input_region(ro.host.win, rects[:n])
 		ro.bar_set = ro.bar
+		ro.region_set = app.record_region
 	}
 	decision := ro.decision
 	ro.decision = .None
