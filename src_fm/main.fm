@@ -1,0 +1,266 @@
+module cliche
+
+// Entrypoint for pure-Formula Cliche Annotation Studio & Stitcher.
+// Supports `--frames=N`, `--seed=N`, `--bench`, an optional image file path,
+// and native X11/Win32 interactive mode via `gt:host`.
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:prefs_page"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+
+@(private)
+bench_flatten_1080p :: proc(app: ^Studio_App, mark_count: int, seed: u64) -> (flatten_ms: f64, ok: bool) {
+	w := MAX_CAPTURE_W
+	h := MAX_CAPTURE_H
+	if len(app.capture_mem) < w * h * 4 || len(app.flatten_mem) < w * h * 4 do return 0.0, false
+
+	cap := capture_generate_synthetic(app.capture_mem, w, h, seed)
+	doc_init(&app.doc, w, h, app.undo_slab[:])
+	n := mark_count if mark_count > 0 else 100
+	if n > MAX_MARKS do n = MAX_MARKS
+	doc_seed_marks(&app.doc, n, seed)
+
+	// Warmup 1 pass, then time 5 passes and average.
+	_, _, w_ok := flatten_to_rgba8(cap.pixels, w, h, app.doc.marks[:app.doc.mark_count], app.doc.crop, app.flatten_mem)
+	if !w_ok do return 0.0, false
+
+	runs :: 5
+	t0 := os.monotonic_nanoseconds()
+	for _ in 0 ..< runs {
+		_, _, ok_r := flatten_to_rgba8(cap.pixels, w, h, app.doc.marks[:app.doc.mark_count], app.doc.crop, app.flatten_mem)
+		if !ok_r do return 0.0, false
+	}
+	t1 := os.monotonic_nanoseconds()
+	return f64(t1 - t0) / (f64(runs) * 1_000_000.0), true
+}
+
+@(private)
+bench_stitch_3_frames :: proc() -> (stitch_ms: f64, stitched_h: int, ok: bool) {
+	fw :: 1280
+	fh :: 400
+	step :: 300 // 100-row overlap between consecutive frames -> 400 + 300 + 300 = 1000 rows
+	page_h :: 1000
+	row_stride :: fw * 4
+	frame_bytes :: fh * row_stride
+
+	src_mem, ok1 := os.memory_allocate(frame_bytes * 3)
+	if !ok1 do return 0.0, 0, false
+	defer _ = os.memory_free(src_mem)
+
+	dst_mem, ok2 := os.memory_allocate(page_h * row_stride)
+	if !ok2 do return 0.0, 0, false
+	defer _ = os.memory_free(dst_mem)
+
+	hashes: [page_h]u64
+	frames: [3][]u8
+	for f in 0 ..< 3 {
+		buf := src_mem[f * frame_bytes : (f + 1) * frame_bytes]
+		start_y := f * step
+		for y in 0 ..< fh {
+			gy := start_y + y
+			row_off := y * row_stride
+			for x in 0 ..< fw {
+				off := row_off + x * 4
+				buf[off] = u8((gy * 7 + x) & 0xFF)
+				buf[off + 1] = u8(((gy >> 8) * 37 + gy * 11 + (x >> 1)) & 0xFF)
+				buf[off + 2] = u8(((gy * 17) ~ (gy >> 3) + (x >> 2)) & 0xFF)
+				buf[off + 3] = 255
+			}
+		}
+		frames[f] = buf
+	}
+
+	st: Stitcher
+	runs :: 5
+	t0 := os.monotonic_nanoseconds()
+	for _ in 0 ..< runs {
+		if !stitcher_init(&st, fw, dst_mem, hashes[:], 20) do return 0.0, 0, false
+		for f in 0 ..< 3 {
+			status, _ := stitcher_add_frame(&st, frames[f], fw, fh)
+			if status != .Added do return 0.0, 0, false
+		}
+	}
+	t1 := os.monotonic_nanoseconds()
+	return f64(t1 - t0) / (f64(runs) * 1_000_000.0), st.height, st.height == page_h
+}
+
+main :: proc() -> int {
+	arg_buf: [8192]u8
+	arg_arena := memory.arena_make(arg_buf[:])
+	args, _ := os.command_line_arguments(&arg_arena)
+
+	headless_frames := 0
+	seed_marks := 0
+	has_seed := false
+	run_bench := false
+	input_file := ""
+
+	if len(args) > 1 {
+		for a in args[1:] {
+			if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					headless_frames = int(parsed)
+				}
+			} else if strings.has_prefix(a, "--seed=") {
+				if parsed, ok := strings.parse_int(a[len("--seed="):]); ok && parsed >= 0 {
+					seed_marks = int(parsed)
+					has_seed = true
+				}
+			} else if a == "--bench" {
+				run_bench = true
+			} else if !strings.has_prefix(a, "--") && len(input_file) == 0 {
+				input_file = a
+			}
+		}
+	}
+
+	if run_bench {
+		if headless_frames <= 0 do headless_frames = 100
+		if !has_seed do seed_marks = 100
+	}
+
+	is_headless := headless_frames > 0 || run_bench
+
+	app_bytes, alloc_ok := os.memory_allocate(size_of(Studio_App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^Studio_App)(raw_data(app_bytes))
+
+	if !studio_alloc_buffers(app) do return 1
+
+	win_w := 1280
+	win_h := 720
+	seed_val := u64(seed_marks if seed_marks > 0 else 42)
+	studio_init(app, win_w, win_h, seed_val)
+
+	opts := host.Window_Options{
+		title    = "cliche — Screenshot Annotation Studio (Formula)",
+		size     = base.vec2(f32(win_w), f32(win_h)),
+		headless = is_headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, studio_build, rawptr(app)) {
+		studio_destroy(app)
+		return 1
+	}
+	// LIFO teardown: cancel/wait worker channels and free pixel buffers before closing host & pool.
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+	defer studio_destroy(app)
+
+	if is_headless {
+		// 1. Measure 1920x1080 flatten latency with seeded marks (default 100).
+		bench_marks := seed_marks if seed_marks > 0 else 100
+		flatten_ms, flat_ok := bench_flatten_1080p(app, bench_marks, seed_val)
+		if !flat_ok do return 1
+
+		// 2. Measure 3-frame 1280x400 scrolling-capture Stitcher latency.
+		stitch_ms, stitched_h, stitch_ok := bench_stitch_3_frames()
+		if !stitch_ok do return 1
+
+		// 3. Re-initialize 1280x720 synthetic capture + seeded marks for UI frame benchmark.
+		studio_init(app, win_w, win_h, seed_val)
+		if len(input_file) > 0 {
+			studio_request_load_file(app, input_file)
+			_ = tasks.pool_step_inline(app.shared.pool)
+			studio_poll_tasks(app)
+		}
+		if seed_marks > 0 {
+			doc_seed_marks(&app.doc, seed_marks, seed_val)
+		} else {
+			doc_seed_marks(&app.doc, 16, seed_val)
+		}
+
+		vp := base.rect(0.0, 0.0, f32(win_w), f32(win_h))
+		// Warmup 2 frames to populate the glyph atlas.
+		for _ in 0 ..< 2 {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+
+		total_layout_ns := i64(0)
+		total_raster_ns := i64(0)
+		for _ in 0 ..< headless_frames {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+
+			t0 := os.monotonic_nanoseconds()
+			render.draw_list_clear(&app.main.draw_list)
+			ui.begin_frame(app.main.state, vp, &app.main.win.events, 1.0 / 60.0, app.shared.font_sys, &app.main.draw_list)
+			studio_build(&app.main, base.vec2(f32(win_w), f32(win_h)))
+			ui.end_frame(app.main.state)
+			t1 := os.monotonic_nanoseconds()
+
+			render.framebuffer_clear(&app.main.fb, app.main.background)
+			render.rasterize(&app.main.fb, &app.main.draw_list, app.shared.font_sys)
+			t2 := os.monotonic_nanoseconds()
+
+			l_ns := t1 - t0
+			r_ns := t2 - t1
+			total_layout_ns += l_ns
+			total_raster_ns += r_ns
+			prefs_page.frame_ring_push(&app.prefs.diagnostics, f32(l_ns) / 1000.0, f32(r_ns) / 1000.0)
+		}
+
+		checksum := render.framebuffer_checksum(&app.main.fb)
+		layout_us := f64(total_layout_ns) / (f64(headless_frames) * 1000.0)
+		raster_us := f64(total_raster_ns) / (f64(headless_frames) * 1000.0)
+		total_us := layout_us + raster_us
+
+		out_buf: [1024]u8
+		out_arena := memory.arena_make(out_buf[:])
+		fmt_args := [8]format.Value{
+			format.value(headless_frames),
+			format.value(app.doc.mark_count),
+			format.value(flatten_ms),
+			format.value(stitch_ms),
+			format.value(stitched_h),
+			format.value(layout_us),
+			format.value(raster_us),
+			format.value(total_us),
+		}
+		if line, ok := format.format_arena(
+			&out_arena,
+			"cliche_fm: {0} headless frames (1280x720, {1} marks)\n  flatten(1920x1080, {1} marks)={2:.3f} ms\n  stitch(3x 1280x400 -> 1280x{4})={3:.3f} ms\n  ui_frame: layout+draw={5:.1f} us/frame, raster={6:.1f} us/frame, total={7:.1f} us/frame\n",
+			fmt_args[:],
+		); ok {
+			_ = os.write_standard_output(line)
+		}
+		chk_buf: [128]u8
+		chk_arena := memory.arena_make(chk_buf[:])
+		chk_args := [1]format.Value{format.value(checksum)}
+		if cline, ok := format.format_arena(&chk_arena, "  checksum=0x{0:016x}\n", chk_args[:]); ok {
+			_ = os.write_standard_output(cline)
+		}
+		return 0
+	}
+
+	// Interactive mode: start worker threads before loading optional file arg.
+	if tasks.pool_start(app.shared.pool, 2) {
+		app.shared.pool_started = true
+	}
+	if len(input_file) > 0 {
+		studio_request_load_file(app, input_file)
+	} else if seed_marks > 0 {
+		doc_seed_marks(&app.doc, seed_marks, seed_val)
+	} else {
+		doc_seed_marks(&app.doc, 6, seed_val)
+	}
+
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		t0 := os.monotonic_nanoseconds()
+		if !host.host_frame(&app.main) do break
+		t1 := os.monotonic_nanoseconds()
+		prefs_page.frame_ring_push(&app.prefs.diagnostics, 0.0, f32(t1 - t0) / 1000.0)
+		host.hosts_wait(hosts[:], 16)
+	}
+	return 0
+}

@@ -48,3 +48,5 @@ documentation (`README.md` at the root) and not the map of the code (`docs/archi
   setting; which windows have one
 - [features/views.md](features/views.md): the dialogs and the preview as gui_toolkit's views; several windows owning
   views, an editor's instances, where each view opens
+- [infrastructure/formula-port.md](infrastructure/formula-port.md): the pure-Formula annotation studio, software RGBA8
+  flattener, vertical scrolling-capture stitcher, and off-thread `gt:tasks` pipeline (`src_fm/`, `build.fm`, `tests_fm/`)

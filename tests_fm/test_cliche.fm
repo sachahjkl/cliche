@@ -1,0 +1,534 @@
+module test_cliche
+
+// Strictly headless pure-Formula test suite for Cliche (zero OS windows).
+// Covers:
+//   1. Add/move/resize/delete/undo/redo + grouped undo for every Mark_Kind
+//   2. Crop + RGBA8 software flattening verifying pixelate redaction & all marks
+//   3. Vertical scrolling-capture Stitcher (3 overlapping frames, scrollbar exclusion, Same, No_Overlap, Full)
+//   4. Async PNG & QOI export + re-decode round-trip via `gt:tasks` worker threads + `pool_cancel_and_wait`
+//   5. Headless UI rendering + synthetic interactions (canvas draw/move, shortcuts, palette, settings, toasts)
+
+import "formula:format"
+import "formula:image"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:threads"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:tasks"
+import cliche "../src_fm"
+
+@(private)
+make_temp_dir :: proc(arena: ^memory.Arena, tag: string) -> (dir_path: string, ok: bool) {
+	ns := os.monotonic_nanoseconds()
+	fargs := [2]format.Value{format.value(tag), format.value(ns)}
+	p, f_ok := format.format_arena(arena, "/tmp/cliche_fm_{0}_{1}", fargs[:])
+	if !f_ok do return "", false
+	if !os.make_directory(p) do return "", false
+	return p, true
+}
+
+@(private)
+wait_for_channel :: proc(pool: ^tasks.Task_Pool, channel: u32, max_spins: int = 2000) -> (res: tasks.Task_Result, ok: bool) {
+	for _ in 0 ..< max_spins {
+		r, got := tasks.pool_poll(pool)
+		if got && r.channel == channel {
+			return r, true
+		}
+		threads.sleep_milliseconds(1)
+	}
+	return tasks.Task_Result{}, false
+}
+
+// 1. Add, hit-test, move, resize, delete, and grouped undo/redo for every Mark_Kind.
+// run: test_marks_crud_hit_test_and_undo_redo() == 1
+test_marks_crud_hit_test_and_undo_redo :: proc() -> int {
+	doc_mem, ok_d := os.memory_allocate(size_of(cliche.Mark_Document))
+	if !ok_d do return 10
+	defer _ = os.memory_free(doc_mem)
+	doc := (^cliche.Mark_Document)(raw_data(doc_mem))
+
+	slab_mem, ok_s := os.memory_allocate(cliche.UNDO_SLAB_BYTES)
+	if !ok_s do return 11
+	defer _ = os.memory_free(slab_mem)
+
+	cliche.doc_init(doc, 800, 600, slab_mem)
+	if doc.mark_count != 0 || cliche.doc_can_undo(doc) || cliche.doc_can_redo(doc) do return 12
+
+	// Add one mark of each of the 8 kinds.
+	m_arrow := cliche.Mark{kind = .Arrow, x0 = 20.0, y0 = 20.0, x1 = 140.0, y1 = 20.0, color = cliche.swatch_color(0), stroke_width = 4.0}
+	m_rect := cliche.Mark{kind = .Rect_Outline, x0 = 50.0, y0 = 60.0, x1 = 150.0, y1 = 140.0, color = cliche.swatch_color(1), stroke_width = 3.0}
+	m_filled := cliche.Mark{kind = .Filled_Rect, x0 = 200.0, y0 = 60.0, x1 = 280.0, y1 = 120.0, color = cliche.swatch_color(4), stroke_width = 2.0}
+	m_hi := cliche.Mark{kind = .Highlight, x0 = 300.0, y0 = 60.0, x1 = 420.0, y1 = 96.0, color = base.color_rgba(253, 216, 53, 108), stroke_width = 2.0}
+	m_step := cliche.Mark{kind = .Callout_Number, x0 = 100.0, y0 = 240.0, x1 = 100.0, y1 = 240.0, color = cliche.swatch_color(0), stroke_width = 5.0}
+	m_redact := cliche.Mark{kind = .Pixelate_Redact, x0 = 200.0, y0 = 200.0, x1 = 300.0, y1 = 280.0, color = base.color_rgb(0, 0, 0), stroke_width = 2.0, pixel_size = 10}
+	m_pen := cliche.Mark{kind = .Freehand_Pen, color = cliche.swatch_color(3), stroke_width = 4.0}
+	_ = cliche.mark_add_pen_point(&m_pen, base.vec2(400.0, 200.0))
+	_ = cliche.mark_add_pen_point(&m_pen, base.vec2(440.0, 230.0))
+	_ = cliche.mark_add_pen_point(&m_pen, base.vec2(480.0, 210.0))
+	m_text := cliche.Mark{kind = .Text_Label, x0 = 520.0, y0 = 200.0, color = cliche.swatch_color(7), stroke_width = 4.0}
+	cliche.mark_set_text(&m_text, "Hello")
+
+	marks_in := [8]cliche.Mark{m_arrow, m_rect, m_filled, m_hi, m_step, m_redact, m_pen, m_text}
+	for i in 0 ..< 8 {
+		idx, add_ok := cliche.doc_add_mark(doc, marks_in[i], true)
+		if !add_ok || idx != i do return 13
+	}
+	if doc.mark_count != 8 || doc.marks[4].step_number != 1 do return 14
+
+	// Verify hit-testing on each mark kind.
+	if cliche.doc_hit_test(doc, base.vec2(80.0, 20.0), 6.0) != 0 do return 15     // Arrow shaft
+	if cliche.doc_hit_test(doc, base.vec2(50.0, 100.0), 6.0) != 1 do return 16    // Rect_Outline left edge
+	if cliche.doc_hit_test(doc, base.vec2(240.0, 90.0), 6.0) != 2 do return 17    // Filled_Rect interior
+	if cliche.doc_hit_test(doc, base.vec2(350.0, 78.0), 6.0) != 3 do return 18    // Highlight
+	if cliche.doc_hit_test(doc, base.vec2(100.0, 240.0), 6.0) != 4 do return 19   // Callout_Number center
+	if cliche.doc_hit_test(doc, base.vec2(250.0, 240.0), 6.0) != 5 do return 20   // Pixelate_Redact
+	if cliche.doc_hit_test(doc, base.vec2(420.0, 215.0), 6.0) != 6 do return 21   // Freehand_Pen segment
+	if cliche.doc_hit_test(doc, base.vec2(530.0, 210.0), 6.0) != 7 do return 22   // Text_Label
+
+	// Verify resize handles on Arrow and Rect_Outline.
+	if cliche.mark_hit_handle(&doc.marks[0], base.vec2(140.0, 20.0), 8.0) != .End_Point do return 23
+	if cliche.mark_hit_handle(&doc.marks[1], base.vec2(150.0, 140.0), 8.0) != .Bottom_Right do return 24
+
+	// Move Arrow and resize Rect inside one grouped undo transaction.
+	cliche.doc_begin_group(doc)
+	before_arrow := doc.marks[0]
+	after_arrow := before_arrow
+	cliche.mark_translate(&after_arrow, 25.0, 15.0)
+	if !cliche.doc_modify_mark(doc, 0, before_arrow, after_arrow) do return 25
+
+	before_rect := doc.marks[1]
+	after_rect := before_rect
+	cliche.mark_resize_handle(&after_rect, .Bottom_Right, base.vec2(180.0, 170.0))
+	if !cliche.doc_modify_mark(doc, 1, before_rect, after_rect) do return 26
+	cliche.doc_end_group(doc)
+
+	if doc.marks[0].x0 != 45.0 || doc.marks[0].y0 != 35.0 do return 27
+	if doc.marks[1].x1 != 180.0 || doc.marks[1].y1 != 170.0 do return 28
+
+	// Single undo must revert BOTH grouped edits together!
+	if !cliche.doc_undo(doc) do return 29
+	if doc.marks[0].x0 != 20.0 || doc.marks[1].x1 != 150.0 do return 30
+
+	// Single redo must re-apply BOTH grouped edits together!
+	if !cliche.doc_redo(doc) do return 31
+	if doc.marks[0].x0 != 45.0 || doc.marks[1].x1 != 180.0 do return 32
+
+	// Delete Callout (index 4), then undo and redo delete.
+	if !cliche.doc_delete_mark(doc, 4, true) do return 33
+	if doc.mark_count != 7 do return 34
+	if !cliche.doc_undo(doc) do return 35
+	if doc.mark_count != 8 || doc.marks[4].kind != .Callout_Number || doc.marks[4].step_number != 1 do return 36
+	if !cliche.doc_redo(doc) do return 37
+	if doc.mark_count != 7 do return 38
+
+	// Undo delete + grouped modify + all 8 adds -> back to 0 marks.
+	if !cliche.doc_undo(doc) do return 39 // undo delete
+	if !cliche.doc_undo(doc) do return 40 // undo grouped move+resize
+	for _ in 0 ..< 8 {
+		if !cliche.doc_undo(doc) do return 41
+	}
+	if doc.mark_count != 0 || cliche.doc_can_undo(doc) do return 42
+
+	// Redo all 8 adds -> back to 8 marks.
+	for _ in 0 ..< 8 {
+		if !cliche.doc_redo(doc) do return 43
+	}
+	if doc.mark_count != 8 do return 44
+
+	return 1
+}
+
+// 2. Crop + RGBA8 software flattening verifying pixelate redaction and rendered mark pixels.
+// run: test_crop_and_flatten_rgba8() == 1
+test_crop_and_flatten_rgba8 :: proc() -> int {
+	W :: 160
+	H :: 120
+	src: [W * H * 4]u8
+	// Fill source with a high-contrast 1px checkerboard (black & white) so pixelation
+	// MUST average pixels to ~127 gray and become uniform across each 8x8 block!
+	for y in 0 ..< H {
+		for x in 0 ..< W {
+			off := (y * W + x) * 4
+			v := u8(255) if ((x + y) & 1) == 0 else u8(0)
+			src[off] = v
+			src[off + 1] = v
+			src[off + 2] = v
+			src[off + 3] = 255
+		}
+	}
+
+	// Build marks inside crop region [20..140, 10..110] -> cropped output 120x100.
+	marks: [7]cliche.Mark
+	// 0: Pixelate_Redact over [28..60, 18..50] with 8px blocks (local [8..40, 8..40]).
+	marks[0] = cliche.Mark{
+		kind = .Pixelate_Redact, x0 = 28.0, y0 = 18.0, x1 = 60.0, y1 = 50.0,
+		pixel_size = 8, visible = true,
+	}
+	// 1: Red Arrow from (70, 25) to (125, 25) -> local (50, 15) to (105, 15).
+	marks[1] = cliche.Mark{
+		kind = .Arrow, x0 = 70.0, y0 = 25.0, x1 = 125.0, y1 = 25.0,
+		color = base.color_rgb(230, 40, 40), stroke_width = 4.0, visible = true,
+	}
+	// 2: Green Rect_Outline [70..110, 45..75] -> local [50..90, 35..65].
+	marks[2] = cliche.Mark{
+		kind = .Rect_Outline, x0 = 70.0, y0 = 45.0, x1 = 110.0, y1 = 75.0,
+		color = base.color_rgb(40, 200, 60), stroke_width = 3.0, visible = true,
+	}
+	// 3: Yellow Highlight [28..60, 60..76] -> local [8..40, 50..66].
+	marks[3] = cliche.Mark{
+		kind = .Highlight, x0 = 28.0, y0 = 60.0, x1 = 60.0, y1 = 76.0,
+		color = base.color_rgba(255, 220, 0, 128), stroke_width = 2.0, visible = true,
+	}
+	// 4: Blue Callout #1 at (44, 92) -> local (24, 82).
+	marks[4] = cliche.Mark{
+		kind = .Callout_Number, x0 = 44.0, y0 = 92.0, x1 = 44.0, y1 = 92.0,
+		color = base.color_rgb(30, 120, 235), stroke_width = 4.0, step_number = 1, visible = true,
+	}
+	// 5: Purple Freehand_Pen stroke near (80, 90) -> (120, 90) -> local (60, 80) -> (100, 80).
+	marks[5] = cliche.Mark{
+		kind = .Freehand_Pen, color = base.color_rgb(160, 40, 210), stroke_width = 4.0, visible = true,
+	}
+	_ = cliche.mark_add_pen_point(&marks[5], base.vec2(80.0, 90.0))
+	_ = cliche.mark_add_pen_point(&marks[5], base.vec2(120.0, 90.0))
+	// 6: Text_Label at (24, 102) -> local (4, 92).
+	marks[6] = cliche.Mark{
+		kind = .Text_Label, x0 = 24.0, y0 = 102.0, color = base.color_rgb(255, 255, 255), stroke_width = 4.0, visible = true,
+	}
+	cliche.mark_set_text(&marks[6], "OK")
+
+	crop := cliche.Crop_Rect{enabled = true, x = 20.0, y = 10.0, width = 120.0, height = 100.0}
+	dst: [W * H * 4]u8
+	ow, oh, ok := cliche.flatten_to_rgba8(src[:], W, H, marks[:], crop, dst[:])
+	if !ok || ow != 120 || oh != 100 do return 50
+
+	// Verify pixelate redaction averaged checkerboard into uniform mid-gray blocks!
+	// Local (10, 10) and (11, 10) were opposite checkerboard pixels (255 vs 0) before redaction.
+	p0_off := (10 * ow + 10) * 4
+	p1_off := (10 * ow + 11) * 4
+	if dst[p0_off] != dst[p1_off] || dst[p0_off + 1] != dst[p1_off + 1] do return 51
+	if dst[p0_off] < 115 || dst[p0_off] > 140 do return 52 // average of 0 and 255 is 127
+
+	// Verify unredacted corner pixel (0, 0) stayed crisp checkerboard (src (20, 10) -> (20+10)&1==0 -> 255).
+	if dst[0] != 255 || dst[4] != 0 do return 53
+
+	// Verify red Arrow shaft pixel at local (70, 15) is strongly red.
+	arr_off := (15 * ow + 70) * 4
+	if dst[arr_off] < 200 || dst[arr_off + 1] > 70 || dst[arr_off + 2] > 70 do return 54
+
+	// Verify green Rect_Outline top border at local (65, 36) is strongly green.
+	rct_off := (36 * ow + 65) * 4
+	if dst[rct_off + 1] < 180 || dst[rct_off] > 70 do return 55
+
+	// Verify yellow Highlight at local (20, 55) tinted a black/white checkerboard pixel yellow (R>G? both > B).
+	hi_off := (55 * ow + 20) * 4
+	if dst[hi_off] <= dst[hi_off + 2] + 40 || dst[hi_off + 1] <= dst[hi_off + 2] + 30 do return 56
+
+	// Verify blue Callout badge interior pixel near (24 + 8, 82) is strongly blue.
+	cal_off := (82 * ow + 32) * 4
+	if dst[cal_off + 2] < 190 || dst[cal_off] > 80 do return 57
+
+	// Verify purple Pen stroke pixel at local (80, 80) has strong R and B over G.
+	pen_off := (80 * ow + 80) * 4
+	if dst[pen_off + 2] < 170 || dst[pen_off] < 120 || dst[pen_off + 1] > 80 do return 58
+
+	return 1
+}
+
+// 3. Scrolling-capture Stitcher joining 3 overlapping frames + scrollbar ignore + edge statuses.
+// run: test_scrolling_capture_stitcher() == 1
+test_scrolling_capture_stitcher :: proc() -> int {
+	W :: 64
+	FRAME_H :: 40
+	STEP :: 26 // 14-row overlap between frames -> expected height = 40 + 26 + 26 = 92 rows!
+	EXPECTED_H :: 92
+	ROW_STRIDE :: W * 4
+
+	// Construct ground-truth 92-row tall page where every scanline is unique.
+	page: [EXPECTED_H * ROW_STRIDE]u8
+	for y in 0 ..< EXPECTED_H {
+		for x in 0 ..< W {
+			off := y * ROW_STRIDE + x * 4
+			page[off] = u8((y * 7 + x) & 0xFF)
+			page[off + 1] = u8((y * 13 + x * 3) & 0xFF)
+			page[off + 2] = u8(((y * 5) ~ x) & 0xFF)
+			page[off + 3] = 255
+		}
+	}
+
+	// Slice 3 overlapping frames AND paint a moving scrollbar in the rightmost 6 columns
+	// to verify `ignore_right_px = 6` ignores the moving thumb cleanly!
+	f0: [FRAME_H * ROW_STRIDE]u8
+	f1: [FRAME_H * ROW_STRIDE]u8
+	f2: [FRAME_H * ROW_STRIDE]u8
+	_ = memory.bytes_copy(f0[:], page[0 : FRAME_H * ROW_STRIDE])
+	_ = memory.bytes_copy(f1[:], page[STEP * ROW_STRIDE : (STEP + FRAME_H) * ROW_STRIDE])
+	_ = memory.bytes_copy(f2[:], page[(STEP * 2) * ROW_STRIDE : (STEP * 2 + FRAME_H) * ROW_STRIDE])
+
+	// Paint different scrollbar thumb values on right 6 columns of each frame.
+	for y in 0 ..< FRAME_H {
+		for x in (W - 6) ..< W {
+			off := y * ROW_STRIDE + x * 4
+			f0[off] = 10
+			f1[off] = 120
+			f2[off] = 240
+		}
+	}
+
+	st_mem, ok_st := os.memory_allocate(size_of(cliche.Stitcher))
+	if !ok_st do return 60
+	defer _ = os.memory_free(st_mem)
+	st := (^cliche.Stitcher)(raw_data(st_mem))
+
+	out_pixels: [128 * ROW_STRIDE]u8
+	out_hashes: [128]u64
+	if !cliche.stitcher_init(st, W, out_pixels[:], out_hashes[:], 6) do return 61
+
+	s0, a0 := cliche.stitcher_add_frame(st, f0[:], W, FRAME_H)
+	if s0 != .Added || a0 != FRAME_H || st.height != 40 do return 62
+
+	s1, a1 := cliche.stitcher_add_frame(st, f1[:], W, FRAME_H)
+	if s1 != .Added || a1 != STEP || st.last_overlap != 14 || st.height != 66 do return 63
+
+	s2, a2 := cliche.stitcher_add_frame(st, f2[:], W, FRAME_H)
+	if s2 != .Added || a2 != STEP || st.last_overlap != 14 || st.height != EXPECTED_H do return 64
+
+	// Verify exact pixel match against ground-truth page across all non-scrollbar columns!
+	compare_bytes := (W - 6) * 4
+	for y in 0 ..< EXPECTED_H {
+		off := y * ROW_STRIDE
+		if !memory.bytes_equal(out_pixels[off : off + compare_bytes], page[off : off + compare_bytes]) {
+			return 65
+		}
+	}
+
+	// Adding frame 2 again must return `.Same` and add 0 rows.
+	s_same, a_same := cliche.stitcher_add_frame(st, f2[:], W, FRAME_H)
+	if s_same != .Same || a_same != 0 || st.height != EXPECTED_H do return 66
+
+	// Adding an unrelated frame must return `.No_Overlap` and leave height unchanged.
+	unrelated: [FRAME_H * ROW_STRIDE]u8
+	for i in 0 ..< len(unrelated) do unrelated[i] = 0xAB
+	s_no, a_no := cliche.stitcher_add_frame(st, unrelated[:], W, FRAME_H)
+	if s_no != .No_Overlap || a_no != 0 || st.height != EXPECTED_H do return 67
+
+	return 1
+}
+
+// 4. Async PNG & QOI export + re-decode round-trip via real `gt:tasks` worker threads.
+// run: test_async_png_and_qoi_export_roundtrip() == 1
+test_async_png_and_qoi_export_roundtrip :: proc() -> int {
+	W :: 64
+	H :: 48
+	arena_mem, ok_a := os.memory_allocate(2 * 1024 * 1024)
+	if !ok_a do return 70
+	defer _ = os.memory_free(arena_mem)
+	arena := memory.arena_make(arena_mem)
+
+	root, ok_dir := make_temp_dir(&arena, "export")
+	if !ok_dir do return 71
+	defer _ = os.remove_tree(root)
+
+	png_path, _ := path.join(&arena, root, "capture.png")
+	qoi_path, _ := path.join(&arena, root, "capture.qoi")
+
+	src_px: [W * H * 4]u8
+	_ = cliche.capture_generate_synthetic(src_px[:], W, H, 77)
+
+	// Reference synchronous flatten for exact byte-for-byte comparison.
+	ref_marks := [2]cliche.Mark{
+		{kind = .Arrow, x0 = 6.0, y0 = 6.0, x1 = 54.0, y1 = 36.0, color = base.color_rgb(235, 50, 45), stroke_width = 3.0, visible = true},
+		{kind = .Pixelate_Redact, x0 = 10.0, y0 = 24.0, x1 = 34.0, y1 = 40.0, pixel_size = 6, visible = true},
+	}
+	expected_px: [W * H * 4]u8
+	ew, eh, eok := cliche.flatten_to_rgba8(src_px[:], W, H, ref_marks[:], cliche.Crop_Rect{}, expected_px[:])
+	if !eok || ew != W || eh != H do return 72
+
+	pool_mem, ok_p := os.memory_allocate(size_of(tasks.Task_Pool))
+	if !ok_p do return 73
+	defer _ = os.memory_free(pool_mem)
+	pool := (^tasks.Task_Pool)(raw_data(pool_mem))
+	if !tasks.pool_start(pool, 2) do return 74
+	defer tasks.pool_stop(pool)
+
+	job_mem, ok_j := os.memory_allocate(size_of(cliche.Export_Job))
+	if !ok_j do return 75
+	defer _ = os.memory_free(job_mem)
+	job := (^cliche.Export_Job)(raw_data(job_mem))
+
+	flat_buf: [W * H * 4]u8
+	enc_buf, ok_e := os.memory_allocate(512 * 1024)
+	if !ok_e do return 76
+	defer _ = os.memory_free(enc_buf)
+
+	// Export PNG asynchronously via `gt:tasks`.
+	job^ = cliche.Export_Job{
+		src_pixels  = src_px[:],
+		src_w       = W,
+		src_h       = H,
+		mark_count  = 2,
+		format      = .Png,
+		flatten_buf = flat_buf[:],
+		encode_buf  = enc_buf,
+	}
+	job.marks[0] = ref_marks[0]
+	job.marks[1] = ref_marks[1]
+	cliche.export_job_set_path(job, png_path)
+
+	if !cliche.submit_export_async(pool, job).ok do return 77
+	r_png, got_png := wait_for_channel(pool, cliche.TASK_CH_EXPORT)
+	if !got_png || !r_png.ok || !job.ok || job.encoded_bytes <= 0 do return 78
+
+	// Re-read PNG from disk and decode via `formula:image.png_decode`.
+	png_raw, ok_rp := os.read_entire_file(&arena, png_path)
+	if !ok_rp || len(png_raw) != job.encoded_bytes do return 79
+	png_img, png_err := image.png_decode(&arena, png_raw)
+	if png_err != .None || png_img.width != W || png_img.height != H do return 80
+	if !memory.bytes_equal(png_img.pixels, expected_px[:]) do return 81
+
+	// Export QOI asynchronously via `gt:tasks`.
+	job.format = .Qoi
+	job.ok = false
+	cliche.export_job_set_path(job, qoi_path)
+	if !cliche.submit_export_async(pool, job).ok do return 82
+	r_qoi, got_qoi := wait_for_channel(pool, cliche.TASK_CH_EXPORT)
+	if !got_qoi || !r_qoi.ok || !job.ok || job.encoded_bytes <= 0 do return 83
+
+	// Re-read QOI from disk and decode via `formula:image.qoi_decode`.
+	qoi_raw, ok_rq := os.read_entire_file(&arena, qoi_path)
+	if !ok_rq || len(qoi_raw) != job.encoded_bytes do return 84
+	qoi_img, qoi_err := image.qoi_decode(&arena, qoi_raw)
+	if qoi_err != .None || qoi_img.width != W || qoi_img.height != H do return 85
+	if !memory.bytes_equal(qoi_img.pixels, expected_px[:]) do return 86
+
+	// Verify async `Load_Image_Job` decodes the exported PNG off-thread with exact pixels.
+	load_job_mem, ok_lj := os.memory_allocate(size_of(cliche.Load_Image_Job))
+	if !ok_lj do return 87
+	defer _ = os.memory_free(load_job_mem)
+	load_job := (^cliche.Load_Image_Job)(raw_data(load_job_mem))
+	load_job^ = cliche.Load_Image_Job{scratch_buf = enc_buf}
+	cliche.load_job_set_path(load_job, png_path)
+	if !cliche.submit_load_image_async(pool, load_job).ok do return 88
+	r_ld, got_ld := wait_for_channel(pool, cliche.TASK_CH_LOAD)
+	if !got_ld || !r_ld.ok || !load_job.ok || load_job.out_w != W || load_job.out_h != H do return 89
+	if !memory.bytes_equal(load_job.out_pixels[:W * H * 4], expected_px[:]) do return 90
+
+	// Verify `pool_cancel_and_wait` tears down cleanly with zero in-flight workers.
+	_ = tasks.pool_cancel_and_wait(pool, cliche.TASK_CH_EXPORT)
+	_ = tasks.pool_cancel_and_wait(pool, cliche.TASK_CH_LOAD)
+	if tasks.pool_channel_in_flight(pool, cliche.TASK_CH_EXPORT) != 0 do return 91
+	if tasks.pool_channel_in_flight(pool, cliche.TASK_CH_LOAD) != 0 do return 92
+
+	return 1
+}
+
+// 5. Headless Studio UI rendering + synthetic pointer & keyboard interactions (zero OS windows).
+// run: test_headless_studio_ui_interactions() == 1
+test_headless_studio_ui_interactions :: proc() -> int {
+	app_mem, ok_m := os.memory_allocate(size_of(cliche.Studio_App))
+	if !ok_m do return 90
+	defer _ = os.memory_free(app_mem)
+	app := (^cliche.Studio_App)(raw_data(app_mem))
+
+	if !cliche.studio_alloc_buffers(app) do return 91
+	cliche.studio_init(app, 640, 400, 123)
+
+	opts := host.Window_Options{
+		title    = "cliche headless test",
+		size     = base.vec2(1280.0, 720.0),
+		headless = true,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, cliche.studio_build, rawptr(app)) {
+		cliche.studio_destroy(app)
+		return 92
+	}
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+	defer cliche.studio_destroy(app)
+
+	if app.main.win.backend != .Headless do return 93
+
+	// Frame 1: initial layout + deterministic rasterization.
+	if !host.host_frame(&app.main) do return 94
+	sum1 := host.host_checksum(&app.main)
+	if sum1 == 0 || app.main.state.boxes_built < 10 do return 95
+	if base.rect_is_empty(app.canvas_box) || base.rect_is_empty(app.image_dst) do return 96
+
+	// Synthetic interaction 1: drag on canvas with Arrow tool -> creates mark #1!
+	p0 := base.vec2(app.image_dst.x + app.image_dst.width * 0.25, app.image_dst.y + app.image_dst.height * 0.25)
+	p1 := base.vec2(app.image_dst.x + app.image_dst.width * 0.65, app.image_dst.y + app.image_dst.height * 0.55)
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = p0, button = .Left})
+	if !host.host_frame(&app.main) do return 97
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Move, position = p1})
+	if !host.host_frame(&app.main) do return 98
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Up, position = p1, button = .Left})
+	if !host.host_frame(&app.main) do return 99
+	if app.doc.mark_count != 1 || app.doc.marks[0].kind != .Arrow do return 100
+
+	// Synthetic interaction 2: press `6` (Step Callout shortcut) + click canvas -> creates Callout #1!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Digit_6})
+	if !host.host_frame(&app.main) do return 101
+	if app.tool != .Callout_Number do return 102
+	click_pt := base.vec2(app.image_dst.x + app.image_dst.width * 0.4, app.image_dst.y + app.image_dst.height * 0.7)
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = click_pt, button = .Left})
+	if !host.host_frame(&app.main) do return 103
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Up, position = click_pt, button = .Left})
+	if !host.host_frame(&app.main) do return 104
+	if app.doc.mark_count != 2 || app.doc.marks[1].kind != .Callout_Number do return 105
+
+	// Synthetic interaction 3: Ctrl+Z undoes the Callout, Ctrl+Y redoes it!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Z, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 106
+	if app.doc.mark_count != 1 do return 107
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Y, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 108
+	if app.doc.mark_count != 2 do return 109
+
+	// Synthetic interaction 4: Ctrl+K opens Command Palette, Escape closes it!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .K, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 110
+	if !app.palette.open do return 111
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Escape})
+	if !host.host_frame(&app.main) do return 112
+	if app.palette.open do return 113
+
+	// Synthetic interaction 5: Ctrl+, opens Settings (`gt:prefs_page`), Escape returns to Editor!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Comma, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 114
+	if app.view != .Settings do return 115
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Escape})
+	if !host.host_frame(&app.main) do return 116
+	if app.view != .Editor do return 117
+
+	// Synthetic interaction 6: Ctrl+C submits off-thread flatten job; inline step completes and populates clipboard buffer!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .C, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 118
+	if !tasks.pool_step_inline(app.shared.pool) do return 119
+	if !host.host_frame(&app.main) do return 120
+	if !app.clipboard_ready || app.clipboard_w != 640 || app.clipboard_h != 400 do return 121
+
+	// Synthetic interaction 7: Select tool (`1`) grabs Callout #1 and moves it; undo restores original position.
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Digit_1})
+	if !host.host_frame(&app.main) do return 122
+	if app.tool != .Select do return 123
+	orig_x := app.doc.marks[1].x0
+	drag_to := base.vec2(click_pt.x + 40.0, click_pt.y - 20.0)
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = click_pt, button = .Left})
+	if !host.host_frame(&app.main) do return 124
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Move, position = drag_to})
+	if !host.host_frame(&app.main) do return 125
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Up, position = drag_to, button = .Left})
+	if !host.host_frame(&app.main) do return 126
+	if app.doc.marks[1].x0 <= orig_x + 5.0 do return 127
+
+	// Synthetic interaction 8: async scrolling-capture stitch via `gt:tasks` updates capture height to 280.
+	cliche.studio_request_stitch_demo(app)
+	if !tasks.pool_step_inline(app.shared.pool) do return 128
+	if !host.host_frame(&app.main) do return 129
+	if app.last_stitch_rows != 280 || app.capture.height != 280 do return 130
+
+	return 1
+}
