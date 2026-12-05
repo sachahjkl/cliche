@@ -2,7 +2,7 @@
 
 One tall picture of a page that scrolls, stitched from its screens. The person chooses the page on the region's overlay
 (a rectangle, or a click on a framed window). Cliche then turns the mouse wheel over it a step at a time, takes the
-rectangle again after each step, and joins the screens with the toolkit's stitcher (`gt:image`, `stitch_begin`,
+rectangle again after each step, and joins the screens with the toolkit's stitcher (`trame:image`, `stitch_begin`,
 `stitch_add`, `stitch_end`). The picture goes to the run of the region's workflow, as a region's picture does.
 
 The tray's check item, the command palette and `cliche --scrolling-capture` start it. The same three, or Escape where
@@ -10,8 +10,8 @@ the system lets a program take Escape for a while (Windows), cancel it. A cancel
 
 ## Three threads' parts, one state machine
 
-`Scroll_Run` (`src/scrolling_capture.odin`) is the run's state machine: one union, one transition procedure
-(`scroll_step`), tested without a desktop (`src/scrolling_capture_test.odin`). Each transition gives one act for the
+`Scroll_Run` (`src/scrolling_capture.fm`) is the run's state machine: one union, one transition procedure
+(`scroll_step`), tested without a desktop (`src/scrolling_capture_test.fm`). Each transition gives one act for the
 app to do:
 
     Idle -(start, wheel can turn)-> Choosing -(rectangle)-> Capturing -(frame Added)-> Wheeling -(turned)-> Capturing

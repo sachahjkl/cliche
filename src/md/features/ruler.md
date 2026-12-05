@@ -26,4 +26,4 @@ and which drawing apply.
 The line is drawn light on a dark edge, so it reads on any picture; the words sit beside its middle, on its upper side,
 kept inside the window. The overlay is not dimmed: the screen is measured as it is.
 
-The measure, the snap and the drag are pure (`src/ruler.odin`), tested without a window.
+The measure, the snap and the drag are pure (`src/ruler.fm`), tested without a window.

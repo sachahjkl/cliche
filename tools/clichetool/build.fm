@@ -1,0 +1,102 @@
+#module clichetool
+
+// build, test, check: the toolkit's (toolbox.build_commands), over cliche's options; shots: the windows offscreen.
+
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+tk_changelog :: #import "trame:changelog"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+// The French catalogue has every text of the code, translated: `clichetool i18n fr` writes it, check compares it.
+I18N_DIRS := [1]string{"src"}
+I18N := toolbox.I18n_Catalogues{dirs = I18N_DIRS[:], folder = "i18n"}
+
+TEST_PACKAGES := [2]toolbox.Test_Package{
+	{path = "src"},
+	{path = "src/update"},
+}
+
+// (notices: the notices name every crate the executable links: a new crate in the toolkit's native libraries changes them)
+build_options :: proc() -> toolbox.Build_Options {
+	p := project()
+	return {
+		project = p,
+		changelog_command = tk_changelog.command(p),
+		tests = TEST_PACKAGES[:],
+		catalogues = I18N,
+		notices = true,
+		prepare = prepare_windows_warp,
+	}
+}
+
+// On Windows, places WARP 1.0.22 (Shader Model 6.9, fetched by build_native -> trame fetch_d3d12) beside the test and shots
+// executables in build/; DIST_FILES never ships it.
+@(private = "file")
+prepare_windows_warp :: proc(p: toolbox.Project) -> bool {
+	#if target.OS != .Windows {
+		_ = p
+		return true
+	} else {
+		src := fmt.printf_alloc(context.temp_allocator, "%s/build/d3d10warp.dll", fmt.value(toolbox.toolkit_dir(p)))
+		if !os.path_exists(src) { return true }
+		_ = os.make_directory_all(toolbox.BUILD_DIR)
+		dst := fmt.printf_alloc(context.temp_allocator, "%s/d3d10warp.dll", fmt.value(toolbox.BUILD_DIR))
+		if err := os.copy_file_paths(dst, src); err != .None && !os.path_exists(dst) {
+			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "prepare: %s cannot be copied to %s: %d\n", fmt.value(src), fmt.value(dst), fmt.value(int(err))))
+			return false
+		}
+		return true
+	}
+}
+
+// `prepare`: builds the native library and Windows runtime assets so CI can cache them before tests.
+run_prepare :: proc(args: []string) -> cli.Exit {
+	if len(args) > 0 { _ = os.write_standard_error("clichetool prepare\n"); return .Usage }
+	p := project()
+	if !toolbox.build_native(p, release = true) { return .Failed }
+	if !prepare_windows_warp(p) { return .Failed }
+	return .Done
+}
+
+// The settings' pages, the editor, the history and the workflows, drawn offscreen by a build of the program with
+// CLICHE_SHOTS (src/shots.fm): no window opens.
+run_shots :: proc(args: []string) -> cli.Exit {
+	p := project()
+	folder := len(args) > 0 ? args[0] : "build/shots"
+	// (the windows named after the folder, else the defaults: "motion", frame by frame, only when named)
+	default_windows := [5]string{"settings", "editor", "history", "workflows", "record"}
+	windows := len(args) > 1 ? args[1:] : default_windows[:]
+	if !toolbox.build_native(p) { return .Failed }
+	if !prepare_windows_warp(p) { return .Failed }
+	_ = os.make_directory_all(folder)
+	out := fmt.printf_alloc(context.temp_allocator, "build/cliche-shots%s", fmt.value(target.OS == .Windows ? ".exe" : ""))
+	lucide := ""
+	if os.path_exists(toolbox.LUCIDE_SUBSET_FILE) {
+		if abs, err := os.get_absolute_path(toolbox.LUCIDE_SUBSET_FILE, context.temp_allocator); err == .None {
+			lucide, _ = strings.replace_all(context.temp_allocator, abs, "\\", "/")
+		}
+	}
+	defs := collections.array_alloc_make(context.temp_allocator, string, 12)
+	collections.array_alloc_append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide))
+	collections.array_alloc_append(&defs, "DEBUG=true")
+	collections.array_alloc_append(&defs, fmt.printf_alloc(context.temp_allocator, "CLICHE_SHOTS=%s", fmt.value(folder)))
+	opts := toolbox.Formula_Build_Options{
+		pkg             = "src",
+		out             = out,
+		root            = toolbox.toolkit_dir(p),
+		collections     = toolbox.project_collections(p),
+		defines         = collections.array_alloc_slice(&defs),
+		link_native     = true,
+		link_fontconfig = target.OS == .Linux,
+	}
+	if !toolbox.formula_build_exe(opts, {echo = true}) { return .Failed }
+	// (one window a run: a headless renderer has only its first one)
+	for window in windows {
+		if !toolbox.run({out, window}, {echo = true}) { return .Failed }
+	}
+	return .Done
+}

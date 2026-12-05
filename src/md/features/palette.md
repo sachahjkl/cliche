@@ -1,8 +1,8 @@
 # cliche's command palettes
 
 cliche's palettes are the toolkit's one palette (gui_toolkit's `src/md/features/palette.md`, `docs/palette.md`), fed
-by sources. Code: `src/palette.odin` (cliche's sources), `history_palette_feed` and `history_palette_chosen` in
-`src/history_view.odin`, `editor_palette_feed` in `src/editor.odin`, `workflow_add_feed` in `src/workflow_view.odin`.
+by sources. Code: `src/palette.fm` (cliche's sources), `history_palette_feed` and `history_palette_chosen` in
+`src/history_view.fm`, `editor_palette_feed` in `src/editor.fm`, `workflow_add_feed` in `src/workflow_view.fm`.
 
 ## Purpose
 

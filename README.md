@@ -116,7 +116,7 @@ of the history with nothing copied, saved or sent: each step shows what it made.
     ./build.sh            (Linux, in `nix develop`)
     build.bat             (Windows)
 
-`odin run tools/clichetool ... -- help` lists every step. See [AGENTS.md](AGENTS.md).
+`./build/clichetool help` lists every step. See [AGENTS.md](AGENTS.md).
 
 ## Licence
 

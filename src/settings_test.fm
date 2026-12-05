@@ -1,0 +1,14 @@
+#module cliche
+
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
+
+// Every preference has its line in docs/configuration.md: a setting nobody can read about does not exist for the user.
+@(test)
+every_preference_is_documented :: proc(t: ^testing.T) {
+	doc :: #load("../docs/configuration.md", string)
+	for d in PREF_DEFS {
+		testing.expectf(t, strings.contains(doc, fmt.printf_alloc(context.temp_allocator, "| `%s` |", fmt.value(d.name))), "%s is in docs/configuration.md", fmt.value(d.name))
+	}
+}

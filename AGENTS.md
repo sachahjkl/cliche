@@ -1,7 +1,7 @@
 # cliche
 
-A screenshot and screen-recording tool for Linux (Wayland first) and Windows, in Odin, on the `ext/gui_toolkit` submodule
-(collection `gt`). In the spirit of ShareX: capture, then a workflow the user edits as a graph (transforms, branches,
+A screenshot and screen-recording tool for Linux (Wayland first) and Windows, in Formula, on the `ext/gui_toolkit` submodule
+(Trame, collection `trame`). In the spirit of ShareX: capture, then a workflow the user edits as a graph (transforms, branches,
 conditions, the editor as a step, clipboard, file, upload, QR, OCR).
 
 Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/architecture.md](docs/architecture.md),
@@ -9,29 +9,32 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/
 
 ## Build and test
 
-Every step is a command of `tools/clichetool` (`help` lists them):
+Every step is a command of `tools/clichetool` (`help` lists them). Build `tools/clichetool` once:
 
-    odin run tools/clichetool -collection:gt=ext/gui_toolkit/src -out:build/clichetool -keep-executable -- <command>
+    mkdir -p build
+    formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/clichetool -o build/clichetool.o
+    cc -no-pie build/clichetool.o -lm -ldl -lpthread -o build/clichetool && rm -f build/clichetool.o
+    ./build/clichetool <command>
 
 - `build [release]` builds `build/cliche` (`build.sh` / `build.bat` are shortcuts). Without `release`: no optimisation,
   the fastest build, for iterating.
-- `check`: `odin check -vet` for this system and for the other one, the changelog's fragments, the tests, a release build.
+- `check`: `formula check` for this system and for the other one, the changelog's fragments, the tests, a release build.
 - `changelog new <type> <text>` writes a fragment.
 - Linux: `nix develop` first (`flake.nix`). `nix build` builds the package.
 
 ## Rules
 
 - What another program could use goes in gui_toolkit, generic, with its docs, tests and changelog fragment (the capture
-  is `gt:capture`, the GIF encoder `gt:gif`); cliche then points to the toolkit's new tag.
-- Nothing slow on the interface's thread: capture, encoding, disk and network run on the worker (`src/worker.odin`), and
+  is `trame:capture`, the GIF encoder `trame:gif`); cliche then points to the toolkit's new tag.
+- Nothing slow on the interface's thread: capture, encoding, disk and network run on the worker (`src/worker.fm`), and
   their results are posted back.
-- The capture flow is one state machine (`src/flow.odin`): one union, one transition procedure, tested without a window.
-- A workflow's run is one state machine too (`src/workflow_run.odin`), pure and tested without a window; picture work
-  runs on the worker (`src/workflow_ops.odin`), the clipboard, notifications and the editor on the interface's thread
-  (`src/workflow_app.odin`). The node catalog (`src/workflow_nodes.odin`) describes each kind's ports and parameters:
+- The capture flow is one state machine (`src/flow.fm`): one union, one transition procedure, tested without a window.
+- A workflow's run is one state machine too (`src/workflow_run.fm`), pure and tested without a window; picture work
+  runs on the worker (`src/workflow_ops.fm`), the clipboard, notifications and the editor on the interface's thread
+  (`src/workflow_app.fm`). The node catalog (`src/workflow_nodes.fm`) describes each kind's ports and parameters:
   the inspector and the node's summary need no code per kind.
-- Platform code goes in files with a system suffix (`*_linux.odin`, `*_windows.odin`, `*_other.odin`).
-- A preference is a `config.Def` in `src/settings.odin` with its line in `docs/configuration.md` (a test checks it), and
+- Platform code goes in files with a system suffix (`*_linux.fm`, `*_windows.fm`, `*_other.fm`).
+- A preference is a `config.Def` in `src/settings.fm` with its line in `docs/configuration.md` (a test checks it), and
   its control on a page of the settings.
 - Tests never touch the person's desktop or clipboard: a test of a window runs offscreen.
 - Automation is a command of `tools/clichetool`, never a shell, batch, PowerShell, Python or Node script.

@@ -1,7 +1,7 @@
 # Views in cliche
 
 cliche's dialogs and panes are gui_toolkit's views (the toolkit's `src/md/features/views.md`, its `docs/views.md`).
-The code: `src/views.odin`, and each window's file for its own views.
+The code: `src/views.fm`, and each window's file for its own views.
 
 ## Purpose
 

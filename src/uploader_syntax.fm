@@ -1,0 +1,1269 @@
+#module cliche
+
+// ShareX's syntax in a custom uploader's texts: `{name}` or `{name:param|param}`, nested, with `\` before a `{`, `}`, `|` or
+// `\` that is only a character (https://getsharex.com/docs/custom-uploader). The parse is ShareX's own
+// (ShareXSyntaxParser.cs), so a file reads the same here: an unescaped `|` or `}` outside a call ends the text.
+//
+// What each name gives here:
+//   filename                 the file's name (URL-encoded in an address)
+//   input                    the text sent: the address a URL shortener shortens ("" for a file; URL-encoded in an address)
+//   random:a|b|c             one of them
+//   select:a|b|c             the first (cliche shows no window to choose)
+//   inputbox:title|default   the default text (no window either)
+//   outputbox:...            "" (no window)
+//   base64:text              the text in Base64
+//   response                 the answer's body
+//   responseurl              the address that answered, after the redirects
+//   header:name              a header of the answer (names without case)
+//   json:path, json:input|path       a JSONPath subset: `$.` optional, `a.b`, `[0]`, `['key']`
+//   xml:xpath, xml:input|xpath       an XPath subset: `/a/b`, `//b`, `*`, `[n]`, a last `@attr` or `text()`
+//   regex:pattern|group, regex:input|pattern|group   regex (no lookaround), a group by number or by name
+// The answer's names are refused in the request (no answer yet).
+
+#import "std:collections"
+base :: #import "std:encoding/base"
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+rand :: #import "std:random"
+#import "std:strings"
+#import "std:text/strconv"
+#import "std:text/utf8"
+#import "trame:ascii"
+http :: #import "trame:http"
+i18n :: #import "trame:i18n"
+
+// An upload's answer, as the syntax reads it.
+Answer :: struct {
+	status:  int,
+	text:    string,
+	url:     string,
+	headers: []http.Header,
+}
+
+// What the syntax of one text reads.
+Syntax :: struct {
+	file_name:  string,
+	input:      string,    // the text sent: the address a shortener shortens ("" for a file)
+	url_encode: bool,      // {filename} and {input} percent-encoded: the text is an address
+	answer:     ^Answer,   // nil: the request is being built, there is no answer yet
+}
+
+// `text` with its syntax expanded (allocator). problem: what went wrong, in the temp allocator ("": nothing).
+syntax_expand :: proc(text: string, s: Syntax, allocator: Allocator = context.temp_allocator) -> (out: string, problem: string) {
+	if text == "" { return "", "" }
+	e := Expander{syntax = s}
+	parsed, _ := expand_from(&e, text, false, 0)
+	if e.problem != "" { return "", e.problem }
+	return strings.clone_or_empty(allocator, parsed), ""
+}
+
+@(private = "file")
+Expander :: struct {
+	syntax:  Syntax,
+	problem: string,   // the first one; the rest of the text is still parsed, its result dropped
+}
+
+// ShareXSyntaxParser.Parse: from `start`, up to an unescaped `}` or `|` (end: its index), calling what is between braces.
+// in_call: the text is a call's name, and a `:` starts its parameters.
+@(private = "file")
+expand_from :: proc(e: ^Expander, text: string, in_call: bool, start: int) -> (out: string, end: int) {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	escape := false
+	i := start
+	for ; i < len(text); i += 1 {
+		c := text[i]
+		if !escape {
+			switch {
+			case c == '{':
+				parsed: string
+				parsed, i = expand_from(e, text, true, i + 1)
+				strings.allocator_builder_append_string(&b, parsed)
+				continue
+			case c == '}' || c == '|':
+				return finish(e, &b, in_call, nil), i
+			case c == '\\':
+				escape = true
+				continue
+			case in_call && c == ':':
+				params := collections.array_alloc_make(context.temp_allocator, string)
+				for {
+					p: string
+					p, i = expand_from(e, text, false, i + 1)
+					collections.array_alloc_append(&params, p)
+					if i >= len(text) || text[i] != '|' { break }
+				}
+				return call(e, strings.allocator_builder_to_string(&b), collections.array_alloc_slice(&params)), i
+			}
+		}
+		escape = false
+		strings.allocator_builder_append_byte(&b, c)
+	}
+	return finish(e, &b, in_call, nil), i
+}
+
+@(private = "file")
+finish :: proc(e: ^Expander, b: ^strings.Allocator_Builder, in_call: bool, params: []string) -> string {
+	return in_call ? call(e, strings.allocator_builder_to_string(b), params) : strings.allocator_builder_to_string(b)
+}
+
+@(private = "file")
+fail :: proc(e: ^Expander, problem: string) -> string {
+	if e.problem == "" { e.problem = problem }
+	return ""
+}
+
+@(private = "file")
+call :: proc(e: ^Expander, name: string, params: []string) -> string {
+	s := e.syntax
+	param :: proc(list: []string, i: int) -> string { return i < len(list) ? list[i] : "" }
+	n := ascii.lower(name, context.temp_allocator)
+	answer_names := n == "response" || n == "responseurl" || n == "header" || n == "json" || n == "xml" || n == "regex"
+	if answer_names && s.answer == nil {
+		return fail(e, fmt.printf_alloc(context.temp_allocator, i18n.tr("{%s} reads the host's answer: it is only for the URLs read from it"), fmt.value(name)))
+	}
+	switch n {
+	case "filename":    return s.url_encode ? url_encode(s.file_name) : s.file_name
+	case "input":       return s.url_encode ? url_encode(s.input) : s.input
+	case "random":
+		if len(params) == 0 { return fail(e, i18n.tr("{random} needs values: {random:a|b}")) }
+		return params[rand.int_max(len(params))]
+	case "select":      return param(params, 0)
+	case "inputbox":    return param(params, 1)
+	case "outputbox":   return ""
+	case "base64":
+		text := param(params, 0)
+		if text == "" { return "" }
+		src := transmute([]u8)text
+		buf := memory.allocator_make_slice(context.temp_allocator, u8, base.base64_encoded_len(len(src)))
+		written, err := base.base64_encode(buf, src)
+		if err != .None { return "" }
+		return string(written)
+	case "response":    return s.answer.text
+	case "responseurl": return s.answer.url
+	case "header":
+		value, _ := http.header_value(s.answer.headers, param(params, 0))
+		return value
+	case "json":
+		input, path := s.answer.text, param(params, 0)
+		if len(params) > 1 { input, path = params[0], params[1] }
+		if input == "" || path == "" { return "" }
+		text, problem := json_select(input, path)
+		if problem != "" { return fail(e, problem) }
+		return text
+	case "xml":
+		input, path := s.answer.text, param(params, 0)
+		if len(params) > 1 { input, path = params[0], params[1] }
+		if input == "" || path == "" { return "" }
+		text, problem := xml_select(input, path)
+		if problem != "" { return fail(e, problem) }
+		return text
+	case "regex":
+		input, pattern, group := s.answer.text, param(params, 0), param(params, 1)
+		if len(params) > 2 { input, pattern, group = params[0], params[1], params[2] }
+		if input == "" || pattern == "" { return "" }
+		text, problem := regex_select(input, pattern, group)
+		if problem != "" { return fail(e, problem) }
+		return text
+	}
+	if name == "" { return fail(e, i18n.tr("an empty {} in the uploader")) }
+	return fail(e, fmt.printf_alloc(context.temp_allocator, i18n.tr("the uploader uses {%s}, which Cliche does not know"), fmt.value(name)))
+}
+
+// Percent-encoding of everything but A-Z a-z 0-9 - _ . ~ (ShareX's URLHelpers.URLEncode).
+url_encode :: proc(s: string, allocator: Allocator = context.temp_allocator) -> string {
+	hex := "0123456789ABCDEF"
+	b := strings.allocator_builder_make(allocator, len(s))
+	for c in transmute([]u8)s {
+		switch c {
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_', '.', '~': strings.allocator_builder_append_byte(&b, c)
+		case:
+			strings.allocator_builder_append_byte(&b, '%')
+			strings.allocator_builder_append_byte(&b, hex[c >> 4])
+			strings.allocator_builder_append_byte(&b, hex[c & 15])
+		}
+	}
+	return strings.allocator_builder_to_string(&b)
+}
+
+// JSON
+
+// The value at `path` in the JSON `text`, as text (temp allocator): a string as it is, a number or a boolean as written,
+// null or nothing there "". An object or an array is a problem (ShareX refuses them too).
+json_select :: proc(text, path: string) -> (out: string, problem: string) {
+	value, err := json.parse_value(context.temp_allocator, transmute([]u8)text, allow_comments = true, allow_trailing_commas = true)
+	if err.kind != .None { return "", i18n.tr("the host's answer is not JSON") }
+	p := path
+	if strings.has_prefix(p, "$") { p = p[1:] }
+	v := value
+	for len(p) > 0 {
+		switch p[0] {
+		case '.':
+			p = p[1:]
+		case '[':
+			close := strings.index_byte(p, ']')
+			if close < 0 { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the JSON path %q has a [ with no ]"), fmt.value(path)) }
+			inner := strings.trim_space(p[1:close])
+			p = p[close + 1:]
+			if len(inner) >= 2 && (inner[0] == '\'' || inner[0] == '"') && inner[len(inner) - 1] == inner[0] {
+				obj, is_obj := v.(json.Object)
+				if !is_obj { return "", "" }
+				next_v, found := json.object_get(&obj, inner[1:len(inner) - 1])
+				if !found { return "", "" }
+				v = next_v
+			} else {
+				index, ok := strconv.parse_int(inner, 10)
+				if !ok { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the JSON path %q has an index Cliche does not read: [%s]"), fmt.value(path), fmt.value(inner)) }
+				arr, is_arr := v.(json.Array)
+				if !is_arr { return "", "" }
+				items := json.array_slice(&arr)
+				if index < 0 { index += len(items) }
+				if index < 0 || index >= len(items) { return "", "" }
+				v = items[index]
+			}
+		case:
+			end := strings.index_any(p, ".[")
+			key := end < 0 ? p : p[:end]
+			p = end < 0 ? "" : p[end:]
+			obj, is_obj := v.(json.Object)
+			if !is_obj { return "", "" }
+			next_v, found := json.object_get(&obj, key)
+			if !found { return "", "" }
+			v = next_v
+		}
+	}
+	switch x in v {
+	case json.String:  return string(x), ""
+	case json.Integer: return fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(x)), ""
+	case json.Float:   return fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(x)), ""
+	case json.Boolean: return x ? "True" : "False", ""   // (as .NET writes them: ShareX's own)
+	case json.Null:    return "", ""
+	case json.Array, json.Object:
+		return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the JSON path %q is a list or an object, not a text"), fmt.value(path))
+	}
+	return "", ""
+}
+
+// XML (pure-Formula DOM parser, SGML entity decoder, and XPath subset)
+
+@(private = "file") XML_DOCUMENT :: -1   // the node above the root element, where a path starts
+
+@(private = "file")
+Xml_Attr :: struct {
+	key: string,
+	val: string,
+}
+
+@(private = "file")
+Xml_Child :: union {
+	string,
+	int,   // index into Xml_Doc.elements
+}
+
+@(private = "file")
+Xml_Element :: struct {
+	ident:    string,
+	attribs:  collections.Array(Xml_Attr),
+	children: collections.Array(Xml_Child),
+}
+
+@(private = "file")
+Xml_Doc :: struct {
+	elements: collections.Array(Xml_Element),
+}
+
+@(private = "file")
+Xml_Parser :: struct {
+	src: string,
+	pos: int,
+	doc: Xml_Doc,
+}
+
+@(private = "file")
+xml_is_space :: proc "contextless" (c: u8) -> bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+@(private = "file")
+xml_is_name_byte :: proc "contextless" (c: u8) -> bool {
+	if c >= 0x80 { return true }
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == ':'
+}
+
+@(private = "file")
+xml_skip_space :: proc(p: ^Xml_Parser) {
+	for p.pos < len(p.src) && xml_is_space(p.src[p.pos]) { p.pos += 1 }
+}
+
+@(private = "file")
+xml_parse_name :: proc(p: ^Xml_Parser) -> string {
+	start := p.pos
+	for p.pos < len(p.src) && xml_is_name_byte(p.src[p.pos]) { p.pos += 1 }
+	return p.src[start:p.pos]
+}
+
+@(private = "file")
+xml_decode_entities :: proc(s: string) -> string {
+	if strings.index_byte(s, '&') < 0 { return s }
+	b := strings.allocator_builder_make(context.temp_allocator, len(s))
+	i := 0
+	for i < len(s) {
+		if s[i] != '&' {
+			strings.allocator_builder_append_byte(&b, s[i])
+			i += 1
+			continue
+		}
+		semi := strings.index_byte(s[i + 1:], ';')
+		if semi < 0 {
+			strings.allocator_builder_append_byte(&b, '&')
+			i += 1
+			continue
+		}
+		ent := s[i + 1 : i + 1 + semi]
+		decoded := true
+		switch ent {
+		case "amp":  strings.allocator_builder_append_byte(&b, '&')
+		case "lt":   strings.allocator_builder_append_byte(&b, '<')
+		case "gt":   strings.allocator_builder_append_byte(&b, '>')
+		case "quot": strings.allocator_builder_append_byte(&b, '"')
+		case "apos": strings.allocator_builder_append_byte(&b, '\'')
+		case:
+			if len(ent) >= 2 && ent[0] == '#' {
+				code: u64
+				ok: bool
+				if len(ent) >= 3 && (ent[1] == 'x' || ent[1] == 'X') {
+					code, ok = strconv.parse_u64(ent[2:], 16)
+				} else {
+					code, ok = strconv.parse_u64(ent[1:], 10)
+				}
+				if ok && code <= u64(utf8.MAXIMUM_RUNE) && utf8.is_valid_rune(u32(code)) {
+					strings.allocator_builder_append_rune(&b, u32(code))
+				} else {
+					decoded = false
+				}
+			} else {
+				decoded = false
+			}
+		}
+		if decoded {
+			i += semi + 2
+		} else {
+			strings.allocator_builder_append_byte(&b, '&')
+			i += 1
+		}
+	}
+	return strings.allocator_builder_to_string(&b)
+}
+
+// Skips `<?...?>`, `<!--...-->`, and `<!DOCTYPE ...>` / `<!...>` declarations.
+@(private = "file")
+xml_skip_misc :: proc(p: ^Xml_Parser) -> bool {
+	for {
+		xml_skip_space(p)
+		if p.pos >= len(p.src) { return true }
+		rest := p.src[p.pos:]
+		switch {
+		case strings.has_prefix(rest, "<?"):
+			end := strings.index_string(rest[2:], "?>")
+			if end < 0 { return false }
+			p.pos += 2 + end + 2
+		case strings.has_prefix(rest, "<!--"):
+			end := strings.index_string(rest[4:], "-->")
+			if end < 0 { return false }
+			p.pos += 4 + end + 3
+		case strings.has_prefix(rest, "<!") && !strings.has_prefix(rest, "<![CDATA["):
+			p.pos += 2
+			depth := 1
+			in_quote := u8(0)
+			for p.pos < len(p.src) && depth > 0 {
+				c := p.src[p.pos]
+				p.pos += 1
+				if in_quote != 0 {
+					if c == in_quote { in_quote = 0 }
+					continue
+				}
+				switch c {
+				case '"', '\'': in_quote = c
+				case '<':       depth += 1
+				case '>':       depth -= 1
+				}
+			}
+			if depth != 0 { return false }
+		case:
+			return true
+		}
+	}
+}
+
+@(private = "file")
+xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
+	if p.pos >= len(p.src) || p.src[p.pos] != '<' { return -1, false }
+	p.pos += 1
+	name := xml_parse_name(p)
+	if name == "" { return -1, false }
+
+	id = p.doc.elements.count
+	collections.array_alloc_append(&p.doc.elements, Xml_Element{
+		ident    = name,
+		attribs  = collections.array_alloc_make(context.temp_allocator, Xml_Attr),
+		children = collections.array_alloc_make(context.temp_allocator, Xml_Child),
+	})
+
+	// Parse attributes until `>` or `/>`.
+	self_closing := false
+	for {
+		xml_skip_space(p)
+		if p.pos >= len(p.src) { return -1, false }
+		if p.src[p.pos] == '>' {
+			p.pos += 1
+			break
+		}
+		if p.pos + 1 < len(p.src) && p.src[p.pos] == '/' && p.src[p.pos + 1] == '>' {
+			p.pos += 2
+			self_closing = true
+			break
+		}
+		attr_key := xml_parse_name(p)
+		if attr_key == "" { return -1, false }
+		xml_skip_space(p)
+		if p.pos >= len(p.src) || p.src[p.pos] != '=' { return -1, false }
+		p.pos += 1
+		xml_skip_space(p)
+		if p.pos >= len(p.src) || (p.src[p.pos] != '"' && p.src[p.pos] != '\'') { return -1, false }
+		quote := p.src[p.pos]
+		p.pos += 1
+		val_start := p.pos
+		for p.pos < len(p.src) && p.src[p.pos] != quote { p.pos += 1 }
+		if p.pos >= len(p.src) { return -1, false }
+		attr_val := xml_decode_entities(p.src[val_start:p.pos])
+		p.pos += 1
+		collections.array_alloc_append(&p.doc.elements.data[id].attribs, Xml_Attr{key = attr_key, val = attr_val})
+	}
+	if self_closing { return id, true }
+
+	// Parse children (text, CDATA, comments, PIs, nested elements) until `</name>`.
+	for p.pos < len(p.src) {
+		if p.src[p.pos] != '<' {
+			text_start := p.pos
+			for p.pos < len(p.src) && p.src[p.pos] != '<' { p.pos += 1 }
+			text := xml_decode_entities(p.src[text_start:p.pos])
+			collections.array_alloc_append(&p.doc.elements.data[id].children, Xml_Child(text))
+			continue
+		}
+		rest := p.src[p.pos:]
+		switch {
+		case strings.has_prefix(rest, "</"):
+			p.pos += 2
+			close_name := xml_parse_name(p)
+			xml_skip_space(p)
+			if p.pos >= len(p.src) || p.src[p.pos] != '>' || close_name != name { return -1, false }
+			p.pos += 1
+			return id, true
+		case strings.has_prefix(rest, "<!--"):
+			end := strings.index_string(rest[4:], "-->")
+			if end < 0 { return -1, false }
+			p.pos += 4 + end + 3
+		case strings.has_prefix(rest, "<![CDATA["):
+			end := strings.index_string(rest[9:], "]]>")
+			if end < 0 { return -1, false }
+			cdata := rest[9 : 9 + end]
+			collections.array_alloc_append(&p.doc.elements.data[id].children, Xml_Child(cdata))
+			p.pos += 9 + end + 3
+		case strings.has_prefix(rest, "<?"):
+			end := strings.index_string(rest[2:], "?>")
+			if end < 0 { return -1, false }
+			p.pos += 2 + end + 2
+		case:
+			child_id, child_ok := xml_parse_element(p)
+			if !child_ok { return -1, false }
+			collections.array_alloc_append(&p.doc.elements.data[id].children, Xml_Child(child_id))
+		}
+	}
+	return -1, false
+}
+
+@(private = "file")
+xml_parse_doc :: proc(src: string) -> (doc: Xml_Doc, ok: bool) {
+	s := strings.trim_prefix(src, "\xEF\xBB\xBF")
+	p := Xml_Parser{
+		src = s,
+		doc = Xml_Doc{elements = collections.array_alloc_make(context.temp_allocator, Xml_Element)},
+	}
+	if !xml_skip_misc(&p) { return {}, false }
+	if p.pos >= len(p.src) || p.src[p.pos] != '<' { return {}, false }
+	if _, root_ok := xml_parse_element(&p); !root_ok { return {}, false }
+	if !xml_skip_misc(&p) || p.pos != len(p.src) { return {}, false }
+	return p.doc, p.doc.elements.count > 0
+}
+
+// The text at `xpath` in the XML `text` (temp allocator): an element's text (all of it, children included), an
+// attribute's value, or "" when nothing is there.
+xml_select :: proc(text, xpath: string) -> (out: string, problem: string) {
+	doc, ok := xml_parse_doc(text)
+	if !ok { return "", i18n.tr("the host's answer is not XML") }
+	nodes := collections.array_alloc_make(context.temp_allocator, int)
+	collections.array_alloc_append(&nodes, XML_DOCUMENT)
+	rest := xpath
+	for len(rest) > 0 {
+		descendant := false
+		switch {
+		case strings.has_prefix(rest, "//"): descendant, rest = true, rest[2:]
+		case strings.has_prefix(rest, "/"):  rest = rest[1:]
+		}
+		end := strings.index_byte(rest, '/')
+		step := end < 0 ? rest : rest[:end]
+		rest = end < 0 ? "" : rest[end:]
+		if step == "" { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the XPath %q has an empty step"), fmt.value(xpath)) }
+		if descendant { nodes = xml_descendants(&doc, collections.array_alloc_slice(&nodes)) }
+		if step[0] == '@' || step == "text()" {
+			if rest != "" || nodes.count == 0 { return "", "" }
+			el := nodes.data[0]
+			if el == XML_DOCUMENT { return "", "" }
+			if step == "text()" { return xml_text(&doc, el, false), "" }
+			for a in collections.array_alloc_slice(&doc.elements.data[el].attribs) {
+				if a.key == step[1:] { return a.val, "" }
+			}
+			return "", ""
+		}
+		name, position := step, 0
+		if open := strings.index_byte(step, '['); open >= 0 {
+			if !strings.has_suffix(step, "]") { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the XPath %q has a [ with no ]"), fmt.value(xpath)) }
+			parse_ok: bool
+			position, parse_ok = strconv.parse_int(step[open + 1:len(step) - 1], 10)
+			if !parse_ok || position < 1 { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the XPath %q has a condition Cliche does not read: %s"), fmt.value(xpath), fmt.value(step[open:])) }
+			name = step[:open]
+		}
+		next := collections.array_alloc_make(context.temp_allocator, int)
+		for parent in collections.array_alloc_slice(&nodes) {
+			seen := 0
+			for child in xml_children(&doc, parent) {
+				if name != "*" && doc.elements.data[child].ident != name { continue }
+				seen += 1
+				if position == 0 || seen == position { collections.array_alloc_append(&next, child) }
+			}
+		}
+		nodes = next
+	}
+	if nodes.count == 0 || nodes.data[0] == XML_DOCUMENT { return "", "" }
+	return xml_text(&doc, nodes.data[0], true), ""
+}
+
+@(private = "file")
+xml_children :: proc(doc: ^Xml_Doc, el: int) -> []int {
+	out := collections.array_alloc_make(context.temp_allocator, int)
+	if el == XML_DOCUMENT {
+		if doc.elements.count > 0 { collections.array_alloc_append(&out, 0) }
+		return collections.array_alloc_slice(&out)
+	}
+	for v in collections.array_alloc_slice(&doc.elements.data[el].children) {
+		if child, is_child := v.(int); is_child { collections.array_alloc_append(&out, child) }
+	}
+	return collections.array_alloc_slice(&out)
+}
+
+// Each node and all below it, in document order: what `//` steps from.
+@(private = "file")
+xml_descendants :: proc(doc: ^Xml_Doc, nodes: []int) -> collections.Array(int) {
+	out := collections.array_alloc_make(context.temp_allocator, int)
+	for n in nodes { xml_walk(doc, n, &out) }
+	return out
+}
+
+@(private = "file")
+xml_walk :: proc(doc: ^Xml_Doc, el: int, into: ^collections.Array(int)) {
+	collections.array_alloc_append(into, el)
+	for child in xml_children(doc, el) { xml_walk(doc, child, into) }
+}
+
+@(private = "file")
+xml_text :: proc(doc: ^Xml_Doc, el: int, deep: bool) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	xml_write_text(doc, el, deep, &b)
+	return strings.allocator_builder_to_string(&b)
+}
+
+@(private = "file")
+xml_write_text :: proc(doc: ^Xml_Doc, el: int, deep: bool, into: ^strings.Allocator_Builder) {
+	for v in collections.array_alloc_slice(&doc.elements.data[el].children) {
+		switch x in v {
+		case string: strings.allocator_builder_append_string(into, x)
+		case int:    if deep { xml_write_text(doc, x, deep, into) }
+		}
+	}
+}
+
+// Regular expressions (pure-Formula PikeVM NFA engine: O(M*N), no lookaround)
+
+@(private = "file") RE_REPEAT_LIMIT :: 1000
+
+@(private = "file")
+Re_Range :: struct {
+	lo, hi: u32,
+}
+
+@(private = "file")
+Re_Shorthand :: enum u8 {
+	Digit, Non_Digit,
+	Word,  Non_Word,
+	Space, Non_Space,
+}
+
+@(private = "file")
+Re_Class :: struct {
+	negated:    bool,
+	ranges:     collections.Array(Re_Range),
+	shorthands: bit_set[Re_Shorthand; u8],
+}
+
+@(private = "file")
+Re_Ast_Kind :: enum u8 {
+	Empty,
+	Char,
+	Dot,
+	Class,
+	Anchor_Start,
+	Anchor_End,
+	Word_Bound,
+	Seq,
+	Alt,
+	Repeat,
+	Group,
+}
+
+@(private = "file")
+Re_Ast :: struct {
+	kind:     Re_Ast_Kind,
+	ch:       u32,                   // Char
+	class_id: int,                   // Class
+	group_id: int,                   // Group (0: non-capturing, > 0: capturing group number)
+	negated:  bool,                  // Word_Bound (\B)
+	min_rep:  int,                   // Repeat
+	max_rep:  int,                   // Repeat (-1: unbounded)
+	lazy:     bool,                  // Repeat
+	child:    int,                   // Repeat / Group
+	items:    collections.Array(int), // Seq / Alt
+}
+
+@(private = "file")
+Re_Op :: enum u8 {
+	Char,
+	Dot,
+	Any_Rune,
+	Class,
+	Anchor_Start,
+	Anchor_End,
+	Word_Bound,
+	Split,
+	Jmp,
+	Save,
+	Match,
+}
+
+@(private = "file")
+Re_Inst :: struct {
+	op: Re_Op,
+	a:  int,
+	b:  int,
+	ch: u32,
+}
+
+@(private = "file")
+Re_Program :: struct {
+	code:        collections.Array(Re_Inst),
+	classes:     collections.Array(Re_Class),
+	group_count: int,   // number of capturing groups (excluding group 0)
+	names:       collections.Map(string, int),
+}
+
+@(private = "file")
+Re_Parser :: struct {
+	src:         string,
+	pos:         int,
+	nodes:       collections.Array(Re_Ast),
+	classes:     collections.Array(Re_Class),
+	group_count: int,
+	names:       collections.Map(string, int),
+	err:         bool,
+}
+
+@(private = "file")
+re_is_word_rune :: proc "contextless" (r: u32) -> bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_'
+}
+
+@(private = "file")
+re_is_space_rune :: proc "contextless" (r: u32) -> bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == 0x0C || r == 0x0B
+}
+
+@(private = "file")
+re_match_shorthand :: proc "contextless" (sh: Re_Shorthand, r: u32) -> bool {
+	switch sh {
+	case .Digit:     return r >= '0' && r <= '9'
+	case .Non_Digit: return !(r >= '0' && r <= '9')
+	case .Word:      return re_is_word_rune(r)
+	case .Non_Word:  return !re_is_word_rune(r)
+	case .Space:     return re_is_space_rune(r)
+	case .Non_Space: return !re_is_space_rune(r)
+	}
+	return false
+}
+
+@(private = "file")
+re_match_class :: proc(c: ^Re_Class, r: u32) -> bool {
+	hit := false
+	for sh in Re_Shorthand {
+		if sh in c.shorthands && re_match_shorthand(sh, r) { hit = true; break }
+	}
+	if !hit {
+		for rng in collections.array_alloc_slice(&c.ranges) {
+			if r >= rng.lo && r <= rng.hi { hit = true; break }
+		}
+	}
+	return c.negated ? !hit : hit
+}
+
+@(private = "file")
+re_add_node :: proc(p: ^Re_Parser, node: Re_Ast) -> int {
+	id := p.nodes.count
+	collections.array_alloc_append(&p.nodes, node)
+	return id
+}
+
+@(private = "file")
+re_add_class :: proc(p: ^Re_Parser, c: Re_Class) -> int {
+	id := p.classes.count
+	collections.array_alloc_append(&p.classes, c)
+	return id
+}
+
+@(private = "file")
+re_next_rune :: proc(p: ^Re_Parser) -> (r: u32, ok: bool) {
+	if p.pos >= len(p.src) { return 0, false }
+	cp, w := strings.utf8_decode(p.src[p.pos:])
+	if w <= 0 { return 0, false }
+	p.pos += w
+	return cp, true
+}
+
+@(private = "file")
+re_parse_escape_rune :: proc(p: ^Re_Parser) -> (r: u32, sh: Re_Shorthand, is_sh: bool, ok: bool) {
+	c, has := re_next_rune(p)
+	if !has { p.err = true; return 0, .Digit, false, false }
+	switch c {
+	case 'd': return 0, .Digit, true, true
+	case 'D': return 0, .Non_Digit, true, true
+	case 'w': return 0, .Word, true, true
+	case 'W': return 0, .Non_Word, true, true
+	case 's': return 0, .Space, true, true
+	case 'S': return 0, .Non_Space, true, true
+	case 'n': return '\n', .Digit, false, true
+	case 'r': return '\r', .Digit, false, true
+	case 't': return '\t', .Digit, false, true
+	case 'f': return 0x0C, .Digit, false, true
+	case 'v': return 0x0B, .Digit, false, true
+	case 'x':
+		if p.pos + 2 <= len(p.src) {
+			if v, hok := strconv.parse_u64(p.src[p.pos : p.pos + 2], 16); hok {
+				p.pos += 2
+				return u32(v), .Digit, false, true
+			}
+		}
+		return 'x', .Digit, false, true
+	}
+	return c, .Digit, false, true
+}
+
+@(private = "file")
+re_parse_class :: proc(p: ^Re_Parser) -> int {
+	c := Re_Class{ranges = collections.array_alloc_make(context.temp_allocator, Re_Range)}
+	if p.pos < len(p.src) && p.src[p.pos] == '^' {
+		c.negated = true
+		p.pos += 1
+	}
+	first := true
+	for p.pos < len(p.src) {
+		if !first && p.src[p.pos] == ']' {
+			p.pos += 1
+			return re_add_node(p, Re_Ast{kind = .Class, class_id = re_add_class(p, c)})
+		}
+		first = false
+		lo: u32
+		if p.src[p.pos] == '\\' {
+			p.pos += 1
+			esc_r, sh, is_sh, ok := re_parse_escape_rune(p)
+			if !ok { return -1 }
+			if is_sh {
+				c.shorthands += {sh}
+				continue
+			}
+			lo = esc_r
+		} else {
+			r, ok := re_next_rune(p)
+			if !ok { p.err = true; return -1 }
+			lo = r
+		}
+		// Range a-z when `-` is followed by something other than `]`.
+		if p.pos + 1 < len(p.src) && p.src[p.pos] == '-' && p.src[p.pos + 1] != ']' {
+			p.pos += 1
+			hi: u32
+			if p.src[p.pos] == '\\' {
+				p.pos += 1
+				esc_r, _, is_sh, ok := re_parse_escape_rune(p)
+				if !ok || is_sh { p.err = true; return -1 }
+				hi = esc_r
+			} else {
+				r, ok := re_next_rune(p)
+				if !ok { p.err = true; return -1 }
+				hi = r
+			}
+			if hi < lo { p.err = true; return -1 }
+			collections.array_alloc_append(&c.ranges, Re_Range{lo = lo, hi = hi})
+		} else {
+			collections.array_alloc_append(&c.ranges, Re_Range{lo = lo, hi = lo})
+		}
+	}
+	p.err = true
+	return -1
+}
+
+@(private = "file")
+re_parse_expr :: proc(p: ^Re_Parser) -> int {
+	first := re_parse_branch(p)
+	if p.err { return -1 }
+	if p.pos >= len(p.src) || p.src[p.pos] != '|' { return first }
+	alts := collections.array_alloc_make(context.temp_allocator, int)
+	collections.array_alloc_append(&alts, first)
+	for p.pos < len(p.src) && p.src[p.pos] == '|' {
+		p.pos += 1
+		next := re_parse_branch(p)
+		if p.err { return -1 }
+		collections.array_alloc_append(&alts, next)
+	}
+	return re_add_node(p, Re_Ast{kind = .Alt, items = alts})
+}
+
+@(private = "file")
+re_parse_branch :: proc(p: ^Re_Parser) -> int {
+	items := collections.array_alloc_make(context.temp_allocator, int)
+	for p.pos < len(p.src) {
+		ch := p.src[p.pos]
+		if ch == '|' || ch == ')' { break }
+		piece := re_parse_piece(p)
+		if p.err { return -1 }
+		collections.array_alloc_append(&items, piece)
+	}
+	if items.count == 0 { return re_add_node(p, Re_Ast{kind = .Empty}) }
+	if items.count == 1 { return items.data[0] }
+	return re_add_node(p, Re_Ast{kind = .Seq, items = items})
+}
+
+// Parses `{n}`, `{n,}`, or `{n,m}` starting at `{`. Returns ok=false if not a valid quantifier syntax.
+@(private = "file")
+re_try_parse_counted :: proc(p: ^Re_Parser) -> (min_r, max_r: int, is_quant: bool) {
+	save := p.pos
+	p.pos += 1   // skip '{'
+	d1_start := p.pos
+	for p.pos < len(p.src) && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' { p.pos += 1 }
+	if p.pos == d1_start || p.pos >= len(p.src) {
+		p.pos = save
+		return 0, 0, false
+	}
+	n1, ok1 := strconv.parse_int(p.src[d1_start:p.pos], 10)
+	if !ok1 || n1 < 0 || n1 > RE_REPEAT_LIMIT {
+		p.err = true
+		return 0, 0, true
+	}
+	if p.src[p.pos] == '}' {
+		p.pos += 1
+		return n1, n1, true
+	}
+	if p.src[p.pos] != ',' {
+		p.pos = save
+		return 0, 0, false
+	}
+	p.pos += 1
+	if p.pos < len(p.src) && p.src[p.pos] == '}' {
+		p.pos += 1
+		return n1, -1, true
+	}
+	d2_start := p.pos
+	for p.pos < len(p.src) && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' { p.pos += 1 }
+	if p.pos == d2_start || p.pos >= len(p.src) || p.src[p.pos] != '}' {
+		p.pos = save
+		return 0, 0, false
+	}
+	n2, ok2 := strconv.parse_int(p.src[d2_start:p.pos], 10)
+	p.pos += 1
+	if !ok2 || n2 < n1 || n2 > RE_REPEAT_LIMIT {
+		p.err = true
+		return 0, 0, true
+	}
+	return n1, n2, true
+}
+
+@(private = "file")
+re_parse_piece :: proc(p: ^Re_Parser) -> int {
+	atom := re_parse_atom(p)
+	if p.err { return -1 }
+	if p.pos >= len(p.src) { return atom }
+	min_r, max_r := 1, 1
+	has_quant := false
+	switch p.src[p.pos] {
+	case '*': min_r, max_r, has_quant = 0, -1, true; p.pos += 1
+	case '+': min_r, max_r, has_quant = 1, -1, true; p.pos += 1
+	case '?': min_r, max_r, has_quant = 0, 1, true;  p.pos += 1
+	case '{':
+		min_r, max_r, has_quant = re_try_parse_counted(p)
+		if p.err { return -1 }
+	}
+	if !has_quant { return atom }
+	lazy := false
+	if p.pos < len(p.src) && p.src[p.pos] == '?' {
+		lazy = true
+		p.pos += 1
+	}
+	// Reject stacked quantifiers like `a++` or `a*?+`.
+	if p.pos < len(p.src) && (p.src[p.pos] == '*' || p.src[p.pos] == '+' || p.src[p.pos] == '?') {
+		p.err = true
+		return -1
+	}
+	return re_add_node(p, Re_Ast{kind = .Repeat, min_rep = min_r, max_rep = max_r, lazy = lazy, child = atom})
+}
+
+@(private = "file")
+re_parse_atom :: proc(p: ^Re_Parser) -> int {
+	if p.pos >= len(p.src) { p.err = true; return -1 }
+	ch := p.src[p.pos]
+	switch ch {
+	case '*', '+', '?':
+		p.err = true
+		return -1
+	case '^':
+		p.pos += 1
+		return re_add_node(p, Re_Ast{kind = .Anchor_Start})
+	case '$':
+		p.pos += 1
+		return re_add_node(p, Re_Ast{kind = .Anchor_End})
+	case '.':
+		p.pos += 1
+		return re_add_node(p, Re_Ast{kind = .Dot})
+	case '[':
+		p.pos += 1
+		return re_parse_class(p)
+	case '(':
+		p.pos += 1
+		group_id := 0
+		if p.pos < len(p.src) && p.src[p.pos] == '?' {
+			rest := p.src[p.pos:]
+			switch {
+			case strings.has_prefix(rest, "?:"):
+				p.pos += 2
+			case strings.has_prefix(rest, "?P<"):
+				p.pos += 3
+				name_start := p.pos
+				end := strings.index_byte(p.src[p.pos:], '>')
+				if end <= 0 { p.err = true; return -1 }
+				p.group_count += 1
+				group_id = p.group_count
+				collections.map_alloc_set(&p.names, p.src[name_start : name_start + end], group_id)
+				p.pos += end + 1
+			case strings.has_prefix(rest, "?<") && !strings.has_prefix(rest, "?<=") && !strings.has_prefix(rest, "?<!"):
+				p.pos += 2
+				name_start := p.pos
+				end := strings.index_byte(p.src[p.pos:], '>')
+				if end <= 0 { p.err = true; return -1 }
+				p.group_count += 1
+				group_id = p.group_count
+				collections.map_alloc_set(&p.names, p.src[name_start : name_start + end], group_id)
+				p.pos += end + 1
+			case strings.has_prefix(rest, "?'"):
+				p.pos += 2
+				name_start := p.pos
+				end := strings.index_byte(p.src[p.pos:], '\'')
+				if end <= 0 { p.err = true; return -1 }
+				p.group_count += 1
+				group_id = p.group_count
+				collections.map_alloc_set(&p.names, p.src[name_start : name_start + end], group_id)
+				p.pos += end + 1
+			case:
+				// Reject lookahead (?= (?!, lookbehind (?<= (?<!, and any unsupported (?...) extension.
+				p.err = true
+				return -1
+			}
+		} else {
+			p.group_count += 1
+			group_id = p.group_count
+		}
+		inner := re_parse_expr(p)
+		if p.err || p.pos >= len(p.src) || p.src[p.pos] != ')' {
+			p.err = true
+			return -1
+		}
+		p.pos += 1
+		if group_id == 0 { return inner }
+		return re_add_node(p, Re_Ast{kind = .Group, group_id = group_id, child = inner})
+	case '\\':
+		p.pos += 1
+		if p.pos >= len(p.src) { p.err = true; return -1 }
+		if p.src[p.pos] == 'b' { p.pos += 1; return re_add_node(p, Re_Ast{kind = .Word_Bound, negated = false}) }
+		if p.src[p.pos] == 'B' { p.pos += 1; return re_add_node(p, Re_Ast{kind = .Word_Bound, negated = true}) }
+		esc_r, sh, is_sh, ok := re_parse_escape_rune(p)
+		if !ok { return -1 }
+		if is_sh {
+			cls := Re_Class{shorthands = {sh}}
+			return re_add_node(p, Re_Ast{kind = .Class, class_id = re_add_class(p, cls)})
+		}
+		return re_add_node(p, Re_Ast{kind = .Char, ch = esc_r})
+	}
+	r, ok := re_next_rune(p)
+	if !ok { p.err = true; return -1 }
+	return re_add_node(p, Re_Ast{kind = .Char, ch = r})
+}
+
+@(private = "file")
+re_emit :: proc(prog: ^Re_Program, inst: Re_Inst) -> int {
+	pc := prog.code.count
+	collections.array_alloc_append(&prog.code, inst)
+	return pc
+}
+
+@(private = "file")
+re_emit_ast :: proc(prog: ^Re_Program, nodes: []Re_Ast, id: int) {
+	node := nodes[id]
+	switch node.kind {
+	case .Empty:
+	case .Char:
+		re_emit(prog, Re_Inst{op = .Char, ch = node.ch})
+	case .Dot:
+		re_emit(prog, Re_Inst{op = .Dot})
+	case .Class:
+		re_emit(prog, Re_Inst{op = .Class, a = node.class_id})
+	case .Anchor_Start:
+		re_emit(prog, Re_Inst{op = .Anchor_Start})
+	case .Anchor_End:
+		re_emit(prog, Re_Inst{op = .Anchor_End})
+	case .Word_Bound:
+		re_emit(prog, Re_Inst{op = .Word_Bound, a = node.negated ? 1 : 0})
+	case .Group:
+		re_emit(prog, Re_Inst{op = .Save, a = node.group_id * 2})
+		re_emit_ast(prog, nodes, node.child)
+		re_emit(prog, Re_Inst{op = .Save, a = node.group_id * 2 + 1})
+	case .Seq:
+		for item in collections.array_alloc_slice(&node.items) {
+			re_emit_ast(prog, nodes, item)
+		}
+	case .Alt:
+		items := collections.array_alloc_slice(&node.items)
+		jmps := collections.array_alloc_make(context.temp_allocator, int, len(items))
+		for i in 0 ..< len(items) - 1 {
+			split_pc := re_emit(prog, Re_Inst{op = .Split})
+			prog.code.data[split_pc].a = prog.code.count
+			re_emit_ast(prog, nodes, items[i])
+			jmp_pc := re_emit(prog, Re_Inst{op = .Jmp})
+			collections.array_alloc_append(&jmps, jmp_pc)
+			prog.code.data[split_pc].b = prog.code.count
+		}
+		re_emit_ast(prog, nodes, items[len(items) - 1])
+		end_pc := prog.code.count
+		for jmp_pc in collections.array_alloc_slice(&jmps) {
+			prog.code.data[jmp_pc].a = end_pc
+		}
+	case .Repeat:
+		for _ in 0 ..< node.min_rep {
+			re_emit_ast(prog, nodes, node.child)
+		}
+		if node.max_rep < 0 {
+			// Unbounded tail: e* or e*?
+			loop_pc := prog.code.count
+			split_pc := re_emit(prog, Re_Inst{op = .Split})
+			body_pc := prog.code.count
+			re_emit_ast(prog, nodes, node.child)
+			re_emit(prog, Re_Inst{op = .Jmp, a = loop_pc})
+			out_pc := prog.code.count
+			if node.lazy {
+				prog.code.data[split_pc].a = out_pc
+				prog.code.data[split_pc].b = body_pc
+			} else {
+				prog.code.data[split_pc].a = body_pc
+				prog.code.data[split_pc].b = out_pc
+			}
+		} else {
+			// Bounded optional tail: (max_rep - min_rep) optional copies
+			for _ in node.min_rep ..< node.max_rep {
+				split_pc := re_emit(prog, Re_Inst{op = .Split})
+				body_pc := prog.code.count
+				re_emit_ast(prog, nodes, node.child)
+				out_pc := prog.code.count
+				if node.lazy {
+					prog.code.data[split_pc].a = out_pc
+					prog.code.data[split_pc].b = body_pc
+				} else {
+					prog.code.data[split_pc].a = body_pc
+					prog.code.data[split_pc].b = out_pc
+				}
+			}
+		}
+	}
+}
+
+@(private = "file")
+re_compile :: proc(pattern: string) -> (prog: Re_Program, ok: bool) {
+	p := Re_Parser{
+		src     = pattern,
+		nodes   = collections.array_alloc_make(context.temp_allocator, Re_Ast),
+		classes = collections.array_alloc_make(context.temp_allocator, Re_Class),
+		names   = collections.map_alloc_make(context.temp_allocator, string, int),
+	}
+	root := re_parse_expr(&p)
+	if p.err || p.pos != len(pattern) { return {}, false }
+	prog = Re_Program{
+		code        = collections.array_alloc_make(context.temp_allocator, Re_Inst),
+		classes     = p.classes,
+		group_count = p.group_count,
+		names       = p.names,
+	}
+	// Unanchored leftmost-first prefix: try matching at current position before advancing.
+	re_emit(&prog, Re_Inst{op = .Split, a = 3, b = 1})
+	re_emit(&prog, Re_Inst{op = .Any_Rune})
+	re_emit(&prog, Re_Inst{op = .Jmp, a = 0})
+	re_emit(&prog, Re_Inst{op = .Save, a = 0})
+	re_emit_ast(&prog, collections.array_alloc_slice(&p.nodes), root)
+	re_emit(&prog, Re_Inst{op = .Save, a = 1})
+	re_emit(&prog, Re_Inst{op = .Match})
+	return prog, true
+}
+
+@(private = "file")
+Re_Thread :: struct {
+	pc:    int,
+	saved: []int,
+}
+
+@(private = "file")
+re_is_word_boundary :: proc(text: string, sp: int) -> bool {
+	before := false
+	if sp > 0 {
+		// Step back to start of previous UTF-8 rune.
+		i := sp - 1
+		for i > 0 && (text[i] & 0xC0) == 0x80 { i -= 1 }
+		r, _ := strings.utf8_decode(text[i:])
+		before = re_is_word_rune(r)
+	}
+	after := false
+	if sp < len(text) {
+		r, _ := strings.utf8_decode(text[sp:])
+		after = re_is_word_rune(r)
+	}
+	return before != after
+}
+
+@(private = "file")
+re_add_thread :: proc(prog: ^Re_Program, list: ^collections.Array(Re_Thread), pc: int, saved: []int, sp: int, text: string, visited: []int, gen: int) {
+	if visited[pc] == gen { return }
+	visited[pc] = gen
+	inst := prog.code.data[pc]
+	switch inst.op {
+	case .Jmp:
+		re_add_thread(prog, list, inst.a, saved, sp, text, visited, gen)
+	case .Split:
+		re_add_thread(prog, list, inst.a, saved, sp, text, visited, gen)
+		re_add_thread(prog, list, inst.b, saved, sp, text, visited, gen)
+	case .Save:
+		next_saved := memory.allocator_make_slice(context.temp_allocator, int, len(saved))
+		copy(next_saved, saved)
+		if inst.a >= 0 && inst.a < len(next_saved) { next_saved[inst.a] = sp }
+		re_add_thread(prog, list, pc + 1, next_saved, sp, text, visited, gen)
+	case .Anchor_Start:
+		if sp == 0 { re_add_thread(prog, list, pc + 1, saved, sp, text, visited, gen) }
+	case .Anchor_End:
+		if sp == len(text) { re_add_thread(prog, list, pc + 1, saved, sp, text, visited, gen) }
+	case .Word_Bound:
+		want := inst.a == 0
+		if re_is_word_boundary(text, sp) == want { re_add_thread(prog, list, pc + 1, saved, sp, text, visited, gen) }
+	case .Char, .Dot, .Any_Rune, .Class, .Match:
+		collections.array_alloc_append(list, Re_Thread{pc = pc, saved = saved})
+	}
+}
+
+@(private = "file")
+re_match :: proc(prog: ^Re_Program, text: string) -> (groups: []string, matched: bool) {
+	slots := (prog.group_count + 1) * 2
+	init_saved := memory.allocator_make_slice(context.temp_allocator, int, slots)
+	for &v in init_saved { v = -1 }
+
+	visited := memory.allocator_make_slice(context.temp_allocator, int, prog.code.count)
+	clist := collections.array_alloc_make(context.temp_allocator, Re_Thread)
+	nlist := collections.array_alloc_make(context.temp_allocator, Re_Thread)
+	gen := 1
+	re_add_thread(prog, &clist, 0, init_saved, 0, text, visited, gen)
+
+	best: []int
+	sp := 0
+	for clist.count > 0 {
+		ch := u32(0)
+		width := 0
+		at_eof := sp >= len(text)
+		if !at_eof {
+			ch, width = strings.utf8_decode(text[sp:])
+			if width <= 0 { width = 1 }
+		}
+		next_sp := sp + width
+		collections.array_alloc_clear(&nlist)
+		gen += 1
+		for th in collections.array_alloc_slice(&clist) {
+			inst := prog.code.data[th.pc]
+			if inst.op == .Match {
+				best = th.saved
+				matched = true
+				break   // (leftmost-first: discard lower-priority threads at this position)
+			}
+			if at_eof { continue }
+			ok := false
+			#partial switch inst.op {
+			case .Char:     ok = ch == inst.ch
+			case .Dot:      ok = ch != '\n'
+			case .Any_Rune: ok = true
+			case .Class:    ok = re_match_class(&prog.classes.data[inst.a], ch)
+			}
+			if ok {
+				re_add_thread(prog, &nlist, th.pc + 1, th.saved, next_sp, text, visited, gen)
+			}
+		}
+		clist, nlist = nlist, clist
+		if at_eof { break }
+		sp = next_sp
+	}
+	if !matched { return nil, false }
+	groups = memory.allocator_make_slice(context.temp_allocator, string, prog.group_count + 1)
+	for g in 0 ..= prog.group_count {
+		lo, hi := best[g * 2], best[g * 2 + 1]
+		if lo >= 0 && hi >= lo && hi <= len(text) {
+			groups[g] = text[lo:hi]
+		}
+	}
+	return groups, true
+}
+
+// The first match of `pattern` in `text`: the whole match, or its group `group` (a number, or a name given as
+// (?<name>...), (?'name'...) or (?P<name>...)).
+regex_select :: proc(text, pattern, group: string) -> (out: string, problem: string) {
+	prog, ok := re_compile(pattern)
+	if !ok { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("Cliche cannot read the regular expression %q (no lookahead or lookbehind here)"), fmt.value(pattern)) }
+	groups, matched := re_match(&prog, text)
+	if !matched { return "", "" }
+	index := 0
+	if group != "" {
+		number, is_number := strconv.parse_int(group, 10)
+		if is_number {
+			index = number
+		} else if named_idx, found := collections.map_alloc_get(&prog.names, group); found {
+			index = named_idx
+		} else {
+			return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the regular expression %q has no group named %q"), fmt.value(pattern), fmt.value(group))
+		}
+	}
+	if index < 0 || index >= len(groups) { return "", "" }
+	return groups[index], ""
+}

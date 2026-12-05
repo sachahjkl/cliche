@@ -1,7 +1,7 @@
 # The history's selection
 
 The history window selects its captures as a file manager does: the toolkit's `ui.Item_Selection`, multi (the
-toolkit's `src/md/features/selection.md`). Code: `src/history_view.odin` (`history_selection`, `history_rows`,
+toolkit's `src/md/features/selection.md`). Code: `src/history_view.fm` (`history_selection`, `history_rows`,
 `history_cursor`, `history_rows_settle`, `history_grid_target`).
 
 ## Decisions

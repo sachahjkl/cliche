@@ -1,0 +1,655 @@
+#module cliche
+
+// The history: one entry per outcome (a screenshot, a recording, a QR code or a text read), the newest last. The model
+// is pure (adding with the cap, the search, the filter, the sort; the selection is the toolkit's Item_Selection, history_view.fm): the tests drive it without a window.
+//
+// Two copies of it exist. The interface's thread keeps one for the window (history_view.fm); the worker keeps the
+// other, reads the file into it at the start and writes the file after each change. Both apply the same procedures to
+// the same jobs, so the interface never formats or writes the file and the worker never waits on the interface. The
+// interface gives each entry its id before it sends it: the two copies name an entry the same way.
+//
+// The file is <state folder>/cliche/history: a first line HISTORY_HEADER, then one line per
+// entry, oldest first, its fields separated by tabs and escaped (history_format).
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:text/strconv"
+ascii :: #import "trame:ascii"
+desktop :: #import "trame:desktop"
+#import "trame:fsx"
+i18n :: #import "trame:i18n"
+#import "trame:platform"
+png :: #import "trame:png"
+timefmt :: #import "trame:timefmt"
+
+HISTORY_HEADER :: "cliche history 1"
+
+// The longest text kept of a QR code or of a text read, in bytes (a whole character): a page of OCR is no history line.
+HISTORY_TEXT_MAX :: 4000
+
+// The entries kept when the preference is not read yet.
+HISTORY_SIZE_DEFAULT :: 1000
+
+// What an entry is. Picture: one that is no capture (the clipboard's, the history's pictures combined); File: a file
+// uploaded as it is.
+History_Kind :: enum u8 { Region, Screen, Window, Video, Gif, Qr, Text, Picture, File }
+
+HISTORY_KIND_NAMES := [History_Kind]string{
+	.Region = "region", .Screen = "screen", .Window = "window", .Video = "video", .Gif = "gif", .Qr = "qr", .Text = "text",
+	.Picture = "picture", .File = "file",
+}
+
+// The words the window shows for a kind (the Kind column, the search finds them too), in English: history_kind_text
+// gives them in the language in use.
+HISTORY_KIND_TEXT := [History_Kind]string{
+	.Region = i18n.later("Region"), .Screen = i18n.later("Screen"), .Window = i18n.later("Window"), .Video = i18n.later("Video"), .Gif = "GIF", .Qr = i18n.later("QR code"), .Text = i18n.later("Text"),
+	.Picture = i18n.later("Picture"), .File = i18n.later("File"),
+}
+
+// A kind's words in the language in use.
+history_kind_text :: proc(k: History_Kind) -> string { return i18n.tr(HISTORY_KIND_TEXT[k]) }
+
+// Whether an entry of the kind is a still picture (it is shown, copied, edited, combined).
+history_kind_picture :: proc(k: History_Kind) -> bool {
+	return k == .Region || k == .Screen || k == .Window || k == .Picture
+}
+
+// The window's filter by date: since the start of today, of the last 7 days, of the last 30 days.
+History_Period :: enum u8 { Any, Today, Week, Month }
+
+HISTORY_PERIOD_TEXT := [History_Period]string{
+	.Any = i18n.later("Any time"), .Today = i18n.later("Today"), .Week = i18n.later("The last 7 days"), .Month = i18n.later("The last 30 days"),
+}
+
+// The first moment `period` keeps, in ms since 1970 UTC: the start of a local day (`offset_minutes`: the local time's).
+// 0 for Any.
+history_period_start :: proc(period: History_Period, now_ms: i64, offset_minutes: int) -> i64 {
+	DAY_MS :: 86_400_000
+	days := 0
+	switch period {
+	case .Any:   return 0
+	case .Today: days = 0
+	case .Week:  days = 6
+	case .Month: days = 29
+	}
+	today := timefmt.local_day(f64(now_ms), offset_minutes)
+	return i64(today - days) * DAY_MS - i64(offset_minutes) * 60_000
+}
+
+// The window's filter by kind.
+History_Filter :: enum u8 { All, Screenshots, Recordings, Uploads, Text }
+
+HISTORY_FILTER_TEXT := [History_Filter]string{
+	.All = i18n.later("All"), .Screenshots = i18n.later("Screenshots"), .Recordings = i18n.later("Recordings"), .Uploads = i18n.later("Uploads"), .Text = i18n.later("Text"),
+}
+
+// The columns of the list, and what the entries sort by.
+History_Column :: enum u8 { Name, Kind, Size, Date, Url }
+
+History_Entry :: struct {
+	id:        u64,
+	time_ms:   i64,      // since 1970, UTC
+	kind:      History_Kind,
+	path:      string,   // the file ("" none: copied or uploaded only, or a text); owned
+	url:       string,   // the upload's address ("" none); owned
+	text:      string,   // a QR code's or a text's (cut at HISTORY_TEXT_MAX); owned
+	size:      [2]int,   // in pixels (0: unknown)
+	bytes:     i64,      // the file's (0: unknown)
+	length_ms: i64,      // a recording's
+	missing:   bool,     // the file is gone (not in the file: the worker looks at each start and when the window shows)
+}
+
+History :: struct {
+	entries: collections.Array(History_Entry),   // oldest first
+	index:   collections.Map(u64, int),          // id -> place in `entries`
+	last_id: u64,
+	version: u64,                                // raised at each change: what is built from the entries is made again
+}
+
+history_destroy :: proc(h: ^History) {
+	for &e in collections.array_alloc_slice(&h.entries) { history_entry_free(&e) }
+	collections.array_alloc_destroy(&h.entries)
+	collections.map_alloc_destroy(&h.index)
+	h^ = {}
+}
+
+history_entry_free :: proc(e: ^History_Entry) {
+	memory.allocator_free_string(context.allocator, e.path)
+	memory.allocator_free_string(context.allocator, e.url)
+	memory.allocator_free_string(context.allocator, e.text)
+	e^ = {}
+}
+
+// A copy that owns its strings, the text cut.
+history_entry_clone :: proc(e: History_Entry, allocator: Allocator = context.allocator) -> History_Entry {
+	out := e
+	out.path = strings.clone_or_empty(allocator, e.path)
+	out.url = strings.clone_or_empty(allocator, e.url)
+	out.text = strings.clone_or_empty(allocator, history_text_cut(e.text))
+	return out
+}
+
+// `text` up to HISTORY_TEXT_MAX bytes, never inside a character.
+history_text_cut :: proc(text: string) -> string {
+	if len(text) <= HISTORY_TEXT_MAX { return text }
+	end := HISTORY_TEXT_MAX
+	for end > 0 && text[end] & 0xC0 == 0x80 { end -= 1 }
+	return text[:end]
+}
+
+// A new id: above every id given or read, and from the clock, so that ids of two runs do not meet.
+history_new_id :: proc(h: ^History, now_ms: i64) -> u64 {
+	id := max(h.last_id + 1, u64(max(now_ms, 0)) << 8)
+	h.last_id = id
+	return id
+}
+
+// Adds a copy of `e` (its id given: history_new_id), then drops the oldest beyond `cap`. False: the id is there already.
+history_add :: proc(h: ^History, e: History_Entry, cap: int) -> bool {
+	if e.id == 0 || collections.map_alloc_has(&h.index, e.id) { return false }
+	collections.array_alloc_append(&h.entries, history_entry_clone(e))
+	collections.map_alloc_set(&h.index, e.id, h.entries.count - 1)
+	h.last_id = max(h.last_id, e.id)
+	h.version += 1
+	history_trim(h, cap)
+	return true
+}
+
+// Drops the oldest entries beyond `cap` (at least 1 kept).
+history_trim :: proc(h: ^History, cap: int) {
+	over := h.entries.count - max(cap, 1)
+	if over <= 0 { return }
+	for &e in collections.array_alloc_slice(&h.entries)[:over] { history_entry_free(&e) }
+	collections.array_alloc_remove_range(&h.entries, 0, over)
+	history_reindex(h)
+}
+
+// Removes the entries of `ids`. Returns how many were there.
+history_remove :: proc(h: ^History, ids: []u64) -> int {
+	gone := 0
+	for id in ids {
+		if collections.map_alloc_has(&h.index, id) { gone += 1 }
+	}
+	if gone == 0 { return 0 }
+	drop := collections.map_alloc_make(context.temp_allocator, u64, struct{}, len(ids))
+	for id in ids { collections.map_alloc_set(&drop, id, struct{}{}) }
+	kept := 0
+	entries := collections.array_alloc_slice(&h.entries)
+	for &e in entries {
+		if collections.map_alloc_has(&drop, e.id) { history_entry_free(&e); continue }
+		h.entries.data[kept] = e
+		kept += 1
+	}
+	collections.array_alloc_resize(&h.entries, kept)
+	history_reindex(h)
+	return gone
+}
+
+// The entry of `id`, nil when there is none (valid until the next change).
+history_find :: proc(h: ^History, id: u64) -> ^History_Entry {
+	i, found := collections.map_alloc_get(&h.index, id)
+	if !found { return nil }
+	return &h.entries.data[i]
+}
+
+// The files known gone: `missing` lists them, every other entry has its file (or none).
+history_set_missing :: proc(h: ^History, missing: []u64) {
+	gone := collections.map_alloc_make(context.temp_allocator, u64, struct{}, len(missing))
+	for id in missing { collections.map_alloc_set(&gone, id, struct{}{}) }
+	changed := false
+	for &e in collections.array_alloc_slice(&h.entries) {
+		m := collections.map_alloc_has(&gone, e.id)
+		if m != e.missing { e.missing, changed = m, true }
+	}
+	if changed { h.version += 1 }
+}
+
+// The address an upload gave, kept on its entry.
+history_set_url :: proc(h: ^History, id: u64, url: string) {
+	e := history_find(h, id)
+	if e == nil || e.url == url { return }
+	memory.allocator_free_string(context.allocator, e.url)
+	e.url = strings.clone_or_empty(context.allocator, url)
+	h.version += 1
+}
+
+// The entries read from the file, put under those added since the start (the interface may add one before the file is
+// read). `loaded` is taken: its strings become the history's.
+history_merge_loaded :: proc(h: ^History, loaded: []History_Entry, cap: int) {
+	added := h.entries
+	h.entries = collections.array_alloc_make(context.allocator, History_Entry, len(loaded) + added.count)
+	collections.map_alloc_clear(&h.index)
+	seen := collections.map_alloc_make(context.temp_allocator, u64, struct{}, len(loaded))
+	for e in loaded {
+		collections.array_alloc_append(&h.entries, e)
+		collections.map_alloc_set(&seen, e.id, struct{}{})
+		h.last_id = max(h.last_id, e.id)
+	}
+	for &e in collections.array_alloc_slice(&added) {
+		if collections.map_alloc_has(&seen, e.id) { history_entry_free(&e); continue }
+		collections.array_alloc_append(&h.entries, e)
+	}
+	collections.array_alloc_destroy(&added)
+	// (an entry added before the file was read is newer than the file's: the order by time holds without a sort, unless
+	// the clock went back)
+	slice.stable_sort_by(collections.array_alloc_slice(&h.entries), proc(a, b: History_Entry) -> bool { return a.time_ms < b.time_ms })
+	history_reindex(h)
+	history_trim(h, cap)
+}
+
+@(private = "file")
+history_reindex :: proc(h: ^History) {
+	collections.map_alloc_clear(&h.index)
+	for e, i in collections.array_alloc_slice(&h.entries) { collections.map_alloc_set(&h.index, e.id, i) }
+	h.version += 1
+}
+
+////////////////////////////////
+// What the window shows
+
+// What the window calls an entry: its file's name, else its text's first words, else its address.
+history_name :: proc(e: History_Entry) -> string {
+	if e.path != "" { return e.path[strings.last_index_any(e.path, "/\\") + 1:] }
+	if e.text != "" { return history_first_words(e.text, HISTORY_NAME_MAX) }
+	if e.url != "" { return e.url }
+	return history_kind_text(e.kind)
+}
+
+HISTORY_NAME_MAX :: 60
+
+// The text's start on one line: the spaces and line breaks made one space, cut at a word near `most` bytes, "…" after.
+history_first_words :: proc(text: string, most: int, allocator: Allocator = context.temp_allocator) -> string {
+	b := strings.allocator_builder_make(allocator, min(len(text), most) + 4)
+	space := false
+	cut := false
+	for r in text {
+		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
+			space = b.length > 0
+			continue
+		}
+		if b.length >= most { cut = true; break }
+		if space { strings.allocator_builder_append_byte(&b, ' '); space = false }
+		strings.allocator_builder_append_rune(&b, u32(r))
+	}
+	out := strings.allocator_builder_to_string(&b)
+	if !cut { return out }
+	// (back to the last space, when there is one in its second half: a word is not cut in two)
+	if at := strings.last_index_byte(out, ' '); at > most / 2 { out = out[:at] }
+	return strings.concatenate(allocator, []string{out, "…"}) or_else ""
+}
+
+// Whether the entry is of the filter's kind.
+history_in_filter :: proc(e: History_Entry, f: History_Filter) -> bool {
+	switch f {
+	case .All:         return true
+	case .Screenshots: return history_kind_picture(e.kind)
+	case .Recordings:  return e.kind == .Video || e.kind == .Gif
+	case .Uploads:     return e.url != ""
+	case .Text:        return e.kind == .Qr || e.kind == .Text
+	}
+	return true
+}
+
+// Whether every word of `query` is in the entry's name, text, address or kind (case ignored).
+history_matches :: proc(e: History_Entry, query: string) -> bool {
+	rest := query
+	for word in strings.fields_iterator(&rest) {
+		if ascii.contains_fold(history_name(e), word) { continue }
+		if ascii.contains_fold(e.text, word) { continue }
+		if ascii.contains_fold(e.url, word) { continue }
+		if ascii.contains_fold(e.path, word) { continue }
+		if ascii.contains_fold(history_kind_text(e.kind), word) || ascii.contains_fold(HISTORY_KIND_NAMES[e.kind], word) { continue }
+		return false
+	}
+	return true
+}
+
+// The places in `h.entries` of the entries shown: filtered, made at `since_ms` or later, searched, sorted by `column`
+// (ties: the newest first). It passes over every entry: call it when the entries, the query, the filters or the sort
+// change, never per frame.
+history_shown :: proc(h: ^History, query: string, filter: History_Filter, column: History_Column, descending: bool, allocator: Allocator = context.allocator, since_ms: i64 = 0) -> collections.Array(int) {
+	out := collections.array_alloc_make(allocator, int, h.entries.count)
+	for e, i in collections.array_alloc_slice(&h.entries) {
+		if e.time_ms >= since_ms && history_in_filter(e, filter) && history_matches(e, query) { collections.array_alloc_append(&out, i) }
+	}
+	Sort :: struct { h: ^History, column: History_Column, descending: bool }
+	s := Sort{h, column, descending}
+	ctx := context
+	ctx.user_ptr = &s
+	push_context ctx {
+		slice.sort_by(collections.array_alloc_slice(&out), proc(a, b: int) -> bool {
+			s := (^Sort)(context.user_ptr)
+			x, y := s.h.entries.data[a], s.h.entries.data[b]
+			c := history_compare(x, y, s.column)
+			if c != 0 { return s.descending ? c > 0 : c < 0 }
+			// (ties: the newest first, whatever the direction)
+			if x.time_ms != y.time_ms { return x.time_ms > y.time_ms }
+			return x.id > y.id
+		})
+	}
+	return out
+}
+
+@(private = "file")
+history_compare :: proc(x, y: History_Entry, column: History_Column) -> int {
+	switch column {
+	case .Name: return ascii.compare_fold(history_name(x), history_name(y))
+	case .Kind: return ascii.compare_fold(history_kind_text(x.kind), history_kind_text(y.kind))
+	case .Size:
+		if x.bytes != y.bytes { return x.bytes < y.bytes ? -1 : 1 }
+		ax, ay := x.size.x * x.size.y, y.size.x * y.size.y
+		if ax != ay { return ax < ay ? -1 : 1 }
+		return 0
+	case .Date:
+		if x.time_ms != y.time_ms { return x.time_ms < y.time_ms ? -1 : 1 }
+		return 0
+	case .Url: return ascii.compare_fold(x.url, y.url)
+	}
+	return 0
+}
+
+////////////////////////////////
+// The file
+
+// The entries as the file's text: the header, then a line per entry, oldest first.
+history_format :: proc(entries: []History_Entry, allocator: Allocator = context.allocator) -> string {
+	b := strings.allocator_builder_make(allocator, 64 + len(entries) * 160)
+	strings.allocator_builder_append_string(&b, HISTORY_HEADER)
+	strings.allocator_builder_append_byte(&b, '\n')
+	for e in entries {
+		strings.allocator_builder_append_uint(&b, e.id)
+		strings.allocator_builder_append_byte(&b, '\t')
+		strings.allocator_builder_append_int(&b, e.time_ms)
+		strings.allocator_builder_append_byte(&b, '\t')
+		strings.allocator_builder_append_string(&b, HISTORY_KIND_NAMES[e.kind])
+		strings.allocator_builder_append_byte(&b, '\t')
+		strings.allocator_builder_append_int(&b, i64(e.size.x))
+		strings.allocator_builder_append_byte(&b, '\t')
+		strings.allocator_builder_append_int(&b, i64(e.size.y))
+		strings.allocator_builder_append_byte(&b, '\t')
+		strings.allocator_builder_append_int(&b, e.bytes)
+		strings.allocator_builder_append_byte(&b, '\t')
+		strings.allocator_builder_append_int(&b, e.length_ms)
+		texts := [3]string{e.path, e.url, e.text}
+		for field in texts {
+			strings.allocator_builder_append_byte(&b, '\t')
+			history_escape(&b, field)
+		}
+		strings.allocator_builder_append_byte(&b, '\n')
+	}
+	return strings.allocator_builder_to_string(&b)
+}
+
+// The entries of a file's text (each owned). A line that does not read is skipped: a file cut by a crash of another
+// writer, or edited by hand, loses that line only.
+history_parse :: proc(text: string, allocator: Allocator = context.allocator) -> collections.Array(History_Entry) {
+	out := collections.array_alloc_make(allocator, History_Entry)
+	rest := text
+	first := true
+	seen := collections.map_alloc_make(context.temp_allocator, u64, struct{}, 64)
+	for raw in strings.split_lines_iterator(&rest) {
+		line := strings.trim_suffix(raw, "\r")
+		if first {
+			first = false
+			if line != HISTORY_HEADER { return out }   // (another program's file, or a later format: nothing is read)
+			continue
+		}
+		e, ok := history_parse_line(line, allocator)
+		if !ok || collections.map_alloc_has(&seen, e.id) { history_entry_free(&e); continue }
+		collections.map_alloc_set(&seen, e.id, struct{}{})
+		collections.array_alloc_append(&out, e)
+	}
+	return out
+}
+
+@(private = "file")
+history_parse_line :: proc(line: string, allocator: Allocator = context.allocator) -> (e: History_Entry, ok: bool) {
+	fields := strings.split_alloc(context.temp_allocator, line, "\t")
+	if len(fields) != 10 { return }
+	e.id = strconv.parse_u64(fields[0]) or_return
+	if e.id == 0 { return }
+	e.time_ms = strconv.parse_i64(fields[1]) or_return
+	kind_found := false
+	for name, k in HISTORY_KIND_NAMES { if name == fields[2] { e.kind, kind_found = k, true } }
+	if !kind_found { return }
+	e.size.x = strconv.parse_int(fields[3]) or_return
+	e.size.y = strconv.parse_int(fields[4]) or_return
+	e.bytes = strconv.parse_i64(fields[5]) or_return
+	e.length_ms = strconv.parse_i64(fields[6]) or_return
+	// (a file written before the paths had the system's separator holds "C:\Users\x\Pictures/cliche/..." on Windows)
+	e.path = path_native(history_unescape(fields[7], context.temp_allocator), allocator)
+	e.url = history_unescape(fields[8], allocator)
+	e.text = history_unescape(fields[9], allocator)
+	return e, true
+}
+
+// A field on one line: \ \t \n \r written as \\ \t \n \r.
+@(private = "file")
+history_escape :: proc(b: ^strings.Allocator_Builder, s: string) {
+	for i in 0 ..< len(s) {
+		switch s[i] {
+		case '\\': strings.allocator_builder_append_string(b, `\\`)
+		case '\t': strings.allocator_builder_append_string(b, `\t`)
+		case '\n': strings.allocator_builder_append_string(b, `\n`)
+		case '\r': strings.allocator_builder_append_string(b, `\r`)
+		case:      strings.allocator_builder_append_byte(b, s[i])
+		}
+	}
+}
+
+@(private = "file")
+history_unescape :: proc(s: string, allocator: Allocator = context.allocator) -> string {
+	if strings.index_byte(s, '\\') < 0 { return strings.clone_or_empty(allocator, s) }
+	b := strings.allocator_builder_make(allocator, len(s))
+	for i := 0; i < len(s); i += 1 {
+		if s[i] != '\\' || i + 1 == len(s) { strings.allocator_builder_append_byte(&b, s[i]); continue }
+		i += 1
+		switch s[i] {
+		case 't': strings.allocator_builder_append_byte(&b, '\t')
+		case 'n': strings.allocator_builder_append_byte(&b, '\n')
+		case 'r': strings.allocator_builder_append_byte(&b, '\r')
+		case:     strings.allocator_builder_append_byte(&b, s[i])   // (\\, and any other: the byte itself)
+		}
+	}
+	return strings.allocator_builder_to_string(&b)
+}
+
+////////////////////////////////
+// The worker's side
+
+// The jobs of the history, for the worker (worker.fm's Job has Job_History). Each owns what it holds.
+History_Load   :: struct { cap: int }                       // the file read: History_Loaded comes back
+History_Add    :: struct { entry: History_Entry, cap: int }   // an entry kept (its id given), the file written
+History_Remove :: struct { ids: []u64 }                       // entries forgotten (their files stay)
+History_Trim   :: struct { cap: int }                       // history.size changed
+History_Check  :: struct {}                                   // which files are gone: History_Checked comes back
+History_Delete :: struct { ids: []u64 }                       // their files deleted (the entries stay, missing)
+History_Thumb_Ask :: struct { id: u64, path: string, size: int, picture: bool }   // a thumbnail: History_Thumb comes back
+History_Picture_Ask :: struct { id: u64, path: string, purpose: History_Picture_Purpose }   // the PNG decoded
+History_Upload :: struct { id: u64, path, uploader: string }  // the file uploaded again: History_Uploaded comes back
+History_Open   :: struct { path: string }                     // the file opened with the system's program
+
+Job_History :: union { History_Load, History_Add, History_Remove, History_Trim, History_Check, History_Delete, History_Thumb_Ask, History_Picture_Ask, History_Upload, History_Open }
+
+// What a picture is decoded for.
+History_Picture_Purpose :: enum u8 { Preview, Copy }
+
+// The file's entries (owned: history_merge_loaded takes them), the files gone, and the local time's offset from UTC.
+History_Loaded :: struct { entries: []History_Entry, missing: []u64, offset_minutes: int }
+History_Checked :: struct { missing: []u64 }   // (owned)
+// A thumbnail (owned; ok false: none, an icon stands for it), at most `asked` pixels on its longer side.
+History_Thumb :: struct { id: u64, asked: int, rgba: []u8, size: [2]int, ok: bool }
+History_Pixels :: struct { id: u64, purpose: History_Picture_Purpose, rgba: []u8, size: [2]int, ok: bool, png: []u8 }   // (owned; png: the file, for Copy: the clipboard takes it as it is)
+History_Uploaded :: struct { id: u64, url, problem: string }   // (owned)
+
+Result_History :: union { History_Loaded, History_Checked, History_Thumb, History_Pixels, History_Uploaded }
+
+// The worker's copy of the history and where its file is.
+History_Disk :: struct {
+	history: History,
+	path:    string,   // (owned) "": no file here, the history lives in memory only
+	loaded:  bool,
+	cap:     int,
+}
+
+history_disk_free :: proc(d: ^History_Disk) {
+	history_destroy(&d.history)
+	memory.allocator_free_string(context.allocator, d.path)
+	d^ = {}
+}
+
+// Runs a job of the history, on the worker, and frees it. `has`: a result to post.
+history_job_run :: proc(d: ^History_Disk, j: Job_History) -> (r: Result_History, has: bool) {
+	j := j
+	defer history_job_free(&j)
+	switch v in j {
+	case History_Load:
+		d.cap = v.cap
+		if d.path == "" { d.path = history_file() }
+		if !d.loaded && d.path != "" {
+			if data, ok := fsx.read_all(d.path, context.temp_allocator); ok {
+				entries := history_parse(string(data))
+				history_merge_loaded(&d.history, collections.array_alloc_slice(&entries), d.cap)
+				collections.array_alloc_destroy(&entries)
+			}
+		}
+		d.loaded = true
+		loaded := History_Loaded{entries = memory.allocator_make_slice(context.allocator, History_Entry, d.history.entries.count), offset_minutes = timefmt.local_offset_minutes()}
+		for e, i in collections.array_alloc_slice(&d.history.entries) { loaded.entries[i] = history_entry_clone(e) }
+		loaded.missing = history_missing(&d.history)
+		return loaded, true
+	case History_Add:
+		if history_add(&d.history, v.entry, v.cap) { history_disk_write(d) }
+	case History_Remove:
+		if history_remove(&d.history, v.ids) > 0 { history_disk_write(d) }
+	case History_Trim:
+		d.cap = v.cap
+		before := d.history.entries.count
+		history_trim(&d.history, v.cap)
+		if d.history.entries.count != before { history_disk_write(d) }
+	case History_Check:
+		return History_Checked{history_missing(&d.history)}, true
+	case History_Delete:
+		for id in v.ids {
+			if e := history_find(&d.history, id); e != nil && e.path != "" { _ = os.remove(e.path) }
+		}
+		return History_Checked{history_missing(&d.history)}, true
+	case History_Thumb_Ask:
+		return history_thumbnail(v), true
+	case History_Picture_Ask:
+		out := History_Pixels{id = v.id, purpose = v.purpose}
+		if data, ok := fsx.read_all(v.path, context.temp_allocator); ok {
+			out.rgba, out.size.x, out.size.y, out.ok = png.decode(data)
+			// (the file is the clipboard's PNG already: the interface's thread encodes nothing)
+			if out.ok && v.purpose == .Copy { out.png = slice.clone_or_nil(context.allocator, data) }
+		}
+		return out, true
+	case History_Upload:
+		out := History_Uploaded{id = v.id}
+		data, ok := fsx.read_all(v.path, context.temp_allocator)
+		if !ok {
+			out.problem = strings.clone_or_empty(context.allocator, i18n.tr("the file cannot be read"))
+			return out, true
+		}
+		list, _ := uploaders_load(context.temp_allocator)
+		u, _ := uploader_find(list, v.uploader)
+		if u == nil {
+			out.problem = strings.clone_or_empty(context.allocator, i18n.tr("no uploader is set up"))
+			return out, true
+		}
+		out.url, out.problem = upload_shot(u^, data, v.path[strings.last_index_any(v.path, "/\\") + 1:])
+		if out.url != "" {
+			history_set_url(&d.history, v.id, out.url)
+			history_disk_write(d)
+		}
+		return out, true
+	case History_Open:
+		_ = platform.open_path(v.path)
+	}
+	return
+}
+
+history_job_free :: proc(j: ^Job_History) {
+	switch &v in j {
+	case History_Load, History_Trim, History_Check:
+	case History_Add:         history_entry_free(&v.entry)
+	case History_Remove:      memory.allocator_free_slice(context.allocator, v.ids)
+	case History_Delete:      memory.allocator_free_slice(context.allocator, v.ids)
+	case History_Thumb_Ask:   memory.allocator_free_string(context.allocator, v.path)
+	case History_Picture_Ask: memory.allocator_free_string(context.allocator, v.path)
+	case History_Upload:      memory.allocator_free_string(context.allocator, v.path); memory.allocator_free_string(context.allocator, v.uploader)
+	case History_Open:        memory.allocator_free_string(context.allocator, v.path)
+	}
+	j^ = nil
+}
+
+history_result_free :: proc(r: ^Result_History) {
+	switch &v in r {
+	case History_Loaded:
+		for &e in v.entries { history_entry_free(&e) }
+		memory.allocator_free_slice(context.allocator, v.entries)
+		memory.allocator_free_slice(context.allocator, v.missing)
+	case History_Checked:  memory.allocator_free_slice(context.allocator, v.missing)
+	case History_Thumb:    memory.allocator_free_slice(context.allocator, v.rgba)
+	case History_Pixels:   memory.allocator_free_slice(context.allocator, v.rgba); memory.allocator_free_slice(context.allocator, v.png)
+	case History_Uploaded: memory.allocator_free_string(context.allocator, v.url); memory.allocator_free_string(context.allocator, v.problem)
+	}
+	r^ = nil
+}
+
+// The file written whole from the worker's copy (a failure is said, the next change writes it again).
+@(private = "file")
+history_disk_write :: proc(d: ^History_Disk) {
+	if d.path == "" || !d.loaded { return }
+	text := history_format(collections.array_alloc_slice(&d.history.entries), context.temp_allocator)
+	if !write_file(d.path, transmute([]u8)text) {
+		log.error(fmt.printf_alloc(context.temp_allocator, "the history cannot be written to %s", fmt.value(d.path)))
+	}
+}
+
+// The ids whose file is gone (a stat each: the worker's).
+@(private = "file")
+history_missing :: proc(h: ^History) -> []u64 {
+	out := collections.array_alloc_make(context.allocator, u64)
+	for e in collections.array_alloc_slice(&h.entries) {
+		if e.path != "" && !os.path_exists(e.path) { collections.array_alloc_append(&out, e.id) }
+	}
+	collections.array_alloc_shrink(&out)
+	return collections.array_alloc_slice(&out)
+}
+
+// The thumbnail: the system's (its cache, else its thumbnailer); a PNG of cliche's with none is decoded and reduced here,
+// then kept in the system's cache, where the next start and other programs find it.
+@(private = "file")
+history_thumbnail :: proc(v: History_Thumb_Ask) -> History_Thumb {
+	out := History_Thumb{id = v.id, asked = v.size}
+	if th, ok := desktop.thumbnail(v.path, v.size); ok {
+		out.rgba, out.size, out.ok = th.rgba, th.size, true
+		return out
+	}
+	if !v.picture { return out }
+	data, read := fsx.read_all(v.path, context.temp_allocator)
+	if !read { return out }
+	rgba, w, h, decoded := png.decode(data, context.temp_allocator)
+	if !decoded || w <= 0 || h <= 0 { return out }
+	k := f32(v.size) / f32(max(w, h))
+	dw, dh := w, h
+	if k < 1 { dw, dh = max(1, int(f32(w) * k + 0.5)), max(1, int(f32(h) * k + 0.5)) }
+	out.rgba = platform.rgba_resample(rgba, w, h, dw, dh)
+	out.size, out.ok = {dw, dh}, true
+	_ = desktop.thumbnail_store(v.path, out.rgba, dw, dh)
+	return out
+}
+
+// The history's file: what cliche keeps of its own past belongs to the state folder, not to the preferences. It reads
+// the environment: the worker calls it.
+history_file :: proc(allocator: Allocator = context.allocator) -> string {
+	dir := platform.user_dir(.State, APP_FOLDER, context.temp_allocator)
+	if dir == "" { return "" }
+	return path_join(dir, "history", allocator)
+}

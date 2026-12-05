@@ -30,16 +30,16 @@ the deadline callback, which calls `host.rest(&app.shared)` and releases the dev
   value (`8192`). `overlay_show` and `editor_open_shot` check `max_texture_size` only when `render.has_device` is true
   so wide multi-monitor captures wake the device and use its real limit.
 - **Every texture owner handles `device_generation`.**
-  - **Editor** (`src/editor.odin`, `src/editor_export.odin`): `Editor.tex`, `Edit_Image`, and `Edit_Blur` each hold a
+  - **Editor** (`src/editor.fm`, `src/editor_export.fm`): `Editor.tex`, `Edit_Image`, and `Edit_Blur` each hold a
     `render.Kept_Texture` beside their pixels (`editor_pixels`, cloned pasted pixels, moved downscaled blur pixels) and
     refresh in `editor_canvas_draw` before both screen painting and `edit_export_record`. `editor_picture_show` releases
     `ed.tex` so same-size pixel changes (such as a flip) upload the new pixels.
-  - **Overlay** (`src/overlay.odin`): `capture.Frame` can carry row padding (`stride != width * 4`), which
+  - **Overlay** (`src/overlay.fm`): `capture.Frame` can carry row padding (`stride != width * 4`), which
     `render.Kept_Texture` does not take. `overlay_texture` tracks `tex_gen` and `tex_uploaded` against
     `dc.renderer.device_generation`, uploading once across all output windows per capture and re-uploading after a rest
     or recovery.
-  - **Pin** (`src/pin.odin`): `Pin` already owns `shot.rgba`; `Pin.tex` is a `render.Kept_Texture` refreshed in
+  - **Pin** (`src/pin.fm`): `Pin` already owns `shot.rgba`; `Pin.tex` is a `render.Kept_Texture` refreshed in
     `pin_build`'s custom draw and released in `pin_close`.
-  - **History and workflow views** (`src/history_view.odin`, `src/workflow_view.odin`): `History_Window.textures_gen`
+  - **History and workflow views** (`src/history_view.fm`, `src/workflow_view.fm`): `History_Window.textures_gen`
     watches `app.shared.r.device_generation` in `history_build`; on any change while visible, thumbnails, preview and
     workflow thumbnails are dropped so the next build asks the worker again.

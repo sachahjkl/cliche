@@ -15,9 +15,9 @@
     };
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
     # (gui_toolkit docs/toolbox.md, "The flake's toolkit"). Real flake input so cliche reuses its cached
-    # gt-native library and pinned Odin straight from cache.froment.software without running Cargo here.
+    # trame-native library and pinned Formula straight from cache.froment.software without running Cargo here.
     gui_toolkit = {
-      url = "github:sachahjkl/gui_toolkit/a35b7fe0a0df9eba2489127500ade45b36335122";
+      url = "github:sachahjkl/trame/77ac7805d4126a07fba56c55dc8bcf42f671433c";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -33,8 +33,8 @@
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
 
-    inherit (gui_toolkit.packages.${system}) odin;
-    gt-native = gui_toolkit.packages.${system}.native;
+    inherit (gui_toolkit.packages.${system}) formula;
+    trameNative = gui_toolkit.packages.${system}.native;
 
     runtime = with pkgs; [
       vulkan-loader
@@ -54,11 +54,11 @@
       curl
     ];
 
-    # APP_VERSION of src/main.odin
+    # APP_VERSION of src/main.fm
     version = let
-      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.odin));
+      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.fm));
     in
-      builtins.head (builtins.match ''APP_VERSION :: "([^"]+)".*'' line);
+      builtins.head (builtins.match ''APP_VERSION +:: "([^"]+)".*'' line);
 
     # cliche, built from this tree as the release is: clichetool build release.
     cliche = pkgs.stdenv.mkDerivation {
@@ -73,32 +73,37 @@
             ./assets
             ./i18n
             ./docs/configuration.md
-            ./odin.version
             ./LICENSE
             ./README.md
             ./CHANGELOG.md
+            ./THIRD-PARTY-NOTICES
           ])
           ./src/md;
       };
-      # (the toolkit from its input; GT_NATIVE_PREBUILT points tk build_native at gui_toolkit's cached native lib)
+      # (the toolkit from its input; TRAME_NATIVE_PREBUILT points trame build_native at gui_toolkit's cached native lib)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
         cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
         chmod -R u+w $sourceRoot/ext/gui_toolkit
       '';
 
-      nativeBuildInputs = [odin pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems pkgs.makeWrapper];
+      nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems pkgs.makeWrapper];
       buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
       # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's (/run/opengl-driver)
       runtimeDependencies = runtime;
-      # Odin links a foreign library as -l:<absolute path> with -L/, which the purity check of the linker wrapper drops
       NIX_ENFORCE_PURITY = 0;
-      GT_NATIVE_PREBUILT = gt-native;
+      TRAME_NATIVE_PREBUILT = trameNative;
 
       buildPhase = ''
         runHook preBuild
         mkdir -p build
-        odin run tools/clichetool -collection:gt=ext/gui_toolkit/src -out:build/clichetool -- build release
+        formula build --emit-obj \
+          --collection trame=ext/gui_toolkit/src \
+          --collection vendor=ext/gui_toolkit/vendor \
+          tools/clichetool -o build/clichetool.o
+        cc -no-pie build/clichetool.o -lm -ldl -lpthread -o build/clichetool
+        rm -f build/clichetool.o
+        ./build/clichetool build release
         runHook postBuild
       '';
 
@@ -123,7 +128,7 @@
         install -Dm755 build/cliche $out/bin/cliche
         # (the languages of the text read in a region; a TESSDATA_PREFIX of the user's wins)
         wrapProgram $out/bin/cliche --set-default TESSDATA_PREFIX ${pkgs.tesseract}/share/tessdata
-        install -Dm644 -t $out/share/doc/cliche LICENSE README.md CHANGELOG.md
+        install -Dm644 -t $out/share/doc/cliche LICENSE README.md CHANGELOG.md THIRD-PARTY-NOTICES
         install -Dm644 ext/gui_toolkit/src/lucide/LICENSE.txt $out/share/doc/cliche/LUCIDE-LICENSE.txt
         for size in 16 32 64 128 256; do
           install -Dm644 assets/logo_$size.png $out/share/icons/hicolor/''${size}x''${size}/apps/cliche.png
@@ -151,7 +156,8 @@
     };
   in {
     packages.${system} = {
-      inherit cliche gt-native odin;
+      inherit cliche formula;
+      trame-native = trameNative;
       default = cliche;
     };
     apps.${system}.default = {
@@ -165,14 +171,15 @@
     formatter.${system} = pkgs.alejandra;
 
     devShells.${system}.default = pkgs.mkShell {
-      packages = [odin] ++ (with pkgs; [cargo rustc]) ++ preCommitCheck.enabledPackages;
+      packages = [formula] ++ (with pkgs; [clang lld libwebp]) ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =
         preCommitCheck.shellHook
         + ''
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
           export XDG_DATA_DIRS="${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
-          export GT_NATIVE_PREBUILT=${gt-native}
+          export TRAME_NATIVE_PREBUILT=${trameNative}
+          export TRAME_TEST_LAVAPIPE=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
           export TESSDATA_PREFIX=${pkgs.tesseract}/share/tessdata
         '';
     };

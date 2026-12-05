@@ -1,73 +1,67 @@
 name: Release
 
-# A version tag vX.Y.Z (clichetool ship makes it) builds cliche for Linux and Windows in parallel, keeping fat LTO
-# and codegen-units = 1 for shipping binaries, then publishes both archives, SHA-256 sums, standalone binaries, and
-# signed update manifests in one GitHub release. The tag must match APP_VERSION (clichetool package checks).
+# A version tag vX.Y.Z (clichetool ship makes it) builds cliche on Linux and Windows in parallel, then publishes the
+# GitHub release: both archives, each with its SHA-256, the programs alone and their update manifests signed by the
+# secret UPDATE_SIGNING_KEY (what installed copies update themselves from), with notes from the changelog's section of
+# that version. The tag must match APP_VERSION (clichetool package checks).
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
+  # Built in Debian 12 (glibc 2.36): the archive starts on Debian 12, Ubuntu 22.04 and later.
+  # trame build_native auto-fetches gui_toolkit's prebuilt glibc 2.36 trame-native-linux-x64.tar.gz (no Rust/Cargo install).
   release-linux:
     name: Linux x64
     runs-on: ubuntu-24.04
     container: debian:bookworm
     timeout-minutes: 40
     steps:
-      # Debian 12 (bookworm): glibc 2.36 is the oldest a shipped Linux binary then requires.
-      - name: Debian's packages
-        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates curl jq xz-utils zstd unzip clang lld binutils libfontconfig-dev libfreetype-dev libvulkan1 mesa-vulkan-drivers >/dev/null
+      - name: git, curl, the GitHub CLI
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates curl jq gh binutils xz-utils zstd unzip libfreetype-dev libvulkan1 mesa-vulkan-drivers >/dev/null
+          git config --global --add safe.directory '*'
 
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      # (the container's root does not own the runner's checkout: git refuses it otherwise)
-      - name: The checkout trusted
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - uses: ./.github/actions/setup-odin-linux
 
-      - name: Restore native library cache (release fat LTO)
-        id: native-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-          key: native-release-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+      - uses: ./.github/actions/setup-formula-linux
 
-      - name: Build clichetool and fetch prebuilt native library
+      - name: Build and test
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p build
-          odin build tools/clichetool -collection:gt=ext/gui_toolkit/src -out:build/clichetool -vet
-          build/clichetool prepare
+          formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/clichetool -o build/clichetool.o
+          cc -no-pie build/clichetool.o -lm -ldl -lpthread -o build/clichetool
+          rm -f build/clichetool.o
+          ./build/clichetool check
 
-      - name: Save native library cache (release fat LTO)
-        if: always() && steps.native-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/native/STAMP') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-          key: native-release-linux-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
-
-      - name: Check and package
+      - name: Package
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          build/clichetool check
-          build/clichetool package ${{ github.ref_name }}
-          build/clichetool notes ${{ github.ref_name }} > build/notes.md
+          ./build/clichetool package ${{ github.ref_name }}
+          ./build/clichetool notes ${{ github.ref_name }} > build/notes.md
+
+      - name: Package (a try, unsigned)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        run: ./build/clichetool package
 
       - uses: actions/upload-artifact@v4
         with:
           name: dist-linux
           path: build/dist/*
+
       - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/')
         with:
           name: release-notes
           path: build/notes.md
@@ -75,71 +69,55 @@ jobs:
   release-windows:
     name: Windows x64
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - uses: ./ext/gui_toolkit/.github/actions/setup-odin
 
-      - name: Restore native library cache (release fat LTO)
-        id: native-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/gt_native.lib
-            ext/gui_toolkit/build/native/STAMP
-          key: native-release-windows-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+      - uses: ./ext/gui_toolkit/.github/actions/setup-formula
 
       - name: Restore Direct3D 12 runtime cache
         id: d3d12-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ext/gui_toolkit/build/D3D12
             ext/gui_toolkit/build/d3d10warp.dll
             ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
 
-      - name: Build clichetool and fetch prebuilt native library
+      - name: Build, test, package
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          odin build tools/clichetool -collection:gt=ext/gui_toolkit/src -out:build/clichetool.exe -vet
+          formula build --emit-obj --target windows --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/clichetool -o build/clichetool.obj
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          build/clichetool.exe prepare
+          lld-link build/clichetool.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/clichetool.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - name: Save native library cache (release fat LTO)
-        if: always() && steps.native-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/native/STAMP') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ext/gui_toolkit/build/native/gt_native.lib
-            ext/gui_toolkit/build/native/STAMP
-          key: native-release-windows-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+          Remove-Item -Force -ErrorAction SilentlyContinue build/clichetool.obj
+          ./build/clichetool.exe check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ("${{ github.ref }}".StartsWith("refs/tags/")) {
+            ./build/clichetool.exe package ${{ github.ref_name }}
+          } else {
+            ./build/clichetool.exe package
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Save Direct3D 12 runtime cache
-        if: always() && steps.d3d12-cache.outputs.cache-hit != 'true' && hashFiles('ext/gui_toolkit/build/D3D12/D3D12Core.dll.zlib') != ''
-        uses: actions/cache/save@v4
+        if: always() && steps.d3d12-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
         with:
           path: |
             ext/gui_toolkit/build/D3D12
             ext/gui_toolkit/build/d3d10warp.dll
             ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
-
-      - name: Check and package
-        shell: pwsh
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: |
-          build/clichetool.exe check
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          build/clichetool.exe package ${{ github.ref_name }}
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -149,6 +127,7 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: [release-linux, release-windows]
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

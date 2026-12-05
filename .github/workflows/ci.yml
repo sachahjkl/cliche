@@ -1,0 +1,120 @@
+name: CI
+
+# Every push to master and every pull request: clichetool check (the changelog and the roadmap, scopes, catalogues,
+# notices, flake pin, formula check of the program for Linux and Windows and of the tool, the tests with their headless
+# frames, a release build), in the flake's shell, as on a developer's machine. The program is kept as an artifact.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  # Linux: the flake's development shell (nix develop), as on a developer's machine: Formula, prebuilt trame_native
+  # (TRAME_NATIVE_PREBUILT from cache.froment.software), Mesa's lavapipe. No Cargo build.
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@v6.2.0
+
+      # (Vulkan's drivers are in /run/opengl-driver on NixOS: here, Mesa's software one from the flake's nixpkgs)
+      - name: lavapipe
+        run: |
+          mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa | head -1)"
+          echo "VK_DRIVER_FILES=$(find "$mesa" -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+
+      - name: clichetool check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          nix develop --command sh -c '
+            set -e
+            mkdir -p build
+            formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/clichetool -o build/clichetool.o
+            cc -no-pie build/clichetool.o -lm -ldl -lpthread -o build/clichetool
+            rm -f build/clichetool.o
+            ./build/clichetool check
+          '
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cliche-linux-x64-${{ github.sha }}
+          path: |
+            build/cliche
+            build/session/**
+          if-no-files-found: warn
+
+  # Windows: formula check, the tests (their frames on WARP, Direct3D's software renderer), a release build of the
+  # windows subsystem, its archive.
+  # trame build_native auto-fetches gui_toolkit's verified prebuilt trame-native-windows-x64.zip (no Cargo build).
+  windows:
+    name: Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: ./ext/gui_toolkit/.github/actions/setup-formula
+
+      - name: Restore D3D12 runtime cache
+        id: cache-d3d12
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
+
+      - name: clichetool check, package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          formula build --emit-obj --target windows --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/clichetool -o build/clichetool.obj
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          lld-link build/clichetool.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/clichetool.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item -Force -ErrorAction SilentlyContinue build/clichetool.obj
+          ./build/clichetool.exe check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./build/clichetool.exe package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Save D3D12 runtime cache
+        if: always() && steps.cache-d3d12.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cliche-windows-x64-${{ github.sha }}
+          path: |
+            build/dist/*
+            build/session/**
+          if-no-files-found: warn

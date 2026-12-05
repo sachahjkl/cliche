@@ -1,0 +1,108 @@
+#module cliche
+
+// cliche's state in the toolkit's debug window (Ctrl+Alt+Shift+D in a build with the devtools):
+// src/md/features/debug-panel.md. A release build compiles every debug call away.
+
+#import "std:collections"
+#import "std:reflect"
+capture :: #import "trame:capture"
+#import "trame:debug"
+host :: #import "trame:host"
+#import "trame:render"
+
+DEBUG_PANEL :: "Cliche"
+
+// Once the main window is open: its data is the App, which outlives the window's State.
+debug_panel_register :: proc(app: ^App, h: ^host.Host) {
+	debug.panel(&h.state, DEBUG_PANEL, debug_panel_build, app)
+}
+
+// (a test registers the same procedure on its own window)
+debug_panel_build_for_test :: debug_panel_build
+
+@(private = "file")
+Output_Watch :: struct {
+	rect:  capture.Rect,
+	scale: f32,
+}
+
+@(private = "file")
+Window_Watch :: struct {
+	out:       Rect,
+	dpi_scale: f32,
+	visible:   bool,
+}
+
+@(private = "file")
+debug_panel_build :: proc(app: ^App) {
+	if debug.section("Capture") {
+		debug.watch("flow", reflect.Any{data = &app.flow, id = typeid_of(Flow)})
+		debug.watch("use", reflect.Any{data = &app.capture_use, id = typeid_of(Region_Use)})
+		debug.watch("target", reflect.Any{data = &app.capture_target, id = typeid_of(Capture_Target)})
+		debug.watch("backend", reflect.Any{data = &app.backend, id = typeid_of(capture.Backend)})
+		debug.watch("desktop read", reflect.Any{data = &app.has_desktop, id = typeid_of(bool)})
+		if app.has_desktop {
+			d := &app.desktop
+			for o in d.outputs {
+				ow := Output_Watch{o.rect, o.scale}
+				debug.watch(o.name, reflect.Any{data = &ow, id = typeid_of(Output_Watch)})
+			}
+			wins := len(d.windows)
+			debug.watch("windows", reflect.Any{data = &wins, id = typeid_of(int)})
+			debug.watch("window rects", reflect.Any{data = &d.have_rects, id = typeid_of(bool)})
+		}
+		if app.has_last_region { debug.watch("last region", reflect.Any{data = &app.last_region, id = typeid_of(Rect)}) }
+	}
+	if debug.section("Overlay") {
+		o := &app.overlay
+		debug.watch("visible", reflect.Any{data = &o.visible, id = typeid_of(bool)})
+		debug.watch("placed", reflect.Any{data = &o.placed, id = typeid_of(bool)})
+		debug.watch("mode", reflect.Any{data = &o.mode, id = typeid_of(Overlay_Mode)})
+		for w, i in collections.array_alloc_slice(&o.windows) {
+			ww := Window_Watch{w.out, w.host.win != nil ? w.host.win.dpi_scale : 0, w.visible}
+			debug.watch(i == 0 ? "windows" : "", reflect.Any{data = &ww, id = typeid_of(Window_Watch)})
+		}
+		if o.has_pointer { debug.watch("pointer", reflect.Any{data = &o.pointer, id = typeid_of(Point)}) }
+		if o.sel.has_rect { debug.watch("selection", reflect.Any{data = &o.sel.rect, id = typeid_of(Rect)}) }
+		debug.watch("dragging", reflect.Any{data = &o.sel.dragging, id = typeid_of(bool)})
+		debug.watch("decision", reflect.Any{data = &o.decision, id = typeid_of(Overlay_Decision)})
+	}
+	if debug.section("Recording") {
+		debug.watch("state", reflect.Any{data = &app.record, id = typeid_of(Record_Flow)})
+		debug.watch("region", reflect.Any{data = &app.record_region, id = typeid_of(Rect)})
+		debug.watch("output", reflect.Any{data = &app.record_output, id = typeid_of(Rect)})
+		recorder_runs := app.recorder.thread != nil
+		debug.watch("recorder runs", reflect.Any{data = &recorder_runs, id = typeid_of(bool)})
+	}
+	if debug.section("Workflows") {
+		wf_count := app.workflows.set.list.count
+		debug.watch("workflows", reflect.Any{data = &wf_count, id = typeid_of(int)})
+		debug.watch("loaded", reflect.Any{data = &app.workflows_loaded, id = typeid_of(bool)})
+		if app.workflows_problem != "" { debug.watch("problem", reflect.Any{data = &app.workflows_problem, id = typeid_of(string)}) }
+		runs := app.runs.count
+		debug.watch("runs in flight", reflect.Any{data = &runs, id = typeid_of(int)})
+	}
+	if debug.section("Windows") {
+		editors := app.editors.count
+		pins := app.pins.count
+		has_dev := render.has_device(&app.shared.r)
+		resting := render.resting(&app.shared.r)
+		debug.watch("editors", reflect.Any{data = &editors, id = typeid_of(int)})
+		debug.watch("pins", reflect.Any{data = &pins, id = typeid_of(int)})
+		debug.watch("gpu device", reflect.Any{data = &has_dev, id = typeid_of(bool)})
+		debug.watch("gpu resting", reflect.Any{data = &resting, id = typeid_of(bool)})
+		debug.watch("device generation", reflect.Any{data = &app.shared.r.device_generation, id = typeid_of(u64)})
+	}
+	// (tried, not saved: the next read of the preferences sets them back)
+	if debug.section("Region") {
+		s := &app.settings
+		debug.toggle("magnifier", &s.magnifier)
+		debug.number("dim", &s.dim, lo = 0, hi = 1, step = 0.05)
+		debug.toggle("frame windows", &s.frame_windows)
+		debug.toggle("confirm on release", &s.confirm_on_release)
+	}
+	if debug.act("Region") { app_trigger(app, .Region) }
+	if debug.act("Colour") { app_color_pick(app) }
+	if debug.act("Ruler") { app_ruler(app) }
+	if debug.act("Record") { app_record_trigger(app, .Mp4) }
+}

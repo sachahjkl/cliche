@@ -1,6 +1,6 @@
 # cliche's title bar
 
-cliche's normal windows draw their own title bar, as every program of the toolkit does. Code: `src/title_bar.odin`.
+cliche's normal windows draw their own title bar, as every program of the toolkit does. Code: `src/title_bar.fm`.
 
 ## Purpose
 

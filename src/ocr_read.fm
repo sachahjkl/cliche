@@ -1,0 +1,27 @@
+#module cliche
+
+// The text in a picture, read on the worker (trame:ocr: Tesseract on Linux, Windows.Media.Ocr), for the clipboard.
+
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:strings"
+ocr :: #import "trame:ocr"
+
+// The text of the shot (owned), or why there is none. `languages`: capture.ocr_languages ("": the user's).
+ocr_read :: proc(shot: Shot, languages: string, allocator: Allocator = context.allocator) -> (text: string, err: Flow_Error) {
+	opts: ocr.Recognize_Options
+	if languages != "" { opts.languages = strings.split_alloc(context.temp_allocator, languages, "+") }
+	r, e := ocr.recognize(shot.rgba, shot.size.x, shot.size.y, shot.size.x * 4, .RGBA, opts)
+	if e == .No_Engine || e == .No_Language {
+		log.warn(fmt.printf_alloc(context.temp_allocator, "ocr: %s (languages=%q)", fmt.value(ocr.error_text(e)), fmt.value(languages)))
+		return "", .No_Ocr
+	}
+	if e != .None {
+		log.warn(fmt.printf_alloc(context.temp_allocator, "ocr: %s (languages=%q, size=%dx%d)", fmt.value(ocr.error_text(e)), fmt.value(languages), fmt.value(shot.size.x), fmt.value(shot.size.y)))
+		return "", .No_Text
+	}
+	defer ocr.result_destroy(&r)
+	trimmed := strings.trim_space(r.text)
+	if trimmed == "" { return "", .No_Text }
+	return strings.clone_or_empty(allocator, trimmed), .None
+}
