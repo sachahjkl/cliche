@@ -68,6 +68,7 @@
         root = ./.;
         fileset =
           lib.fileset.difference (lib.fileset.unions [
+            ./flake.nix
             ./src
             ./tools/clichetool
             ./assets

@@ -43,7 +43,7 @@ save_shot :: proc(j: ^Job_Save) -> (out: Saved) {
 // `file` in the folder (empty: the default one) under `name`, or the first free "name (n)". path: owned.
 save_file :: proc(file: []u8, folder_pref, name: string) -> (path: string, err: Flow_Error) {
 	folder := folder_pref != "" ? (strings.clone(folder_pref, context.temp_allocator) or_else "") : save_folder_default(context.temp_allocator)
-	if !os.make_directory_all(folder) && !folder_exists(folder) { return "", .Not_Saved }
+	if os.make_directory_all(folder) != .None && !folder_exists(folder) { return "", .Not_Saved }
 	for n in 1 ..= NAME_TRIES {
 		try := path_join(folder, name_numbered(name, n, context.temp_allocator))
 		if os.exists(try) { continue }
