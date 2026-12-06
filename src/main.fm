@@ -66,15 +66,15 @@ run :: proc(all_args: []string) -> cli.Exit {
 	// (once, before the preferences are read: the folders of the old lowercase name become the vendor's; the log is not
 	// open yet, so a folder that cannot move is said on stderr)
 	if _, why := platform.user_dirs_move(APP_NAME, APP_FOLDER); why != "" {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "cliche: %s\n", fmt.value(why)))
+		fmt.eprintln("cliche: {}", why)
 	}
 	prefs: config.Prefs
 	args_arr, problems := prefs_open(&prefs, all_args)
 	defer config.prefs_destroy(&prefs)
-	for p in collections.array_alloc_slice(&problems) {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "cliche: %s\n", fmt.value(p)))
+	for p in collections.to_slice(&problems) {
+		fmt.eprintln("cliche: {}", p)
 	}
-	args := collections.array_alloc_slice(&args_arr)
+	args := collections.to_slice(&args_arr)
 	// (--install, --uninstall, --status and --quit: no window, whether cliche runs or not; --setup is a verb: the running
 	// cliche shows it)
 	if cmd, _ := setup.command_of(args); setup.command_alone(cmd) {
@@ -86,7 +86,7 @@ run :: proc(all_args: []string) -> cli.Exit {
 	case "":
 		return start(&prefs, {verb = .Ping})
 	case "version", "--version":
-		_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "cliche %s\n", fmt.value(APP_VERSION)))
+		fmt.println("cliche {}", APP_VERSION)
 		return .Done
 	case "help", "-h", "--help":
 		_ = os.write_standard_output(USAGE)

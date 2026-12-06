@@ -262,100 +262,100 @@ node_summary :: proc(n: ^flowgraph.Node) -> string {
 		return ""
 	case .Ask:
 		q := flowgraph.param_text(&CATALOG, n, "question")
-		return fmt.printf_alloc(context.temp_allocator, "\"%s\"", fmt.value(text_cut(q != "" ? q : i18n.tr("Go on?"), 24)))
+		return fmt.temp("\"{}\"", text_cut(q != "" ? q : i18n.tr("Go on?"), 24))
 	case .Shorten_Url:
 		s := flowgraph.param_text(&CATALOG, n, "shortener")
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("with %s"), fmt.value(s != "" ? s : BUILTIN_SHORTENER_NAME))
+		return fmt.temp(i18n.tr("with {}"), s != "" ? s : BUILTIN_SHORTENER_NAME)
 	case .Share_Url:
 		s := flowgraph.param_text(&CATALOG, n, "service")
-		return s != "" ? fmt.printf_alloc(context.temp_allocator, i18n.tr("to %s"), fmt.value(s)) : i18n.tr("to the first sharing service")
+		return s != "" ? fmt.temp(i18n.tr("to {}"), s) : i18n.tr("to the first sharing service")
 	case .Make_Qr:
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("squares of %d px"), fmt.value(flowgraph.param_int(&CATALOG, n, "module")))
+		return fmt.temp(i18n.tr("squares of {} px"), flowgraph.param_int(&CATALOG, n, "module"))
 	case .Capture:
 		// ("Ctrl+Alt+E: a region, after 3 s, with the pointer"; nothing when it has neither keys, nor delay, nor pointer)
-		b := strings.allocator_builder_make(context.temp_allocator)
+		b := strings.builder_make(0, context.temp_allocator)
 		if keys := flowgraph.param_text(&CATALOG, n, "shortcut"); keys != "" {
 			hk, _ := platform.hotkey_parse(keys)
-			fmt.printf_builder(&b, "%s: %s", fmt.value(platform.key_text(hk)), fmt.value(strings.to_lower_alloc(context.temp_allocator, i18n.tr(flowgraph.param_choice_text(&CATALOG, n, "source")))))
+			fmt.write(&b, "{}: {}", platform.key_text(hk), strings.to_lower(i18n.tr(flowgraph.param_choice_text(&CATALOG, n, "source")), context.temp_allocator) or_else "")
 		}
 		if d := flowgraph.param_int(&CATALOG, n, "delay"); d > 0 {
-			if strings.builder_len(b) > 0 { strings.allocator_builder_append_string(&b, ", ") }
-			fmt.printf_builder(&b, i18n.tr("after %d s"), fmt.value(d))
+			if strings.builder_len(&b) > 0 { strings.builder_write_string(&b, ", ") }
+			fmt.write(&b, i18n.tr("after {} s"), d)
 		}
 		if flowgraph.param_bool(&CATALOG, n, "cursor") {
-			if strings.builder_len(b) > 0 { strings.allocator_builder_append_string(&b, ", ") }
-			strings.allocator_builder_append_string(&b, i18n.tr("with the pointer"))
+			if strings.builder_len(&b) > 0 { strings.builder_write_string(&b, ", ") }
+			strings.builder_write_string(&b, i18n.tr("with the pointer"))
 		}
-		return strings.allocator_builder_to_string(&b)
+		return strings.to_string(&b)
 	case .Resize:
 		if Resize_Mode(flowgraph.param_int(&CATALOG, n, "mode")) == .Percent { return percent_text(flowgraph.param_float(&CATALOG, n, "percent")) }
 		w, h := flowgraph.param_int(&CATALOG, n, "width"), flowgraph.param_int(&CATALOG, n, "height")
 		switch {
-		case w > 0 && h > 0: return fmt.printf_alloc(context.temp_allocator, i18n.tr("at most %d × %d px"), fmt.value(w), fmt.value(h))
-		case w > 0:          return fmt.printf_alloc(context.temp_allocator, i18n.tr("at most %d px wide"), fmt.value(w))
-		case h > 0:          return fmt.printf_alloc(context.temp_allocator, i18n.tr("at most %d px high"), fmt.value(h))
+		case w > 0 && h > 0: return fmt.temp(i18n.tr("at most {} × {} px"), w, h)
+		case w > 0:          return fmt.temp(i18n.tr("at most {} px wide"), w)
+		case h > 0:          return fmt.temp(i18n.tr("at most {} px high"), h)
 		}
 		return i18n.tr("no change")
 	case .Crop:
 		l, t, r, b := flowgraph.param_int(&CATALOG, n, "left"), flowgraph.param_int(&CATALOG, n, "top"), flowgraph.param_int(&CATALOG, n, "right"), flowgraph.param_int(&CATALOG, n, "bottom")
-		if l == t && t == r && r == b { return fmt.printf_alloc(context.temp_allocator, i18n.tr("%d px each side"), fmt.value(l)) }
-		return fmt.printf_alloc(context.temp_allocator, "%d, %d, %d, %d px", fmt.value(l), fmt.value(t), fmt.value(r), fmt.value(b))
+		if l == t && t == r && r == b { return fmt.temp(i18n.tr("{} px each side"), l) }
+		return fmt.temp("{}, {}, {}, {} px", l, t, r, b)
 	case .Rotate, .Flip:
 		return i18n.tr(flowgraph.param_choice_text(&CATALOG, n, Node_Kind(n.kind) == .Rotate ? "turn" : "direction"))
 	case .Pad:
-		return fmt.printf_alloc(context.temp_allocator, "%d px, %s", fmt.value(flowgraph.param_int(&CATALOG, n, "margin")), fmt.value(color_text(flowgraph.param_color(&CATALOG, n, "color"))))
+		return fmt.temp("{} px, {}", flowgraph.param_int(&CATALOG, n, "margin"), color_text(flowgraph.param_color(&CATALOG, n, "color")))
 	case .Border:
-		return fmt.printf_alloc(context.temp_allocator, "%d px %s%s", fmt.value(flowgraph.param_int(&CATALOG, n, "width")), fmt.value(color_text(flowgraph.param_color(&CATALOG, n, "color"))), fmt.value(flowgraph.param_bool(&CATALOG, n, "inside") ? i18n.tr(", inside") : ""))
+		return fmt.temp("{} px {}{}", flowgraph.param_int(&CATALOG, n, "width"), color_text(flowgraph.param_color(&CATALOG, n, "color")), flowgraph.param_bool(&CATALOG, n, "inside") ? i18n.tr(", inside") : "")
 	case .Round_Corners:
-		return fmt.printf_alloc(context.temp_allocator, "%d px", fmt.value(flowgraph.param_int(&CATALOG, n, "radius")))
+		return fmt.temp("{} px", flowgraph.param_int(&CATALOG, n, "radius"))
 	case .Shadow:
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("blur %d px, %+d %+d"), fmt.value(flowgraph.param_int(&CATALOG, n, "blur")), fmt.value(flowgraph.param_int(&CATALOG, n, "x")), fmt.value(flowgraph.param_int(&CATALOG, n, "y")))
+		return fmt.temp(i18n.tr("blur {} px, {:+} {:+}"), flowgraph.param_int(&CATALOG, n, "blur"), flowgraph.param_int(&CATALOG, n, "x"), flowgraph.param_int(&CATALOG, n, "y"))
 	case .Background:
 		if flowgraph.param_int(&CATALOG, n, "fill") == 1 {
-			return fmt.printf_alloc(context.temp_allocator, i18n.tr("%d px, %s to %s"), fmt.value(flowgraph.param_int(&CATALOG, n, "margin")), fmt.value(color_text(flowgraph.param_color(&CATALOG, n, "color"))), fmt.value(color_text(flowgraph.param_color(&CATALOG, n, "color2"))))
+			return fmt.temp(i18n.tr("{} px, {} to {}"), flowgraph.param_int(&CATALOG, n, "margin"), color_text(flowgraph.param_color(&CATALOG, n, "color")), color_text(flowgraph.param_color(&CATALOG, n, "color2")))
 		}
-		return fmt.printf_alloc(context.temp_allocator, "%d px, %s", fmt.value(flowgraph.param_int(&CATALOG, n, "margin")), fmt.value(color_text(flowgraph.param_color(&CATALOG, n, "color"))))
+		return fmt.temp("{} px, {}", flowgraph.param_int(&CATALOG, n, "margin"), color_text(flowgraph.param_color(&CATALOG, n, "color")))
 	case .Watermark:
 		text := flowgraph.param_text(&CATALOG, n, "text")
 		if text == "" { return i18n.tr("no text") }
-		return fmt.printf_alloc(context.temp_allocator, "\"%s\", %s", fmt.value(text_cut(text, 18)), fmt.value(strings.to_lower_alloc(context.temp_allocator, i18n.tr(flowgraph.param_choice_text(&CATALOG, n, "position")))))
+		return fmt.temp("\"{}\", {}", text_cut(text, 18), strings.to_lower(i18n.tr(flowgraph.param_choice_text(&CATALOG, n, "position")), context.temp_allocator) or_else "")
 	case .Brightness_Contrast:
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("%+d %%, contrast %+d %%"), fmt.value(int(flowgraph.param_float(&CATALOG, n, "brightness"))), fmt.value(int(flowgraph.param_float(&CATALOG, n, "contrast"))))
+		return fmt.temp(i18n.tr("{:+} %, contrast {:+} %"), int(flowgraph.param_float(&CATALOG, n, "brightness")), int(flowgraph.param_float(&CATALOG, n, "contrast")))
 	case .Saturation:
 		return percent_text(flowgraph.param_float(&CATALOG, n, "amount"))
 	case .Hue:
-		return fmt.printf_alloc(context.temp_allocator, "%+d°", fmt.value(int(flowgraph.param_float(&CATALOG, n, "degrees"))))
+		return fmt.temp("{:+}°", int(flowgraph.param_float(&CATALOG, n, "degrees")))
 	case .Threshold:
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("level %d"), fmt.value(flowgraph.param_int(&CATALOG, n, "level")))
+		return fmt.temp(i18n.tr("level {}"), flowgraph.param_int(&CATALOG, n, "level"))
 	case .Blur:
-		return fmt.printf_alloc(context.temp_allocator, "%s px", fmt.value(number_text(flowgraph.param_float(&CATALOG, n, "radius"))))
+		return fmt.temp("{} px", number_text(flowgraph.param_float(&CATALOG, n, "radius")))
 	case .Sharpen:
 		return percent_text(flowgraph.param_float(&CATALOG, n, "amount"))
 	case .Pixelate:
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("cells of %d px"), fmt.value(flowgraph.param_int(&CATALOG, n, "cell")))
+		return fmt.temp(i18n.tr("cells of {} px"), flowgraph.param_int(&CATALOG, n, "cell"))
 	case .Condition:
 		test := Condition_Test(flowgraph.param_int(&CATALOG, n, "test"))
-		if test == .Source { return fmt.printf_alloc(context.temp_allocator, i18n.tr("the source is a %s"), fmt.value(strings.to_lower_alloc(context.temp_allocator, i18n.tr(flowgraph.param_choice_text(&CATALOG, n, "source"))))) }
+		if test == .Source { return fmt.temp(i18n.tr("the source is a {}"), strings.to_lower(i18n.tr(flowgraph.param_choice_text(&CATALOG, n, "source")), context.temp_allocator) or_else "") }
 		what := [Condition_Test]string{.Width = i18n.tr("width"), .Height = i18n.tr("height"), .Aspect = i18n.tr("width / height"), .Source = ""}
 		op := [Condition_Compare]string{.More = ">", .Less = "<", .Equal = "="}
-		return fmt.printf_alloc(context.temp_allocator, "%s %s %s", fmt.value(what[test]), fmt.value(op[Condition_Compare(flowgraph.param_int(&CATALOG, n, "compare"))]), fmt.value(number_text(flowgraph.param_float(&CATALOG, n, "value"))))
+		return fmt.temp("{} {} {}", what[test], op[Condition_Compare(flowgraph.param_int(&CATALOG, n, "compare"))], number_text(flowgraph.param_float(&CATALOG, n, "value")))
 	case .Save_File:
 		f := Save_Format(clamp(flowgraph.param_int(&CATALOG, n, "format"), 0, len(Save_Format) - 1))
 		format := i18n.tr(SAVE_FORMAT_TEXT[f])
-		if f == .Jpeg || f == .Webp { format = fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(format), fmt.value(i18n.percent(f64(flowgraph.param_int(&CATALOG, n, "quality")) / 100))) }
+		if f == .Jpeg || f == .Webp { format = fmt.temp("{} {}", format, i18n.percent(f64(flowgraph.param_int(&CATALOG, n, "quality")) / 100)) }
 		folder := flowgraph.param_text(&CATALOG, n, "folder")
-		if folder == "" { return fmt.printf_alloc(context.temp_allocator, i18n.tr("%s to the default folder"), fmt.value(format)) }
-		return fmt.printf_alloc(context.temp_allocator, i18n.tr("%s to %s"), fmt.value(format), fmt.value(path_short(folder)))
+		if folder == "" { return fmt.temp(i18n.tr("{} to the default folder"), format) }
+		return fmt.temp(i18n.tr("{} to {}"), format, path_short(folder))
 	case .Upload:
 		u := flowgraph.param_text(&CATALOG, n, "uploader")
-		return u != "" ? fmt.printf_alloc(context.temp_allocator, i18n.tr("to %s"), fmt.value(u)) : i18n.tr("to the default host")
+		return u != "" ? fmt.temp(i18n.tr("to {}"), u) : i18n.tr("to the default host")
 	case .Read_Text:
 		langs := flowgraph.param_text(&CATALOG, n, "languages")
 		return langs != "" ? langs : ""
 	case .Notify:
 		t := flowgraph.param_text(&CATALOG, n, "title")
 		show := Notify_Show(flowgraph.param_int(&CATALOG, n, "show")) == .Summary ? i18n.tr("a summary") : i18n.tr("what comes in")
-		return t != "" ? fmt.printf_alloc(context.temp_allocator, "\"%s\": %s", fmt.value(text_cut(t, 16)), fmt.value(show)) : show
+		return t != "" ? fmt.temp("\"{}\": {}", text_cut(t, 16), show) : show
 	}
 	return ""
 }
@@ -363,7 +363,7 @@ node_summary :: proc(n: ^flowgraph.Node) -> string {
 // A number with no ".0" when it is whole, with the language's decimal mark ("1,5" in French).
 @(private = "file")
 number_text :: proc(v: f64) -> string {
-	if v == f64(i64(v)) { return fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(i64(v))) }
+	if v == f64(i64(v)) { return fmt.temp("{}", i64(v)) }
 	return i18n.decimal(v, 1)
 }
 
@@ -375,9 +375,9 @@ percent_text :: proc(v: f64) -> string {
 
 // "#rrggbb", with its alpha when not opaque.
 color_text :: proc(c: [4]u8) -> string {
-	if c.a == 255 { return fmt.printf_alloc(context.temp_allocator, "#%02x%02x%02x", fmt.value(c.r), fmt.value(c.g), fmt.value(c.b)) }
+	if c.a == 255 { return fmt.temp("#{:02x}{:02x}{:02x}", c.r, c.g, c.b) }
 	if c.a == 0 { return i18n.tr("transparent") }
-	return fmt.printf_alloc(context.temp_allocator, "#%02x%02x%02x%02x", fmt.value(c.r), fmt.value(c.g), fmt.value(c.b), fmt.value(c.a))
+	return fmt.temp("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
 }
 
 // The text cut at about `most` characters, with an ellipsis.
@@ -385,7 +385,7 @@ color_text :: proc(c: [4]u8) -> string {
 text_cut :: proc(s: string, most: int) -> string {
 	n := 0
 	for _, i in s {
-		if n == most { return fmt.printf_alloc(context.temp_allocator, "%s…", fmt.value(s[:i])) }
+		if n == most { return fmt.temp("{}…", s[:i]) }
 		n += 1
 	}
 	return s
@@ -399,5 +399,5 @@ path_short :: proc(path: string) -> string {
 	if cut <= 0 { return p }
 	before := strings.last_index_any(p[:cut], "/\\")
 	if before <= 0 { return p }
-	return fmt.printf_alloc(context.temp_allocator, "…%s", fmt.value(p[before:]))
+	return fmt.temp("…{}", p[before:])
 }

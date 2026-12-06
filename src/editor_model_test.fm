@@ -439,7 +439,7 @@ editor_scale_handle_scales :: proc(t: ^testing.T) {
 	model_make(&m)
 	defer edit_model_destroy(&m)
 	edit_tool_set(&m, .Select)
-	edit_add(&m, {kind = .Text, a = {100, 100}, text = strings.clone_or_empty(context.allocator, "abcd"), style = EDIT_STYLE_DEFAULT})
+	edit_add(&m, {kind = .Text, a = {100, 100}, text = (strings.clone("abcd", context.allocator) or_else ""), style = EDIT_STYLE_DEFAULT})
 	at, has := edit_handles(&m.doc, &m.doc.shapes.data[0])
 	testing.expect(t, has == {.Scale})
 	testing.expect(t, abs(at[.Scale].x - 148) < 0.01 && abs(at[.Scale].y - 128.8) < 0.01)
@@ -457,14 +457,14 @@ editor_scale_handle_scales :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.doc.shapes.data[1].a, Edit_Vec{500, 500})
 
 	pen := Edit_Shape{kind = .Pen, a = {0, 0}, b = {100, 50}, style = EDIT_STYLE_DEFAULT}
-	collections.array_alloc_append(&pen.points, Edit_Vec{0, 0})
-	collections.array_alloc_append(&pen.points, Edit_Vec{50, 0})
-	collections.array_alloc_append(&pen.points, Edit_Vec{100, 50})
+	collections.append(&pen.points, Edit_Vec{0, 0})
+	collections.append(&pen.points, Edit_Vec{50, 0})
+	collections.append(&pen.points, Edit_Vec{100, 50})
 	edit_add(&m, pen)
 	at, _ = edit_handles(&m.doc, &m.doc.shapes.data[2])
 	testing.expect_value(t, at[.Scale], Edit_Vec{100, 50})
 	drag(&m, at[.Scale], {200, 100})
-	p := collections.array_alloc_slice(&m.doc.shapes.data[2].points)
+	p := collections.to_slice(&m.doc.shapes.data[2].points)
 	testing.expect_value(t, p[1], Edit_Vec{100, 0})
 	testing.expect_value(t, p[2], Edit_Vec{200, 100})
 	testing.expect_value(t, m.doc.history.undo.count, 6)   // (three added, three scaled)
@@ -567,8 +567,8 @@ editor_blur_draws_a_box :: proc(t: ^testing.T) {
 // The blurred copy: a quarter of its radius a pixel, and soft (black meets white in greys).
 @(test)
 editor_blur_copy_is_small_and_soft :: proc(t: ^testing.T) {
-	rgba := memory.allocator_make_slice(context.allocator, u8, 32 * 2 * 4)
-	defer memory.allocator_free_slice(context.allocator, rgba)
+	rgba := (memory.make_slice(u8, 32 * 2 * 4, context.allocator) or_else nil)
+	defer memory.free(rgba, context.allocator)
 	for y in 0 ..< 2 {
 		for x in 0 ..< 32 {
 			v := u8(x < 16 ? 0 : 255)
@@ -577,7 +577,7 @@ editor_blur_copy_is_small_and_soft :: proc(t: ^testing.T) {
 		}
 	}
 	pixels, size, cell := edit_blur_make(rgba, {32, 2}, 8)
-	defer memory.allocator_free_slice(context.allocator, pixels)
+	defer memory.free(pixels, context.allocator)
 	testing.expect_value(t, cell, 2)
 	testing.expect_value(t, size, [2]int{16, 1})
 	testing.expect(t, pixels[0] < pixels[15 * 4])
@@ -829,7 +829,7 @@ editor_turns_and_mirrors_the_picture :: proc(t: ^testing.T) {
 	model_make(&m)
 	defer edit_model_destroy(&m)
 	edit_add(&m, {kind = .Line, a = {100, 50}, b = {200, 50}, style = EDIT_STYLE_DEFAULT})
-	edit_add(&m, {kind = .Text, a = {100, 100}, text = strings.clone_or_empty(context.allocator, "abcd"), style = EDIT_STYLE_DEFAULT})
+	edit_add(&m, {kind = .Text, a = {100, 100}, text = (strings.clone("abcd", context.allocator) or_else ""), style = EDIT_STYLE_DEFAULT})
 	testing.expect(t, !edit_picture_change(&m, {kind = .Rotate, quarters = 4}))
 	testing.expect(t, edit_picture_change(&m, {kind = .Rotate, quarters = 1}))
 	testing.expect_value(t, m.doc.size, Edit_Vec{800, 1000})
@@ -881,13 +881,13 @@ editor_resizes_and_adds_margins :: proc(t: ^testing.T) {
 editor_picture_follows_its_operations :: proc(t: ^testing.T) {
 	// A B C
 	// D E F   (each pixel's red: 10, 20, ... 60)
-	rgba := memory.allocator_make_slice(context.temp_allocator, u8, 3 * 2 * 4)
+	rgba := (memory.make_slice(u8, 3 * 2 * 4, context.temp_allocator) or_else nil)
 	for i in 0 ..< 6 {
 		px := [4]u8{u8((i + 1) * 10), 0, 0, 255}
 		copy(rgba[i * 4:], px[:])
 	}
 	reds :: proc(p: []u8) -> []u8 {
-		out := memory.allocator_make_slice(context.temp_allocator, u8, len(p) / 4)
+		out := (memory.make_slice(u8, len(p) / 4, context.temp_allocator) or_else nil)
 		for &v, i in out { v = p[i * 4] }
 		return out
 	}
@@ -922,7 +922,7 @@ slice_equal :: proc(a, b: []u8) -> bool {
 // Auto crop's box: what is not the corner's colour; the smart eraser's colour: the mean of a box's edge.
 @(test)
 editor_trim_and_edge_colour :: proc(t: ^testing.T) {
-	rgba := memory.allocator_make_slice(context.temp_allocator, u8, 4 * 4 * 4)
+	rgba := (memory.make_slice(u8, 4 * 4 * 4, context.temp_allocator) or_else nil)
 	white := [4]u8{255, 255, 255, 255}
 	for i in 0 ..< 16 { copy(rgba[i * 4:], white[:]) }
 	_, found := edit_trim_box(rgba, {4, 4})

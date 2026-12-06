@@ -79,7 +79,7 @@ Capture_Options :: struct {
 // The Capture node's options of `wf` (zero: no workflow, or no Capture node).
 capture_options :: proc(wf: ^flowgraph.Graph_Entry) -> (o: Capture_Options) {
 	if wf == nil { return }
-	for &n in collections.array_alloc_slice(&wf.graph.nodes) {
+	for &n in collections.to_slice(&wf.graph.nodes) {
 		if Node_Kind(n.kind) != .Capture { continue }
 		o.source = Source(clamp(flowgraph.param_int(&CATALOG, &n, "source"), 0, int(Source.Last_Region)))
 		o.shortcut = flowgraph.param_text(&CATALOG, &n, "shortcut")
@@ -101,7 +101,7 @@ workflows_target :: proc(ws: ^Workflows, target: Capture_Target) -> ^flowgraph.G
 WORKFLOW_SHORTCUT_PREFIX :: "workflow-"
 
 workflow_shortcut_id :: proc(id: u64, allocator: Allocator = context.temp_allocator) -> string {
-	return fmt.printf_alloc(allocator, "%s%d", fmt.value(WORKFLOW_SHORTCUT_PREFIX), fmt.value(id))
+	return fmt.to_string("{}{}", WORKFLOW_SHORTCUT_PREFIX, id, allocator = allocator)
 }
 
 // The workflow of a shortcut's id; false: the id is not a workflow's.
@@ -121,13 +121,13 @@ Workflow_Shortcut :: struct {
 
 // The workflows that have keys of their own, in the list's order (temp allocator).
 workflows_shortcuts :: proc(ws: ^Workflows) -> []Workflow_Shortcut {
-	out := collections.array_alloc_make(context.temp_allocator, Workflow_Shortcut, ws.set.list.count)
-	for &wf in collections.array_alloc_slice(&ws.set.list) {
+	out := collections.array_make(Workflow_Shortcut, ws.set.list.count, context.temp_allocator)
+	for &wf in collections.to_slice(&ws.set.list) {
 		o := capture_options(&wf)
 		if strings.trim_space(o.shortcut) == "" { continue }
-		collections.array_alloc_append(&out, Workflow_Shortcut{wf.id, wf.name, o.shortcut, o.source})
+		collections.append(&out, Workflow_Shortcut{wf.id, wf.name, o.shortcut, o.source})
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 Workflows :: struct {
@@ -147,7 +147,7 @@ workflows_find :: proc(ws: ^Workflows, id: u64) -> ^flowgraph.Graph_Entry {
 
 // The triggers that run `wf`: its labels that name one.
 workflow_triggers :: proc(wf: ^flowgraph.Graph_Entry) -> (set: Trigger_Set) {
-	for l in collections.array_alloc_slice(&wf.labels) {
+	for l in collections.to_slice(&wf.labels) {
 		for name, t in TRIGGER_NAMES { if name == l { set += {t} } }
 	}
 	return
@@ -155,13 +155,13 @@ workflow_triggers :: proc(wf: ^flowgraph.Graph_Entry) -> (set: Trigger_Set) {
 
 // The workflow `t` runs (nil: none).
 workflows_for :: proc(ws: ^Workflows, t: Trigger) -> ^flowgraph.Graph_Entry {
-	for &wf in collections.array_alloc_slice(&ws.set.list) { if slice.contains(collections.array_alloc_slice(&wf.labels), TRIGGER_NAMES[t]) { return &wf } }
+	for &wf in collections.to_slice(&ws.set.list) { if slice.contains(collections.to_slice(&wf.labels), TRIGGER_NAMES[t]) { return &wf } }
 	return nil
 }
 
 // `t` runs the workflow `id` now, and no other: each trigger runs exactly one workflow. `on` false: it runs none.
 workflows_bind :: proc(ws: ^Workflows, id: u64, t: Trigger, on: bool) {
-	for &wf in collections.array_alloc_slice(&ws.set.list) {
+	for &wf in collections.to_slice(&ws.set.list) {
 		if wf.id == id {
 			label_set(&wf, TRIGGER_NAMES[t], on)
 		} else if on {
@@ -175,8 +175,8 @@ workflows_bind :: proc(ws: ^Workflows, id: u64, t: Trigger, on: bool) {
 workflows_add :: proc(ws: ^Workflows, wf: flowgraph.Graph_Entry) -> u64 {
 	wf := wf
 	// (a new one takes no trigger from another: the user binds it)
-	for l in collections.array_alloc_slice(&wf.labels) { memory.allocator_free_string(context.allocator, l) }
-	collections.array_alloc_clear(&wf.labels)
+	for l in collections.to_slice(&wf.labels) { memory.free(l, context.allocator) }
+	collections.clear(&wf.labels)
 	id := flowgraph.set_add(&ws.set, wf)
 	ws.version += 1
 	return id
@@ -189,7 +189,7 @@ workflows_remove :: proc(ws: ^Workflows, id: u64) {
 // The triggers no workflow runs (the view says so).
 workflows_unbound :: proc(ws: ^Workflows) -> (unbound: Trigger_Set) {
 	bound: Trigger_Set
-	for &wf in collections.array_alloc_slice(&ws.set.list) { bound += workflow_triggers(&wf) }
+	for &wf in collections.to_slice(&ws.set.list) { bound += workflow_triggers(&wf) }
 	for t in Trigger { if t not_in bound { unbound += {t} } }
 	return
 }
@@ -198,7 +198,7 @@ workflows_unbound :: proc(ws: ^Workflows) -> (unbound: Trigger_Set) {
 // workflow that names it (a hand-edited file may name one twice).
 workflows_triggers_fix :: proc(ws: ^Workflows) {
 	bound: Trigger_Set
-	for &wf in collections.array_alloc_slice(&ws.set.list) {
+	for &wf in collections.to_slice(&ws.set.list) {
 		for i := 0; i < wf.labels.count; {
 			t, known := trigger_named(wf.labels.data[i])
 			if known && t not_in bound {
@@ -206,8 +206,8 @@ workflows_triggers_fix :: proc(ws: ^Workflows) {
 				i += 1
 				continue
 			}
-			memory.allocator_free_string(context.allocator, wf.labels.data[i])
-			collections.array_alloc_ordered_remove(&wf.labels, i)
+			memory.free(wf.labels.data[i], context.allocator)
+			collections.ordered_remove(&wf.labels, i)
 		}
 	}
 }
@@ -225,15 +225,15 @@ workflow_has :: proc(wf: ^flowgraph.Graph_Entry, kind: Node_Kind) -> bool {
 // The label `name` of `wf` there or not.
 @(private = "file")
 label_set :: proc(wf: ^flowgraph.Graph_Entry, name: string, on: bool) {
-	for l, i in collections.array_alloc_slice(&wf.labels) {
+	for l, i in collections.to_slice(&wf.labels) {
 		if l != name { continue }
 		if !on {
-			memory.allocator_free_string(context.allocator, l)
-			collections.array_alloc_ordered_remove(&wf.labels, i)
+			memory.free(l, context.allocator)
+			collections.ordered_remove(&wf.labels, i)
 		}
 		return
 	}
-	if on { collections.array_alloc_append(&wf.labels, strings.clone_or_empty(context.allocator, name)) }
+	if on { collections.append(&wf.labels, (strings.clone(name, context.allocator) or_else "")) }
 }
 
 ////////////////////////////////
@@ -249,7 +249,7 @@ workflows_default :: proc() -> (ws: Workflows) {
 	}
 
 	; {
-		wf := flowgraph.Graph_Entry{name = strings.clone_or_empty(context.allocator, i18n.tr("Screenshot"))}
+		wf := flowgraph.Graph_Entry{name = (strings.clone(i18n.tr("Screenshot"), context.allocator) or_else "")}
 		g := &wf.graph
 		capture := add(g, .Capture, {0, 70})
 		copy_image := add(g, .Copy_Image, {230, 0})
@@ -266,7 +266,7 @@ workflows_default :: proc() -> (ws: Workflows) {
 	; {
 		// (a region goes through the editor: the picture is copied and saved on Done alone, Cancel keeps nothing;
 		// the editor's "done" is also their "when", which says so on the graph)
-		wf := flowgraph.Graph_Entry{name = strings.clone_or_empty(context.allocator, i18n.tr("Edit then share"))}
+		wf := flowgraph.Graph_Entry{name = (strings.clone(i18n.tr("Edit then share"), context.allocator) or_else "")}
 		g := &wf.graph
 		capture := add(g, .Capture, {0, 70})
 		annotate := add(g, .Annotate, {230, 70})
@@ -290,7 +290,7 @@ workflows_default :: proc() -> (ws: Workflows) {
 		{i18n.later("Read the text"), .Read_Text, .Ocr},
 	}
 	for r in reads {
-		wf := flowgraph.Graph_Entry{name = strings.clone_or_empty(context.allocator, i18n.tr(r.name))}
+		wf := flowgraph.Graph_Entry{name = (strings.clone(i18n.tr(r.name), context.allocator) or_else "")}
 		g := &wf.graph
 		capture := add(g, .Capture, {0, 70})
 		read := add(g, r.read, {230, 70})
@@ -306,7 +306,7 @@ workflows_default :: proc() -> (ws: Workflows) {
 	}
 	; {
 		// (the clipboard's and the files' runs: whichever of the Capture node's outputs a run gives is uploaded)
-		wf := flowgraph.Graph_Entry{name = strings.clone_or_empty(context.allocator, i18n.tr("Upload"))}
+		wf := flowgraph.Graph_Entry{name = (strings.clone(i18n.tr("Upload"), context.allocator) or_else "")}
 		g := &wf.graph
 		capture := add(g, .Capture, {0, 70})
 		upload := add(g, .Upload, {230, 70})

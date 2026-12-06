@@ -17,6 +17,7 @@
 // crash leaves what was recorded playable), or trame:gif at a lower rate, downscaled. The file is written as
 // "<name>.part" and renamed at the end: a reader never takes a half file for a whole one.
 
+#import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
@@ -266,13 +267,13 @@ packet_duration :: proc(from, to: i64, fps: int) -> f64 {
 record_name :: proc(pattern: string, t: Stamp, source: Source, format: Record_Format, allocator: Allocator = context.allocator) -> string {
 	name := name_expand(pattern, t, source, context.temp_allocator)
 	name = strings.trim_suffix(name, ".png")
-	return (strings.concatenate(allocator, []string{name, RECORD_FORMAT_EXTENSIONS[format]}) or_else "")
+	return (strings.concatenate([]string{name, RECORD_FORMAT_EXTENSIONS[format]}, allocator) or_else "")
 }
 
 // The notification's body at the end of a recording: where it is, its size and its length. (A size in powers of 1000,
 // "kB": the history's sizes and this one are counted the same.)
 record_notice_body :: proc(path: string, bytes, length_ms: i64, allocator: Allocator = context.temp_allocator) -> string {
-	return fmt.printf_alloc(allocator, "%s\n%s, %s", fmt.value(path), fmt.value(timefmt.size(bytes, {decimal = true})), fmt.value(timefmt.stopwatch(f64(length_ms))))
+	return fmt.to_string("{}\n{}, {}", path, timefmt.size(bytes, {decimal = true}), timefmt.stopwatch(f64(length_ms)), allocator = allocator)
 }
 
 ////////////////////////////////
@@ -322,8 +323,8 @@ Recorder :: struct {
 recorder_start :: proc(r: ^Recorder, job: Record_Job, wake: proc(user: rawptr), wake_user: rawptr) -> bool {
 	if r.thread != nil { record_job_free(&r.job) }
 	r.job = job
-	sync.atomic_store(&r.stop, false)
-	sync.atomic_store(&r.cancel, false)
+	intrinsics.atomic_store(&r.stop, false)
+	intrinsics.atomic_store(&r.cancel, false)
 	r.wake, r.wake_user = wake, wake_user
 	r.thread = thread.create(recorder_run)
 	if r.thread == nil {
@@ -337,27 +338,27 @@ recorder_start :: proc(r: ^Recorder, job: Record_Job, wake: proc(user: rawptr), 
 
 // Asks the recording to end: the recorder closes its file and posts Record_Ended. Returns at once.
 recorder_stop :: proc(r: ^Recorder) {
-	sync.atomic_store(&r.stop, true)
+	intrinsics.atomic_store(&r.stop, true)
 }
 
 // Asks the recording to end with nothing kept: the recorder deletes its ".part" file and posts a Record_Ended with no
 // path and no error. Returns at once.
 recorder_cancel :: proc(r: ^Recorder) {
-	sync.atomic_store(&r.cancel, true)
-	sync.atomic_store(&r.stop, true)
+	intrinsics.atomic_store(&r.cancel, true)
+	intrinsics.atomic_store(&r.stop, true)
 }
 
 // Waits for the recorder's thread to end (at once after its Record_Ended; at the quit, once its file is closed), then
 // frees what it held. The messages not taken are dropped.
 recorder_join :: proc(r: ^Recorder) {
 	if r.thread == nil { return }
-	sync.atomic_store(&r.stop, true)
+	intrinsics.atomic_store(&r.stop, true)
 	thread.join(r.thread)
 	thread.destroy(r.thread)
 	r.thread = nil
 	record_job_free(&r.job)
-	for &m in collections.array_alloc_slice(&r.messages) { record_message_free(&m) }
-	collections.array_alloc_destroy(&r.messages)
+	for &m in collections.to_slice(&r.messages) { record_message_free(&m) }
+	collections.destroy(&r.messages)
 	r.messages = {}
 }
 
@@ -365,28 +366,28 @@ recorder_join :: proc(r: ^Recorder) {
 recorder_take :: proc(r: ^Recorder) -> []Record_Message {
 	sync.mutex_lock(&r.mutex)
 	defer sync.mutex_unlock(&r.mutex)
-	out := memory.allocator_make_slice(context.temp_allocator, Record_Message, r.messages.count)
-	copy(out, collections.array_alloc_slice(&r.messages))
-	collections.array_alloc_clear(&r.messages)
+	out := (memory.make_slice(Record_Message, r.messages.count, context.temp_allocator) or_else nil)
+	copy(out, collections.to_slice(&r.messages))
+	collections.clear(&r.messages)
 	return out
 }
 
 record_message_free :: proc(m: ^Record_Message) {
-	if e, ok := m^.(Record_Ended); ok { memory.allocator_free_string(context.allocator, e.path) }
+	if e, ok := m^.(Record_Ended); ok { memory.free(e.path, context.allocator) }
 	m^ = nil
 }
 
 @(private = "file")
 record_job_free :: proc(j: ^Record_Job) {
-	memory.allocator_free_string(context.allocator, j.folder)
-	memory.allocator_free_string(context.allocator, j.pattern)
+	memory.free(j.folder, context.allocator)
+	memory.free(j.pattern, context.allocator)
 	j^ = {}
 }
 
 @(private = "file")
 recorder_post :: proc(r: ^Recorder, m: Record_Message) {
 	sync.mutex_lock(&r.mutex)
-	collections.array_alloc_append(&r.messages, m)
+	collections.append(&r.messages, m)
 	sync.mutex_unlock(&r.mutex)
 	r.wake(r.wake_user)
 }
@@ -396,7 +397,7 @@ recorder_run :: proc(t: ^thread.Thread) {
 	r := (^Recorder)(t.data)
 	ended := record(r)
 	recorder_post(r, ended)
-	memory.allocator_free_all(context.temp_allocator)
+	memory.free_all(context.temp_allocator)
 }
 
 // One recording, from the stream's first frame to the file renamed. What it allocates outside the temporary
@@ -415,18 +416,18 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 	// The first frame gives the size of the file's picture; the clock starts with it.
 	first: capture.Stream_Frame
 	for {
-		if sync.atomic_load(&r.cancel) { return {} }
-		if sync.atomic_load(&r.stop) { return {error = .Empty} }
+		if intrinsics.atomic_load(&r.cancel) { return {} }
+		if intrinsics.atomic_load(&r.stop) { return {error = .Empty} }
 		f, ok, err := capture.stream_next(st, RECORD_POLL)
 		if err != .None { return {error = record_error_of(err)} }
 		if ok { first = f; break }
 	}
-	started := os.tick_now()
+	started := time.monotonic_now()
 
 	final, part, named := record_paths(job)
 	if !named { return {error = .Not_Saved} }
-	defer memory.allocator_free_string(context.allocator, final)
-	defer memory.allocator_free_string(context.allocator, part)
+	defer memory.free(final, context.allocator)
+	defer memory.free(part, context.allocator)
 	k: Record_Sink
 	failed := sink_open(&k, job, int(first.width), int(first.height), fps, part)
 	if failed == .None { failed = sink_frame(&k, first) }
@@ -438,11 +439,11 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 	recorder_post(r, Record_Opened{k.width, k.height})
 
 	last_tick := started
-	for !sync.atomic_load(&r.stop) {
-		elapsed := os.tick_since(started)
+	for !intrinsics.atomic_load(&r.stop) {
+		elapsed := time.monotonic_since(started)
 		if job.max_ms > 0 && i64(elapsed) >= job.max_ms * i64(time.Millisecond) { break }
-		if os.tick_since(last_tick) >= RECORD_TICK {
-			last_tick = os.tick_now()
+		if time.monotonic_since(last_tick) >= RECORD_TICK {
+			last_tick = time.monotonic_now()
 			recorder_post(r, Record_Tick{i64(elapsed / time.Millisecond), k.bytes})
 		}
 		f, ok, err := capture.stream_next(st, RECORD_POLL)
@@ -454,14 +455,14 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 			_ = os.remove(part)
 			return {error = failed}
 		}
-		memory.allocator_free_all(context.temp_allocator)
+		memory.free_all(context.temp_allocator)
 	}
-	if sync.atomic_load(&r.cancel) {
+	if intrinsics.atomic_load(&r.cancel) {
 		sink_free(&k)
 		_ = os.remove(part)
 		return {}
 	}
-	end := i64(os.tick_since(started))
+	end := i64(time.monotonic_since(started))
 	if failed = sink_close(&k, end); failed != .None {
 		_ = os.remove(part)
 		return {error = failed}
@@ -480,13 +481,13 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 @(private = "file")
 record_paths :: proc(job: ^Record_Job) -> (final, part: string, ok: bool) {
 	folder := job.folder != "" ? job.folder : save_folder_default(context.temp_allocator)
-	if !os.make_directory_all(folder) && !folder_exists(folder) { return }
+	if os.make_directory_all(folder) != .None && !folder_exists(folder) { return }
 	name := record_name(job.pattern, stamp_now(), job.kind, job.format, context.temp_allocator)
 	for n in 1 ..= NAME_TRIES {
 		try := path_join(folder, name_numbered(name, n, context.temp_allocator))
-		try_part := strings.concatenate(context.temp_allocator, []string{try, ".part"}) or_else ""
-		if os.path_exists(try) || os.path_exists(try_part) { continue }
-		return strings.clone_or_empty(context.allocator, try), strings.clone_or_empty(context.allocator, try_part), true
+		try_part := strings.concatenate([]string{try, ".part"}, context.temp_allocator) or_else ""
+		if os.exists(try) || os.exists(try_part) { continue }
+		return (strings.clone(try, context.allocator) or_else ""), (strings.clone(try_part, context.allocator) or_else ""), true
 	}
 	return
 }
@@ -499,11 +500,11 @@ record_rename :: proc(part, final: string) -> string {
 	for n in 1 ..= NAME_TRIES {
 		try := final
 		if n > 1 {
-			try = dot > 0 ? fmt.printf_alloc(context.temp_allocator, "%s (%d)%s", fmt.value(final[:dot]), fmt.value(n), fmt.value(final[dot:])) : fmt.printf_alloc(context.temp_allocator, "%s (%d)", fmt.value(final), fmt.value(n))
+			try = dot > 0 ? fmt.temp("{} ({}){}", final[:dot], n, final[dot:]) : fmt.temp("{} ({})", final, n)
 		}
-		if os.path_exists(try) { continue }
-		if !os.rename_file(part, try) { return "" }
-		return strings.clone_or_empty(context.allocator, try)
+		if os.exists(try) { continue }
+		if os.rename(part, try) != .None { return "" }
+		return (strings.clone(try, context.allocator) or_else "")
 	}
 	return ""
 }
@@ -530,7 +531,7 @@ Record_Sink :: struct {
 	// GIF
 	gif:           gif.Encoder,
 	gif_open:      bool,
-	file:          ^os.File,
+	file:          os.File,
 	pending:       collections.Array(u8),    // the last frame at the GIF's size: its delay is known when the next one comes
 	pending_at:    i64,
 	has_pending:   bool,
@@ -560,8 +561,8 @@ sink_open :: proc(k: ^Record_Sink, job: ^Record_Job, width, height, fps: int, pa
 		// (streamed to the file: a long recording is never held whole in memory)
 		if !gif.begin(&k.gif, k.width, k.height, 0, {}, sink_gif_write, k) { return .Not_Saved }
 		k.gif_open = true
-		_ = collections.array_alloc_resize(&k.pending, k.width * k.height * 4)
-		_ = collections.array_alloc_resize(&k.scaled, k.width * k.height * 4)
+		_ = collections.resize(&k.pending, k.width * k.height * 4)
+		_ = collections.resize(&k.scaled, k.width * k.height * 4)
 	}
 	return .None
 }
@@ -579,9 +580,9 @@ sink_frame :: proc(k: ^Record_Sink, f: capture.Stream_Frame) -> Record_Error {
 	sw, sh := k.source_size.x, k.source_size.y
 	pixels, stride := f.pixels, int(f.stride)
 	if int(f.width) != sw || int(f.height) != sh {
-		_ = collections.array_alloc_resize(&k.fit, sw * sh * 4)
-		copy_fit(collections.array_alloc_slice(&k.fit), sw, sh, f.pixels, int(f.width), int(f.height), stride)
-		pixels, stride = collections.array_alloc_slice(&k.fit), sw * 4
+		_ = collections.resize(&k.fit, sw * sh * 4)
+		copy_fit(collections.to_slice(&k.fit), sw, sh, f.pixels, int(f.width), int(f.height), stride)
+		pixels, stride = collections.to_slice(&k.fit), sw * 4
 	}
 	switch k.format {
 	case .Mp4:
@@ -590,11 +591,11 @@ sink_frame :: proc(k: ^Record_Sink, f: capture.Stream_Frame) -> Record_Error {
 		return sink_packets(k, packets)
 	case .Gif:
 		if k.width == sw && k.height == sh {
-			copy_fit(collections.array_alloc_slice(&k.scaled), k.width, k.height, pixels, sw, sh, stride)
+			copy_fit(collections.to_slice(&k.scaled), k.width, k.height, pixels, sw, sh, stride)
 		} else {
-			scale_down(collections.array_alloc_slice(&k.scaled), k.width, k.height, pixels, sw, sh, stride)
+			scale_down(collections.to_slice(&k.scaled), k.width, k.height, pixels, sw, sh, stride)
 		}
-		if k.has_pending && !gif.add_frame(&k.gif, collections.array_alloc_slice(&k.pending), 0, gif_delay_cs(k.pending_at, f.timestamp)) { return .Not_Saved }
+		if k.has_pending && !gif.add_frame(&k.gif, collections.to_slice(&k.pending), 0, gif_delay_cs(k.pending_at, f.timestamp)) { return .Not_Saved }
 		k.pending, k.scaled = k.scaled, k.pending
 		k.pending_at, k.has_pending = f.timestamp, true
 	}
@@ -607,12 +608,12 @@ sink_packets :: proc(k: ^Record_Sink, packets: []h264.Packet) -> Record_Error {
 	for p in packets {
 		at := i64(p.timestamp)
 		if k.has_held {
-			if mux.add_packet(k.muxer, k.track, collections.array_alloc_slice(&k.held), f64(k.held_at) / f64(time.Second), packet_duration(k.held_at, at, k.fps), k.held_key) != .None {
+			if mux.add_packet(k.muxer, k.track, collections.to_slice(&k.held), f64(k.held_at) / f64(time.Second), packet_duration(k.held_at, at, k.fps), k.held_key) != .None {
 				return .Not_Saved
 			}
 		}
-		_ = collections.array_alloc_resize(&k.held, len(p.data))
-		copy(collections.array_alloc_slice(&k.held), p.data)
+		_ = collections.resize(&k.held, len(p.data))
+		copy(collections.to_slice(&k.held), p.data)
 		k.held_at, k.held_key, k.has_held = at, p.keyframe, true
 		k.bytes += i64(len(p.data))
 	}
@@ -630,7 +631,7 @@ sink_close :: proc(k: ^Record_Sink, end: i64) -> (err: Record_Error) {
 			if e := sink_packets(k, packets); e != .None { return e }
 		}
 		if k.has_held {
-			if mux.add_packet(k.muxer, k.track, collections.array_alloc_slice(&k.held), f64(k.held_at) / f64(time.Second), packet_duration(k.held_at, end, k.fps), k.held_key) != .None {
+			if mux.add_packet(k.muxer, k.track, collections.to_slice(&k.held), f64(k.held_at) / f64(time.Second), packet_duration(k.held_at, end, k.fps), k.held_key) != .None {
 				return .Not_Saved
 			}
 		}
@@ -638,11 +639,11 @@ sink_close :: proc(k: ^Record_Sink, end: i64) -> (err: Record_Error) {
 		k.muxer = nil   // (finalize freed it)
 		if finalize_err != .None { return .Not_Saved }
 	case .Gif:
-		if k.has_pending && !gif.add_frame(&k.gif, collections.array_alloc_slice(&k.pending), 0, gif_delay_cs(k.pending_at, end)) { return .Not_Saved }
+		if k.has_pending && !gif.add_frame(&k.gif, collections.to_slice(&k.pending), 0, gif_delay_cs(k.pending_at, end)) { return .Not_Saved }
 		_, ended := gif.end(&k.gif)
 		k.gif_open = false   // (end freed it)
 		if os.close(k.file) != .None { ended = false }
-		k.file = nil
+		k.file = {}
 		if !ended { return .Not_Saved }
 	}
 	return .None
@@ -653,11 +654,11 @@ sink_free :: proc(k: ^Record_Sink) {
 	if k.encoder != nil { h264.close(k.encoder) }
 	if k.muxer != nil { mux.destroy(k.muxer) }
 	if k.gif_open { gif.destroy(&k.gif) }
-	if k.file != nil { os.close(k.file) }
-	collections.array_alloc_destroy(&k.fit)
-	collections.array_alloc_destroy(&k.held)
-	collections.array_alloc_destroy(&k.pending)
-	collections.array_alloc_destroy(&k.scaled)
+	if os.file_is_valid(k.file) { _ = os.close(k.file) }
+	collections.destroy(&k.fit)
+	collections.destroy(&k.held)
+	collections.destroy(&k.pending)
+	collections.destroy(&k.scaled)
 	bytes := k.bytes   // (what record reports when the file cannot be read back)
 	k^ = {}
 	k.bytes = bytes

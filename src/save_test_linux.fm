@@ -18,22 +18,24 @@ libc_symlink :: #foreign "system:c"
 @(test)
 save_as_keeps_the_file_it_writes_over :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t)   // (its own cleanup frees it)
-	target := strings.concatenate(context.temp_allocator, []string{dir, "/shot.png"}) or_else ""
-	link := strings.concatenate(context.temp_allocator, []string{dir, "/link.png"}) or_else ""
-	testing.expect(t, os.write_entire_file(target, transmute([]u8)string("old")))
-	testing.expect_value(t, posix.chmod(strings.clone_to_cstring(context.temp_allocator, target), {.IRUSR, .IWUSR, .IRGRP}), posix.result.OK)
-	testing.expect_value(t, symlink(strings.clone_to_cstring(context.temp_allocator, target), strings.clone_to_cstring(context.temp_allocator, link)), c.int(0))
+	target := strings.concatenate([]string{dir, "/shot.png"}, context.temp_allocator) or_else ""
+	link := strings.concatenate([]string{dir, "/link.png"}, context.temp_allocator) or_else ""
+	testing.expect(t, os.write_entire_file(target, transmute([]u8)string("old")) == .None)
+	target_c, _ := strings.clone_to_cstring(target, context.temp_allocator)
+	link_c, _ := strings.clone_to_cstring(link, context.temp_allocator)
+	testing.expect_value(t, posix.chmod(target_c, {.IRUSR, .IWUSR, .IRGRP}), posix.result.OK)
+	testing.expect_value(t, symlink(target_c, link_c), c.int(0))
 
-	rgba := memory.allocator_make_slice(context.allocator, u8, 2 * 2 * 4)
-	job := Job_Save_As{shot = {rgba = rgba, size = {2, 2}, scale = 1}, path = strings.clone_or_empty(context.allocator, link), format = .Png_Fast}
+	rgba := (memory.make_slice(u8, 2 * 2 * 4, context.allocator) or_else nil)
+	job := Job_Save_As{shot = {rgba = rgba, size = {2, 2}, scale = 1}, path = (strings.clone(link, context.allocator) or_else ""), format = .Png_Fast}
 	saved := save_as_shot(&job)
-	defer memory.allocator_free_string(context.allocator, saved.path)
+	defer memory.free(saved.path, context.allocator)
 	testing.expect_value(t, saved.error, Flow_Error.None)
 
 	st: posix.stat_t
-	testing.expect_value(t, posix.lstat(strings.clone_to_cstring(context.temp_allocator, link), &st), posix.result.OK)
+	testing.expect_value(t, posix.lstat(link_c, &st), posix.result.OK)
 	testing.expect(t, posix.S_ISLNK(st.st_mode), "the link was replaced by a file")
-	testing.expect_value(t, posix.stat(strings.clone_to_cstring(context.temp_allocator, target), &st), posix.result.OK)
+	testing.expect_value(t, posix.stat(target_c, &st), posix.result.OK)
 	testing.expect_value(t, transmute(posix.mode_t)(transmute(u32)st.st_mode & 0o777), posix.mode_t{.IRUSR, .IWUSR, .IRGRP})
 	testing.expect(t, st.st_size > 3, "the target was not written")
 }

@@ -1,8 +1,7 @@
 #module cliche
 
+#import "base:intrinsics"
 #import "std:collections"
-fmt :: #import "std:format"
-#import "std:os"
 #import "std:sync"
 #import "std:testing"
 time :: #import "std:temporal"
@@ -23,8 +22,8 @@ posted_add :: proc(user: rawptr, verb: Verb, generation: u64) {
 	p := (^Posted)(user)
 	if !auto_capture_current(p.owner, generation) { return }
 	sync.mutex_lock(&p.mutex)
-	collections.array_alloc_append(&p.verbs, verb)
-	collections.array_alloc_append(&p.gens, generation)
+	collections.append(&p.verbs, verb)
+	collections.append(&p.gens, generation)
 	sync.cond_broadcast(&p.cond)
 	sync.mutex_unlock(&p.mutex)
 }
@@ -34,9 +33,9 @@ posted_add :: proc(user: rawptr, verb: Verb, generation: u64) {
 posted_wait :: proc(p: ^Posted, n: int, bound: time.Duration) -> bool {
 	sync.mutex_lock(&p.mutex)
 	defer sync.mutex_unlock(&p.mutex)
-	deadline := time.tick_add(os.tick_now(), bound)
+	deadline := time.monotonic_advance(time.monotonic_now(), bound)
 	for p.verbs.count < n {
-		left := os.tick_diff(os.tick_now(), deadline)
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
 		if left <= 0 { return false }
 		sync.cond_wait_with_timeout(&p.cond, &p.mutex, left)
 	}
@@ -52,8 +51,8 @@ posted_count :: proc(p: ^Posted) -> int {
 
 @(private = "file")
 posted_destroy :: proc(p: ^Posted) {
-	collections.array_alloc_destroy(&p.verbs)
-	collections.array_alloc_destroy(&p.gens)
+	collections.destroy(&p.verbs)
+	collections.destroy(&p.gens)
 }
 
 // Each tick posts the capture's command with its run's generation.
@@ -64,16 +63,16 @@ auto_capture_posts_its_capture :: proc(t: ^testing.T) {
 	defer posted_destroy(&p)
 	testing.expect(t, auto_capture_start(&a, .Window, 5 * time.Millisecond, posted_add, &p))
 	testing.expect(t, auto_capture_running(&a))
-	gen := sync.atomic_load(&a.generation)
+	gen := intrinsics.atomic_load(&a.generation)
 	testing.expect(t, posted_wait(&p, 2, 10 * time.Second), "two ticks came")
 	auto_capture_stop(&a)
 	testing.expect(t, !auto_capture_running(&a))
 	sync.mutex_lock(&p.mutex)
-	for v, i in collections.array_alloc_slice(&p.verbs) { testing.expect(t, v == .Window && p.gens.data[i] == gen) }
+	for v, i in collections.to_slice(&p.verbs) { testing.expect(t, v == .Window && p.gens.data[i] == gen) }
 	sync.mutex_unlock(&p.mutex)
 	for s in AUTO_CAPTURE_SOURCES {
 		c, ok := command_parse(verb_message(auto_capture_verb(s)))
-		testing.expectf(t, ok && TRIGGER_SOURCE[trigger_of_verb(c.verb)] == s, "%s: its command captures it", fmt.value(SOURCE_NAMES[s]))
+		testing.expectf(t, ok && TRIGGER_SOURCE[trigger_of_verb(c.verb)] == s, "{}: its command captures it", SOURCE_NAMES[s])
 	}
 }
 
@@ -86,7 +85,7 @@ auto_capture_stops_without_waiting :: proc(t: ^testing.T) {
 	p := Posted{owner = &a}
 	defer posted_destroy(&p)
 	testing.expect(t, auto_capture_start(&a, .Screen, 5 * time.Millisecond, posted_add, &p))
-	old := sync.atomic_load(&a.generation)
+	old := intrinsics.atomic_load(&a.generation)
 	testing.expect(t, posted_wait(&p, 1, 10 * time.Second), "it ticks")
 	auto_capture_stop(&a)
 	testing.expect(t, !auto_capture_running(&a))
@@ -98,7 +97,7 @@ auto_capture_stops_without_waiting :: proc(t: ^testing.T) {
 	auto_capture_stop(&a)   // (none runs: nothing)
 
 	testing.expect(t, auto_capture_start(&a, .Screen, 5 * time.Millisecond, posted_add, &p))
-	now := sync.atomic_load(&a.generation)
+	now := intrinsics.atomic_load(&a.generation)
 	testing.expect(t, now != old && auto_capture_current(&a, now) && !auto_capture_current(&a, old))
 	testing.expect(t, posted_wait(&p, n + 1, 10 * time.Second), "it ticks again once started again")
 	// (a restart while running: the new run counts, the old one ends by itself)

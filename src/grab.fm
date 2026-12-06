@@ -90,7 +90,7 @@ shot_of_frame :: proc(f: ^capture.Frame, source: Source) -> Shot {
 		return shot
 	}
 	defer capture.frame_destroy(f)
-	rgba := memory.allocator_make_slice(context.allocator, u8, w * h * 4)
+	rgba := (memory.make_slice(u8, w * h * 4, context.allocator) or_else nil)
 	for y in 0 ..< h {
 		copy(rgba[y * w * 4:][:w * 4], f.pixels[y * int(f.stride):][:w * 4])
 	}

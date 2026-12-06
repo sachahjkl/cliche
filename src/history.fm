@@ -112,25 +112,25 @@ History :: struct {
 }
 
 history_destroy :: proc(h: ^History) {
-	for &e in collections.array_alloc_slice(&h.entries) { history_entry_free(&e) }
-	collections.array_alloc_destroy(&h.entries)
-	collections.map_alloc_destroy(&h.index)
+	for &e in collections.to_slice(&h.entries) { history_entry_free(&e) }
+	collections.destroy(&h.entries)
+	collections.destroy(&h.index)
 	h^ = {}
 }
 
 history_entry_free :: proc(e: ^History_Entry) {
-	memory.allocator_free_string(context.allocator, e.path)
-	memory.allocator_free_string(context.allocator, e.url)
-	memory.allocator_free_string(context.allocator, e.text)
+	memory.free(e.path, context.allocator)
+	memory.free(e.url, context.allocator)
+	memory.free(e.text, context.allocator)
 	e^ = {}
 }
 
 // A copy that owns its strings, the text cut.
 history_entry_clone :: proc(e: History_Entry, allocator: Allocator = context.allocator) -> History_Entry {
 	out := e
-	out.path = strings.clone_or_empty(allocator, e.path)
-	out.url = strings.clone_or_empty(allocator, e.url)
-	out.text = strings.clone_or_empty(allocator, history_text_cut(e.text))
+	out.path = (strings.clone(e.path, allocator) or_else "")
+	out.url = (strings.clone(e.url, allocator) or_else "")
+	out.text = (strings.clone(history_text_cut(e.text), allocator) or_else "")
 	return out
 }
 
@@ -151,9 +151,9 @@ history_new_id :: proc(h: ^History, now_ms: i64) -> u64 {
 
 // Adds a copy of `e` (its id given: history_new_id), then drops the oldest beyond `cap`. False: the id is there already.
 history_add :: proc(h: ^History, e: History_Entry, cap: int) -> bool {
-	if e.id == 0 || collections.map_alloc_has(&h.index, e.id) { return false }
-	collections.array_alloc_append(&h.entries, history_entry_clone(e))
-	collections.map_alloc_set(&h.index, e.id, h.entries.count - 1)
+	if e.id == 0 || collections.has(&h.index, e.id) { return false }
+	collections.append(&h.entries, history_entry_clone(e))
+	collections.set(&h.index, e.id, h.entries.count - 1)
 	h.last_id = max(h.last_id, e.id)
 	h.version += 1
 	history_trim(h, cap)
@@ -164,8 +164,8 @@ history_add :: proc(h: ^History, e: History_Entry, cap: int) -> bool {
 history_trim :: proc(h: ^History, cap: int) {
 	over := h.entries.count - max(cap, 1)
 	if over <= 0 { return }
-	for &e in collections.array_alloc_slice(&h.entries)[:over] { history_entry_free(&e) }
-	collections.array_alloc_remove_range(&h.entries, 0, over)
+	for &e in collections.to_slice(&h.entries)[:over] { history_entry_free(&e) }
+	collections.remove_range(&h.entries, 0, over)
 	history_reindex(h)
 }
 
@@ -173,37 +173,37 @@ history_trim :: proc(h: ^History, cap: int) {
 history_remove :: proc(h: ^History, ids: []u64) -> int {
 	gone := 0
 	for id in ids {
-		if collections.map_alloc_has(&h.index, id) { gone += 1 }
+		if collections.has(&h.index, id) { gone += 1 }
 	}
 	if gone == 0 { return 0 }
-	drop := collections.map_alloc_make(context.temp_allocator, u64, struct{}, len(ids))
-	for id in ids { collections.map_alloc_set(&drop, id, struct{}{}) }
+	drop := collections.map_make(u64, struct{}, len(ids), context.temp_allocator)
+	for id in ids { collections.set(&drop, id, struct{}{}) }
 	kept := 0
-	entries := collections.array_alloc_slice(&h.entries)
+	entries := collections.to_slice(&h.entries)
 	for &e in entries {
-		if collections.map_alloc_has(&drop, e.id) { history_entry_free(&e); continue }
+		if collections.has(&drop, e.id) { history_entry_free(&e); continue }
 		h.entries.data[kept] = e
 		kept += 1
 	}
-	collections.array_alloc_resize(&h.entries, kept)
+	collections.resize(&h.entries, kept)
 	history_reindex(h)
 	return gone
 }
 
 // The entry of `id`, nil when there is none (valid until the next change).
 history_find :: proc(h: ^History, id: u64) -> ^History_Entry {
-	i, found := collections.map_alloc_get(&h.index, id)
+	i, found := collections.get(&h.index, id)
 	if !found { return nil }
 	return &h.entries.data[i]
 }
 
 // The files known gone: `missing` lists them, every other entry has its file (or none).
 history_set_missing :: proc(h: ^History, missing: []u64) {
-	gone := collections.map_alloc_make(context.temp_allocator, u64, struct{}, len(missing))
-	for id in missing { collections.map_alloc_set(&gone, id, struct{}{}) }
+	gone := collections.map_make(u64, struct{}, len(missing), context.temp_allocator)
+	for id in missing { collections.set(&gone, id, struct{}{}) }
 	changed := false
-	for &e in collections.array_alloc_slice(&h.entries) {
-		m := collections.map_alloc_has(&gone, e.id)
+	for &e in collections.to_slice(&h.entries) {
+		m := collections.has(&gone, e.id)
 		if m != e.missing { e.missing, changed = m, true }
 	}
 	if changed { h.version += 1 }
@@ -213,8 +213,8 @@ history_set_missing :: proc(h: ^History, missing: []u64) {
 history_set_url :: proc(h: ^History, id: u64, url: string) {
 	e := history_find(h, id)
 	if e == nil || e.url == url { return }
-	memory.allocator_free_string(context.allocator, e.url)
-	e.url = strings.clone_or_empty(context.allocator, url)
+	memory.free(e.url, context.allocator)
+	e.url = (strings.clone(url, context.allocator) or_else "")
 	h.version += 1
 }
 
@@ -222,30 +222,30 @@ history_set_url :: proc(h: ^History, id: u64, url: string) {
 // read). `loaded` is taken: its strings become the history's.
 history_merge_loaded :: proc(h: ^History, loaded: []History_Entry, cap: int) {
 	added := h.entries
-	h.entries = collections.array_alloc_make(context.allocator, History_Entry, len(loaded) + added.count)
-	collections.map_alloc_clear(&h.index)
-	seen := collections.map_alloc_make(context.temp_allocator, u64, struct{}, len(loaded))
+	h.entries = collections.array_make(History_Entry, len(loaded) + added.count, context.allocator)
+	collections.clear(&h.index)
+	seen := collections.map_make(u64, struct{}, len(loaded), context.temp_allocator)
 	for e in loaded {
-		collections.array_alloc_append(&h.entries, e)
-		collections.map_alloc_set(&seen, e.id, struct{}{})
+		collections.append(&h.entries, e)
+		collections.set(&seen, e.id, struct{}{})
 		h.last_id = max(h.last_id, e.id)
 	}
-	for &e in collections.array_alloc_slice(&added) {
-		if collections.map_alloc_has(&seen, e.id) { history_entry_free(&e); continue }
-		collections.array_alloc_append(&h.entries, e)
+	for &e in collections.to_slice(&added) {
+		if collections.has(&seen, e.id) { history_entry_free(&e); continue }
+		collections.append(&h.entries, e)
 	}
-	collections.array_alloc_destroy(&added)
+	collections.destroy(&added)
 	// (an entry added before the file was read is newer than the file's: the order by time holds without a sort, unless
 	// the clock went back)
-	slice.stable_sort_by(collections.array_alloc_slice(&h.entries), proc(a, b: History_Entry) -> bool { return a.time_ms < b.time_ms })
+	slice.stable_sort_by(collections.to_slice(&h.entries), proc(a, b: History_Entry) -> bool { return a.time_ms < b.time_ms })
 	history_reindex(h)
 	history_trim(h, cap)
 }
 
 @(private = "file")
 history_reindex :: proc(h: ^History) {
-	collections.map_alloc_clear(&h.index)
-	for e, i in collections.array_alloc_slice(&h.entries) { collections.map_alloc_set(&h.index, e.id, i) }
+	collections.clear(&h.index)
+	for e, i in collections.to_slice(&h.entries) { collections.set(&h.index, e.id, i) }
 	h.version += 1
 }
 
@@ -264,23 +264,23 @@ HISTORY_NAME_MAX :: 60
 
 // The text's start on one line: the spaces and line breaks made one space, cut at a word near `most` bytes, "…" after.
 history_first_words :: proc(text: string, most: int, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.allocator_builder_make(allocator, min(len(text), most) + 4)
+	b := strings.builder_make(min(len(text), most) + 4, allocator)
 	space := false
 	cut := false
 	for r in text {
 		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
-			space = b.length > 0
+			space = strings.builder_len(&b) > 0
 			continue
 		}
-		if b.length >= most { cut = true; break }
-		if space { strings.allocator_builder_append_byte(&b, ' '); space = false }
-		strings.allocator_builder_append_rune(&b, u32(r))
+		if strings.builder_len(&b) >= most { cut = true; break }
+		if space { strings.builder_write_byte(&b, ' '); space = false }
+		strings.builder_write_rune(&b, r)
 	}
-	out := strings.allocator_builder_to_string(&b)
+	out := strings.to_string(&b)
 	if !cut { return out }
 	// (back to the last space, when there is one in its second half: a word is not cut in two)
 	if at := strings.last_index_byte(out, ' '); at > most / 2 { out = out[:at] }
-	return strings.concatenate(allocator, []string{out, "…"}) or_else ""
+	return strings.concatenate([]string{out, "…"}, allocator) or_else ""
 }
 
 // Whether the entry is of the filter's kind.
@@ -313,16 +313,16 @@ history_matches :: proc(e: History_Entry, query: string) -> bool {
 // (ties: the newest first). It passes over every entry: call it when the entries, the query, the filters or the sort
 // change, never per frame.
 history_shown :: proc(h: ^History, query: string, filter: History_Filter, column: History_Column, descending: bool, allocator: Allocator = context.allocator, since_ms: i64 = 0) -> collections.Array(int) {
-	out := collections.array_alloc_make(allocator, int, h.entries.count)
-	for e, i in collections.array_alloc_slice(&h.entries) {
-		if e.time_ms >= since_ms && history_in_filter(e, filter) && history_matches(e, query) { collections.array_alloc_append(&out, i) }
+	out := collections.array_make(int, h.entries.count, allocator)
+	for e, i in collections.to_slice(&h.entries) {
+		if e.time_ms >= since_ms && history_in_filter(e, filter) && history_matches(e, query) { collections.append(&out, i) }
 	}
 	Sort :: struct { h: ^History, column: History_Column, descending: bool }
 	s := Sort{h, column, descending}
 	ctx := context
 	ctx.user_ptr = &s
 	push_context ctx {
-		slice.sort_by(collections.array_alloc_slice(&out), proc(a, b: int) -> bool {
+		slice.sort_by(collections.to_slice(&out), proc(a, b: int) -> bool {
 			s := (^Sort)(context.user_ptr)
 			x, y := s.h.entries.data[a], s.h.entries.data[b]
 			c := history_compare(x, y, s.column)
@@ -358,41 +358,41 @@ history_compare :: proc(x, y: History_Entry, column: History_Column) -> int {
 
 // The entries as the file's text: the header, then a line per entry, oldest first.
 history_format :: proc(entries: []History_Entry, allocator: Allocator = context.allocator) -> string {
-	b := strings.allocator_builder_make(allocator, 64 + len(entries) * 160)
-	strings.allocator_builder_append_string(&b, HISTORY_HEADER)
-	strings.allocator_builder_append_byte(&b, '\n')
+	b := strings.builder_make(64 + len(entries) * 160, allocator)
+	strings.builder_write_string(&b, HISTORY_HEADER)
+	strings.builder_write_byte(&b, '\n')
 	for e in entries {
-		strings.allocator_builder_append_uint(&b, e.id)
-		strings.allocator_builder_append_byte(&b, '\t')
-		strings.allocator_builder_append_int(&b, e.time_ms)
-		strings.allocator_builder_append_byte(&b, '\t')
-		strings.allocator_builder_append_string(&b, HISTORY_KIND_NAMES[e.kind])
-		strings.allocator_builder_append_byte(&b, '\t')
-		strings.allocator_builder_append_int(&b, i64(e.size.x))
-		strings.allocator_builder_append_byte(&b, '\t')
-		strings.allocator_builder_append_int(&b, i64(e.size.y))
-		strings.allocator_builder_append_byte(&b, '\t')
-		strings.allocator_builder_append_int(&b, e.bytes)
-		strings.allocator_builder_append_byte(&b, '\t')
-		strings.allocator_builder_append_int(&b, e.length_ms)
+		strings.builder_write_u64(&b, e.id)
+		strings.builder_write_byte(&b, '\t')
+		strings.builder_write_i64(&b, e.time_ms)
+		strings.builder_write_byte(&b, '\t')
+		strings.builder_write_string(&b, HISTORY_KIND_NAMES[e.kind])
+		strings.builder_write_byte(&b, '\t')
+		strings.builder_write_i64(&b, i64(e.size.x))
+		strings.builder_write_byte(&b, '\t')
+		strings.builder_write_i64(&b, i64(e.size.y))
+		strings.builder_write_byte(&b, '\t')
+		strings.builder_write_i64(&b, e.bytes)
+		strings.builder_write_byte(&b, '\t')
+		strings.builder_write_i64(&b, e.length_ms)
 		texts := [3]string{e.path, e.url, e.text}
 		for field in texts {
-			strings.allocator_builder_append_byte(&b, '\t')
+			strings.builder_write_byte(&b, '\t')
 			history_escape(&b, field)
 		}
-		strings.allocator_builder_append_byte(&b, '\n')
+		strings.builder_write_byte(&b, '\n')
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 // The entries of a file's text (each owned). A line that does not read is skipped: a file cut by a crash of another
 // writer, or edited by hand, loses that line only.
 history_parse :: proc(text: string, allocator: Allocator = context.allocator) -> collections.Array(History_Entry) {
-	out := collections.array_alloc_make(allocator, History_Entry)
+	out := collections.array_make(History_Entry, 0, allocator)
 	rest := text
 	first := true
-	seen := collections.map_alloc_make(context.temp_allocator, u64, struct{}, 64)
-	for raw in strings.split_lines_iterator(&rest) {
+	seen := collections.map_make(u64, struct{}, 64, context.temp_allocator)
+	for raw in strings.lines_iterator(&rest) {
 		line := strings.trim_suffix(raw, "\r")
 		if first {
 			first = false
@@ -400,16 +400,16 @@ history_parse :: proc(text: string, allocator: Allocator = context.allocator) ->
 			continue
 		}
 		e, ok := history_parse_line(line, allocator)
-		if !ok || collections.map_alloc_has(&seen, e.id) { history_entry_free(&e); continue }
-		collections.map_alloc_set(&seen, e.id, struct{}{})
-		collections.array_alloc_append(&out, e)
+		if !ok || collections.has(&seen, e.id) { history_entry_free(&e); continue }
+		collections.set(&seen, e.id, struct{}{})
+		collections.append(&out, e)
 	}
 	return out
 }
 
 @(private = "file")
 history_parse_line :: proc(line: string, allocator: Allocator = context.allocator) -> (e: History_Entry, ok: bool) {
-	fields := strings.split_alloc(context.temp_allocator, line, "\t")
+	fields, _ := strings.split(line, "\t", context.temp_allocator)
 	if len(fields) != 10 { return }
 	e.id = strconv.parse_u64(fields[0]) or_return
 	if e.id == 0 { return }
@@ -430,33 +430,33 @@ history_parse_line :: proc(line: string, allocator: Allocator = context.allocato
 
 // A field on one line: \ \t \n \r written as \\ \t \n \r.
 @(private = "file")
-history_escape :: proc(b: ^strings.Allocator_Builder, s: string) {
+history_escape :: proc(b: ^strings.Builder, s: string) {
 	for i in 0 ..< len(s) {
 		switch s[i] {
-		case '\\': strings.allocator_builder_append_string(b, `\\`)
-		case '\t': strings.allocator_builder_append_string(b, `\t`)
-		case '\n': strings.allocator_builder_append_string(b, `\n`)
-		case '\r': strings.allocator_builder_append_string(b, `\r`)
-		case:      strings.allocator_builder_append_byte(b, s[i])
+		case '\\': strings.builder_write_string(b, `\\`)
+		case '\t': strings.builder_write_string(b, `\t`)
+		case '\n': strings.builder_write_string(b, `\n`)
+		case '\r': strings.builder_write_string(b, `\r`)
+		case:      strings.builder_write_byte(b, s[i])
 		}
 	}
 }
 
 @(private = "file")
 history_unescape :: proc(s: string, allocator: Allocator = context.allocator) -> string {
-	if strings.index_byte(s, '\\') < 0 { return strings.clone_or_empty(allocator, s) }
-	b := strings.allocator_builder_make(allocator, len(s))
+	if strings.index_byte(s, '\\') < 0 { return (strings.clone(s, allocator) or_else "") }
+	b := strings.builder_make(len(s), allocator)
 	for i := 0; i < len(s); i += 1 {
-		if s[i] != '\\' || i + 1 == len(s) { strings.allocator_builder_append_byte(&b, s[i]); continue }
+		if s[i] != '\\' || i + 1 == len(s) { strings.builder_write_byte(&b, s[i]); continue }
 		i += 1
 		switch s[i] {
-		case 't': strings.allocator_builder_append_byte(&b, '\t')
-		case 'n': strings.allocator_builder_append_byte(&b, '\n')
-		case 'r': strings.allocator_builder_append_byte(&b, '\r')
-		case:     strings.allocator_builder_append_byte(&b, s[i])   // (\\, and any other: the byte itself)
+		case 't': strings.builder_write_byte(&b, '\t')
+		case 'n': strings.builder_write_byte(&b, '\n')
+		case 'r': strings.builder_write_byte(&b, '\r')
+		case:     strings.builder_write_byte(&b, s[i])   // (\\, and any other: the byte itself)
 		}
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 ////////////////////////////////
@@ -499,7 +499,7 @@ History_Disk :: struct {
 
 history_disk_free :: proc(d: ^History_Disk) {
 	history_destroy(&d.history)
-	memory.allocator_free_string(context.allocator, d.path)
+	memory.free(d.path, context.allocator)
 	d^ = {}
 }
 
@@ -514,13 +514,13 @@ history_job_run :: proc(d: ^History_Disk, j: Job_History) -> (r: Result_History,
 		if !d.loaded && d.path != "" {
 			if data, ok := fsx.read_all(d.path, context.temp_allocator); ok {
 				entries := history_parse(string(data))
-				history_merge_loaded(&d.history, collections.array_alloc_slice(&entries), d.cap)
-				collections.array_alloc_destroy(&entries)
+				history_merge_loaded(&d.history, collections.to_slice(&entries), d.cap)
+				collections.destroy(&entries)
 			}
 		}
 		d.loaded = true
-		loaded := History_Loaded{entries = memory.allocator_make_slice(context.allocator, History_Entry, d.history.entries.count), offset_minutes = timefmt.local_offset_minutes()}
-		for e, i in collections.array_alloc_slice(&d.history.entries) { loaded.entries[i] = history_entry_clone(e) }
+		loaded := History_Loaded{entries = (memory.make_slice(History_Entry, d.history.entries.count, context.allocator) or_else nil), offset_minutes = timefmt.local_offset_minutes()}
+		for e, i in collections.to_slice(&d.history.entries) { loaded.entries[i] = history_entry_clone(e) }
 		loaded.missing = history_missing(&d.history)
 		return loaded, true
 	case History_Add:
@@ -546,20 +546,20 @@ history_job_run :: proc(d: ^History_Disk, j: Job_History) -> (r: Result_History,
 		if data, ok := fsx.read_all(v.path, context.temp_allocator); ok {
 			out.rgba, out.size.x, out.size.y, out.ok = png.decode(data)
 			// (the file is the clipboard's PNG already: the interface's thread encodes nothing)
-			if out.ok && v.purpose == .Copy { out.png = slice.clone_or_nil(context.allocator, data) }
+			if out.ok && v.purpose == .Copy { out.png = (slice.clone(data, context.allocator) or_else nil) }
 		}
 		return out, true
 	case History_Upload:
 		out := History_Uploaded{id = v.id}
 		data, ok := fsx.read_all(v.path, context.temp_allocator)
 		if !ok {
-			out.problem = strings.clone_or_empty(context.allocator, i18n.tr("the file cannot be read"))
+			out.problem = (strings.clone(i18n.tr("the file cannot be read"), context.allocator) or_else "")
 			return out, true
 		}
 		list, _ := uploaders_load(context.temp_allocator)
 		u, _ := uploader_find(list, v.uploader)
 		if u == nil {
-			out.problem = strings.clone_or_empty(context.allocator, i18n.tr("no uploader is set up"))
+			out.problem = (strings.clone(i18n.tr("no uploader is set up"), context.allocator) or_else "")
 			return out, true
 		}
 		out.url, out.problem = upload_shot(u^, data, v.path[strings.last_index_any(v.path, "/\\") + 1:])
@@ -578,12 +578,12 @@ history_job_free :: proc(j: ^Job_History) {
 	switch &v in j {
 	case History_Load, History_Trim, History_Check:
 	case History_Add:         history_entry_free(&v.entry)
-	case History_Remove:      memory.allocator_free_slice(context.allocator, v.ids)
-	case History_Delete:      memory.allocator_free_slice(context.allocator, v.ids)
-	case History_Thumb_Ask:   memory.allocator_free_string(context.allocator, v.path)
-	case History_Picture_Ask: memory.allocator_free_string(context.allocator, v.path)
-	case History_Upload:      memory.allocator_free_string(context.allocator, v.path); memory.allocator_free_string(context.allocator, v.uploader)
-	case History_Open:        memory.allocator_free_string(context.allocator, v.path)
+	case History_Remove:      memory.free(v.ids, context.allocator)
+	case History_Delete:      memory.free(v.ids, context.allocator)
+	case History_Thumb_Ask:   memory.free(v.path, context.allocator)
+	case History_Picture_Ask: memory.free(v.path, context.allocator)
+	case History_Upload:      memory.free(v.path, context.allocator); memory.free(v.uploader, context.allocator)
+	case History_Open:        memory.free(v.path, context.allocator)
 	}
 	j^ = nil
 }
@@ -592,12 +592,12 @@ history_result_free :: proc(r: ^Result_History) {
 	switch &v in r {
 	case History_Loaded:
 		for &e in v.entries { history_entry_free(&e) }
-		memory.allocator_free_slice(context.allocator, v.entries)
-		memory.allocator_free_slice(context.allocator, v.missing)
-	case History_Checked:  memory.allocator_free_slice(context.allocator, v.missing)
-	case History_Thumb:    memory.allocator_free_slice(context.allocator, v.rgba)
-	case History_Pixels:   memory.allocator_free_slice(context.allocator, v.rgba); memory.allocator_free_slice(context.allocator, v.png)
-	case History_Uploaded: memory.allocator_free_string(context.allocator, v.url); memory.allocator_free_string(context.allocator, v.problem)
+		memory.free(v.entries, context.allocator)
+		memory.free(v.missing, context.allocator)
+	case History_Checked:  memory.free(v.missing, context.allocator)
+	case History_Thumb:    memory.free(v.rgba, context.allocator)
+	case History_Pixels:   memory.free(v.rgba, context.allocator); memory.free(v.png, context.allocator)
+	case History_Uploaded: memory.free(v.url, context.allocator); memory.free(v.problem, context.allocator)
 	}
 	r^ = nil
 }
@@ -606,21 +606,21 @@ history_result_free :: proc(r: ^Result_History) {
 @(private = "file")
 history_disk_write :: proc(d: ^History_Disk) {
 	if d.path == "" || !d.loaded { return }
-	text := history_format(collections.array_alloc_slice(&d.history.entries), context.temp_allocator)
+	text := history_format(collections.to_slice(&d.history.entries), context.temp_allocator)
 	if !write_file(d.path, transmute([]u8)text) {
-		log.error(fmt.printf_alloc(context.temp_allocator, "the history cannot be written to %s", fmt.value(d.path)))
+		log.errorf("the history cannot be written to {}", d.path)
 	}
 }
 
 // The ids whose file is gone (a stat each: the worker's).
 @(private = "file")
 history_missing :: proc(h: ^History) -> []u64 {
-	out := collections.array_alloc_make(context.allocator, u64)
-	for e in collections.array_alloc_slice(&h.entries) {
-		if e.path != "" && !os.path_exists(e.path) { collections.array_alloc_append(&out, e.id) }
+	out := collections.array_make(u64, 0, context.allocator)
+	for e in collections.to_slice(&h.entries) {
+		if e.path != "" && !os.exists(e.path) { collections.append(&out, e.id) }
 	}
-	collections.array_alloc_shrink(&out)
-	return collections.array_alloc_slice(&out)
+	collections.shrink(&out)
+	return collections.to_slice(&out)
 }
 
 // The thumbnail: the system's (its cache, else its thumbnailer); a PNG of cliche's with none is decoded and reduced here,

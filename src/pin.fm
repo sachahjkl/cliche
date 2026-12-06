@@ -16,12 +16,12 @@
 // The pointer's gesture is one state machine (Pin_Gesture: Still -> Dragging -> Still); the geometry is pure
 // (pin_place_first, pin_zoom_at, pin_drag_to, pin_input_rect) and tested without a window.
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:math"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 time :: #import "std:temporal"
 #import "trame:draw"
 #import "trame:font"
@@ -80,7 +80,7 @@ Pin :: struct {
 	menu_open:   bool,       // at the last build: the whole window takes the pointer meanwhile
 	input_set:   [4]int,     // the input region given last (all zero: none yet)
 	input_whole: bool,
-	last_press:  time.Tick,
+	last_press:  time.Monotonic_Instant,
 	last_press_at: [2]f32,
 	icons:       font.Font_Id,
 	theme_shown: ui.Theme_Shown,
@@ -161,7 +161,7 @@ pin_open :: proc(app: ^App, shot: Shot) {
 	// main window is always there before)
 	if shot.rgba == nil || shot.size.x <= 0 || shot.size.y <= 0 || app.shared.main == nil { shot_free(&shot); return }
 	if shot.scale <= 0 { shot.scale = 1 }
-	p := memory.allocator_new(context.allocator, Pin)
+	p := (memory.new(Pin, context.allocator) or_else nil)
 	p^ = {app = app, shot = shot}
 	p.on_top = host.host_open(&p.host, &app.shared, {title = APP_TITLE + " pin", overlay = true}, pin_build, p)
 	if !p.on_top {
@@ -173,7 +173,7 @@ pin_open :: proc(app: ^App, shot: Shot) {
 		if !host.host_open(&p.host, &app.shared, {title = i18n.tr("Pinned picture"), size = {int(size.x), int(size.y)}}, pin_build, p) {
 			app_announce(app, .Bad, i18n.tr("The picture cannot be pinned"), i18n.tr("No window can open."))
 			shot_free(&p.shot)
-			memory.allocator_free_ptr(context.allocator, p)
+			memory.free(p, context.allocator)
 			return
 		}
 		p.place = {zoom = zoom}
@@ -187,7 +187,7 @@ pin_open :: proc(app: ^App, shot: Shot) {
 		app_announce(app, .Bad, i18n.tr("The picture cannot be pinned"), "")
 		app_host_close(app, &p.host)
 		shot_free(&p.shot)
-		memory.allocator_free_ptr(context.allocator, p)
+		memory.free(p, context.allocator)
 		return
 	}
 	app_standard_follow(app, &p.host)
@@ -201,7 +201,7 @@ pin_open :: proc(app: ^App, shot: Shot) {
 	p.gesture = Pin_Still{}
 	// (no pointer anywhere until the first build places the picture: the screen stays usable from the start)
 	if p.on_top { platform.set_input_region(p.host.win, nil) }
-	collections.array_alloc_append(&app.pins, p)
+	collections.append(&app.pins, p)
 	app_wake_add(app, p.host.win)
 	host.host_show(&p.host)
 	p.visible = true
@@ -211,18 +211,18 @@ pin_open :: proc(app: ^App, shot: Shot) {
 // The picture file at `path` (PNG, JPEG, WebP, BMP) pinned: read and decoded by a task of the chores, pinned once it
 // is (pins_frame). The history's "Pin" action.
 pin_picture :: proc(app: ^App, path: string) {
-	work := memory.allocator_new(context.allocator, Pin_Load)
-	work^ = {path = strings.clone_or_empty(context.allocator, path), app = app}
+	work := (memory.new(Pin_Load, context.allocator) or_else nil)
+	work^ = {path = (strings.clone(path, context.allocator) or_else ""), app = app}
 	run :: proc(data: rawptr) {
 		work := (^Pin_Load)(data)
 		if bytes, read_ok := fsx.read_all(work.path, context.allocator); read_ok {
 			img, _, ok := pic.decode(bytes)
-			memory.allocator_free_slice(context.allocator, bytes)
+			memory.free(bytes, context.allocator)
 			// (a file of the history: its pixels are the screen's; its scale is not known, 1 is the safe guess)
 			if ok { work.shot, work.ok = {rgba = img.pixels, size = {img.width, img.height}, source = .Region, scale = 1}, true }
 		}
 		app := work.app
-		if _, done := sync.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
+		if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
 			app_wake(app)
 			return
 		}
@@ -232,14 +232,14 @@ pin_picture :: proc(app: ^App, path: string) {
 		pin_load_free(work)
 		return
 	}
-	collections.array_alloc_append(&app.pin_loads, work)
+	collections.append(&app.pin_loads, work)
 }
 
 @(private = "file")
 pin_load_free :: proc(work: ^Pin_Load) {
-	memory.allocator_free_string(context.allocator, work.path)
+	memory.free(work.path, context.allocator)
 	shot_free(&work.shot)
-	memory.allocator_free_ptr(context.allocator, work)
+	memory.free(work, context.allocator)
 }
 
 // A frame of each pin shown, then what it decided; the files read meanwhile pinned; the pins closed freed. Between the
@@ -247,8 +247,8 @@ pin_load_free :: proc(work: ^Pin_Load) {
 pins_frame :: proc(app: ^App) {
 	for i := 0; i < app.pin_loads.count; {
 		work := app.pin_loads.data[i]
-		if sync.atomic_load(&work.state) != .Done { i += 1; continue }
-		collections.array_alloc_ordered_remove(&app.pin_loads, i)
+		if intrinsics.atomic_load(&work.state) != .Done { i += 1; continue }
+		collections.ordered_remove(&app.pin_loads, i)
 		if work.ok {
 			pin_open(app, work.shot)
 			work.shot = {}
@@ -257,7 +257,7 @@ pins_frame :: proc(app: ^App) {
 		}
 		pin_load_free(work)
 	}
-	for p in collections.array_alloc_slice(&app.pins) {
+	for p in collections.to_slice(&app.pins) {
 		if !p.visible || p.closed { continue }
 		host.host_frame(&p.host)
 		pin_after_frame(p)
@@ -265,27 +265,27 @@ pins_frame :: proc(app: ^App) {
 	for i := app.pins.count - 1; i >= 0; i -= 1 {
 		p := app.pins.data[i]
 		if !p.closed { continue }
-		collections.array_alloc_ordered_remove(&app.pins, i)
-		memory.allocator_free_ptr(context.allocator, p)
+		collections.ordered_remove(&app.pins, i)
+		memory.free(p, context.allocator)
 	}
 }
 
 // The pins shown: the loop waits on them too (app_wait).
 pins_shown :: proc(app: ^App, shown: ^collections.Array(^host.Host)) {
-	for p in collections.array_alloc_slice(&app.pins) { if p.visible && !p.closed { collections.array_alloc_append(shown, &p.host) } }
+	for p in collections.to_slice(&app.pins) { if p.visible && !p.closed { collections.append(shown, &p.host) } }
 }
 
 // Every pin closed, every file being read given up: cliche ends. The textures go while the renderer is there.
 pins_close_all :: proc(app: ^App) {
-	for p in collections.array_alloc_slice(&app.pins) { if !p.closed { pin_close(p) } }
-	for p in collections.array_alloc_slice(&app.pins) { memory.allocator_free_ptr(context.allocator, p) }
-	collections.array_alloc_destroy(&app.pins)
+	for p in collections.to_slice(&app.pins) { if !p.closed { pin_close(p) } }
+	for p in collections.to_slice(&app.pins) { memory.free(p, context.allocator) }
+	collections.destroy(&app.pins)
 	app.pins = {}
-	for work in collections.array_alloc_slice(&app.pin_loads) {
+	for work in collections.to_slice(&app.pin_loads) {
 		// (a task still running frees its own work)
-		if _, given_up := sync.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); !given_up { pin_load_free(work) }
+		if _, given_up := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); !given_up { pin_load_free(work) }
 	}
-	collections.array_alloc_destroy(&app.pin_loads)
+	collections.destroy(&app.pin_loads)
 	app.pin_loads = {}
 }
 
@@ -313,7 +313,7 @@ pin_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	a := app.settings.appearance
 	choice := prefs_page.appearance_choice(a)
 	choice.glow = 1
-	ui.theme_show(&app.shared.theme, collections.array_alloc_slice(&app.themes_file.all), choice, &p.theme_shown, render.blend_space(&app.shared.r))
+	ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &p.theme_shown, render.blend_space(&app.shared.r))
 	bp.base = ui.Style{pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = a.font_size, text_pad = 6, cursor = .Arrow}
 }
 
@@ -323,14 +323,14 @@ pin_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 pin_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	p := (^Pin)(h.user)
 	if p.menu_open || ui.menu_any_open() { return events }
-	out := collections.array_alloc_make(context.temp_allocator, platform.Event, len(events))
+	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	for e in events {
 		#partial switch e.kind {
 		case .Mouse_Press:
 			if !pin_hit(p, e.pos) { break }
 			#partial switch e.button {
 			case .Left:
-				double := os.tick_diff(p.last_press, e.stamp) < PIN_DOUBLE_CLICK_MS * time.Millisecond &&
+				double := time.monotonic_diff(p.last_press, e.stamp) < PIN_DOUBLE_CLICK_MS * time.Millisecond &&
 					abs(e.pos.x - p.last_press_at.x) <= PIN_DOUBLE_CLICK_PX && abs(e.pos.y - p.last_press_at.y) <= PIN_DOUBLE_CLICK_PX
 				p.last_press, p.last_press_at = e.stamp, e.pos
 				if double { p.close_due = true; continue }
@@ -357,9 +357,9 @@ pin_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			pin_zoom(p, e.pos, e.delta.y)
 			continue
 		}
-		collections.array_alloc_append(&out, e)
+		collections.append(&out, e)
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // The wheel: an overlay zooms around the pointer; a normal window takes the picture's new size.
@@ -451,14 +451,14 @@ pin_copy :: proc(p: ^Pin) {
 @(private = "file")
 pin_save :: proc(p: ^Pin) {
 	app := p.app
-	worker_send(&app.worker, Job_Save{shot = pin_shot_copy(p), folder = strings.clone_or_empty(context.allocator, app.settings.folder), pattern = strings.clone_or_empty(context.allocator, app.settings.name_pattern)})
+	worker_send(&app.worker, Job_Save{shot = pin_shot_copy(p), folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
 }
 
 // A copy of the picture the worker owns (the pin keeps its own while it shows).
 @(private = "file")
 pin_shot_copy :: proc(p: ^Pin) -> Shot {
 	s := p.shot
-	s.rgba = memory.allocator_make_slice(context.allocator, u8, len(p.shot.rgba))
+	s.rgba = (memory.make_slice(u8, len(p.shot.rgba), context.allocator) or_else nil)
 	copy(s.rgba, p.shot.rgba)
 	return s
 }

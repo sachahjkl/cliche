@@ -1,6 +1,5 @@
 #module cliche
 
-fmt :: #import "std:format"
 #import "std:testing"
 time :: #import "std:temporal"
 
@@ -87,7 +86,7 @@ record_refuses_what_means_nothing :: proc(t: ^testing.T) {
 	}
 	for c, idx in cases {
 		next, ok := record_step(c.r, c.e)
-		testing.expectf(t, !ok, "case %d", fmt.value(idx))
+		testing.expectf(t, !ok, "case {}", idx)
 		testing.expect_value(t, next, c.r)
 	}
 	// a late progress never takes the time back

@@ -15,47 +15,47 @@ Stamp :: struct { year, month, day, hour, minute, second, milli: int }
 // Another %x is kept as it is. The result is one file name: a separator or a character Windows refuses in a name
 // becomes '-', and ".png" is added when the name does not end with it. An empty result is "cliche.png".
 name_expand :: proc(pattern: string, t: Stamp, source: Source, allocator: Allocator = context.allocator) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	for i := 0; i < len(pattern); i += 1 {
 		c := pattern[i]
 		if c != '%' || i + 1 == len(pattern) { name_write_byte(&b, c); continue }
 		i += 1
 		switch pattern[i] {
-		case 'Y': fmt.printf_builder(&b, "%04d", fmt.value(t.year))
-		case 'm': fmt.printf_builder(&b, "%02d", fmt.value(t.month))
-		case 'd': fmt.printf_builder(&b, "%02d", fmt.value(t.day))
-		case 'H': fmt.printf_builder(&b, "%02d", fmt.value(t.hour))
-		case 'M': fmt.printf_builder(&b, "%02d", fmt.value(t.minute))
-		case 'S': fmt.printf_builder(&b, "%02d", fmt.value(t.second))
-		case 'f': fmt.printf_builder(&b, "%03d", fmt.value(t.milli))
-		case 's': strings.allocator_builder_append_string(&b, SOURCE_NAMES[source])
-		case '%': strings.allocator_builder_append_byte(&b, '%')
+		case 'Y': fmt.write(&b, "{:04}", t.year)
+		case 'm': fmt.write(&b, "{:02}", t.month)
+		case 'd': fmt.write(&b, "{:02}", t.day)
+		case 'H': fmt.write(&b, "{:02}", t.hour)
+		case 'M': fmt.write(&b, "{:02}", t.minute)
+		case 'S': fmt.write(&b, "{:02}", t.second)
+		case 'f': fmt.write(&b, "{:03}", t.milli)
+		case 's': strings.builder_write_string(&b, SOURCE_NAMES[source])
+		case '%': strings.builder_write_byte(&b, '%')
 		case:
-			strings.allocator_builder_append_byte(&b, '%')
+			strings.builder_write_byte(&b, '%')
 			name_write_byte(&b, pattern[i])
 		}
 	}
-	name := strings.trim_space(strings.allocator_builder_to_string(&b))
+	name := strings.trim_space(strings.to_string(&b))
 	// (a name of dots alone would be the folder or its parent)
-	if strings.trim_cutset(name, ".") == "" { name = "cliche" }
-	if !strings.has_suffix(name, ".png") { return (strings.concatenate(allocator, []string{name, ".png"}) or_else "") }
-	return strings.clone_or_empty(allocator, name)
+	if strings.trim(name, ".") == "" { name = "cliche" }
+	if !strings.has_suffix(name, ".png") { return (strings.concatenate([]string{name, ".png"}, allocator) or_else "") }
+	return (strings.clone(name, allocator) or_else "")
 }
 
 @(private = "file")
-name_write_byte :: proc(b: ^strings.Allocator_Builder, c: u8) {
+name_write_byte :: proc(b: ^strings.Builder, c: u8) {
 	switch c {
-	case '/', '\\', ':', '*', '?', '"', '<', '>', '|', 0 ..< 32, 127: strings.allocator_builder_append_byte(b, '-')
-	case: strings.allocator_builder_append_byte(b, c)
+	case '/', '\\', ':', '*', '?', '"', '<', '>', '|', 0 ..< 32, 127: strings.builder_write_byte(b, '-')
+	case: strings.builder_write_byte(b, c)
 	}
 }
 
 // The name with " (n)" before its extension: the n-th try when the name is taken. n <= 1: the name itself.
 name_numbered :: proc(name: string, n: int, allocator: Allocator = context.allocator) -> string {
-	if n <= 1 { return strings.clone_or_empty(allocator, name) }
+	if n <= 1 { return (strings.clone(name, allocator) or_else "") }
 	dot := strings.last_index_byte(name, '.')
-	if dot <= 0 { return fmt.printf_alloc(allocator, "%s (%d)", fmt.value(name), fmt.value(n)) }
-	return fmt.printf_alloc(allocator, "%s (%d)%s", fmt.value(name[:dot]), fmt.value(n), fmt.value(name[dot:]))
+	if dot <= 0 { return fmt.to_string("{} ({})", name, n, allocator = allocator) }
+	return fmt.to_string("{} ({}){}", name[:dot], n, name[dot:], allocator = allocator)
 }
 
 // `name` with the extension of its format: a picture's extension it ends with (.png, .jpg, .jpeg, .webp) replaced, else
@@ -65,5 +65,5 @@ name_with_extension :: proc(name, extension: string, allocator: Allocator = cont
 	for old in ([]string{".png", ".jpg", ".jpeg", ".webp"}) {
 		if len(base) > len(old) && strings.equal_fold(base[len(base) - len(old):], old) { base = base[:len(base) - len(old)]; break }
 	}
-	return (strings.concatenate(allocator, []string{base, extension}) or_else "")
+	return (strings.concatenate([]string{base, extension}, allocator) or_else "")
 }

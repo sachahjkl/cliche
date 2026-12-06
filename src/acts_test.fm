@@ -4,7 +4,6 @@
 // act name ("command:<id>"), where the palette's Shift+Enter on the command goes; a command that asks one value takes
 // it from its form in the palette (Command.arguments).
 
-fmt :: #import "std:format"
 #import "std:memory"
 #import "std:testing"
 config :: #import "trame:config"
@@ -17,8 +16,8 @@ config :: #import "trame:config"
 a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
 	// (on the heap: the state keeps them past each call)
 	Fixture :: struct { fonts: font.State, theme: ui.Theme, s: ui.State }
-	f := memory.allocator_new(context.allocator, Fixture)
-	defer memory.allocator_free(context.allocator, f)
+	f := (memory.new(Fixture, context.allocator) or_else nil)
+	defer memory.free(f, context.allocator)
 	font.init(&f.fonts)
 	defer font.destroy(&f.fonts)
 	base, ok := font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA)
@@ -27,8 +26,8 @@ a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
 	defer ui.theme_destroy(&f.theme)
 	ui.init(&f.s, &f.fonts, &f.theme)
 	defer ui.destroy(&f.s)
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free(context.allocator, app)
+	app := (memory.new(App, context.allocator) or_else nil)
+	defer memory.free(app, context.allocator)
 
 	for _ in 0 ..< 2 {
 		ui.begin_build(&f.s, {
@@ -41,11 +40,11 @@ a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
 			settings_page_foot(app, "upload", 15)
 		}
 		ui.end_build()
-		memory.allocator_free_all(context.temp_allocator)
+		memory.free_all(context.temp_allocator)
 	}
 	ids := [4]string{"command:choose_folder", "command:open_folder", "command:import_uploader", "command:open_uploaders"}
 	for id in ids {
-		testing.expectf(t, ui.act_shown(id), "%s: its button states it", fmt.value(id))
+		testing.expectf(t, ui.act_shown(id), "{}: its button states it", id)
 	}
 	testing.expect(t, !ui.act_shown("command:check_updates"), "a command with no button shown states nothing")
 }
@@ -55,8 +54,8 @@ a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
 // Without a value (the list's button, a key) the name is typed in the list.
 @(test)
 rename_the_workflow_takes_its_name_from_the_palette :: proc(t: ^testing.T) {
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free(context.allocator, app)
+	app := (memory.new(App, context.allocator) or_else nil)
+	defer memory.free(app, context.allocator)
 	app.prefs = config.prefs_make()
 	prefs_register(&app.prefs, context.temp_allocator)
 	app.settings = prefs_read(&app.prefs)

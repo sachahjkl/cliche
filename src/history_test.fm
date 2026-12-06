@@ -23,7 +23,7 @@ sample :: proc(h: ^History) {
 
 @(private = "file")
 ids_of :: proc(h: ^History, places: []int) -> []u64 {
-	out := memory.allocator_make_slice(context.temp_allocator, u64, len(places))
+	out := (memory.make_slice(u64, len(places), context.temp_allocator) or_else nil)
 	for p, i in places { out[i] = h.entries.data[p].id }
 	return out
 }
@@ -74,7 +74,7 @@ the_search_finds_names_texts_addresses_and_kinds :: proc(t: ^testing.T) {
 	sample(&h)
 	find :: proc(h: ^History, q: string, f: History_Filter = .All) -> []u64 {
 		shown := history_shown(h, q, f, .Date, true, context.temp_allocator)
-		return ids_of(h, collections.array_alloc_slice(&shown))
+		return ids_of(h, collections.to_slice(&shown))
 	}
 	testing.expect_value(t, len(find(&h, "")), 5)
 	testing.expect(t, slice_is(find(&h, "CLICHE"), []u64{2, 1}))
@@ -109,10 +109,10 @@ the_date_filter_starts_at_a_local_midnight :: proc(t: ^testing.T) {
 	history_add(&h, entry(2, now - HOUR, .Picture, path = "/p/b.png"), 100)
 	history_add(&h, entry(3, now, .File, path = "/p/c.zip"), 100)
 	shown := history_shown(&h, "", .All, .Date, true, context.temp_allocator, since_ms = history_period_start(.Today, now, 0))
-	testing.expect(t, slice_is(ids_of(&h, collections.array_alloc_slice(&shown)), []u64{3, 2}))
+	testing.expect(t, slice_is(ids_of(&h, collections.to_slice(&shown)), []u64{3, 2}))
 	// (a picture that is no capture is a screenshot's kind for the filter; a file is not)
 	shown = history_shown(&h, "", .Screenshots, .Date, true, context.temp_allocator)
-	testing.expect(t, slice_is(ids_of(&h, collections.array_alloc_slice(&shown)), []u64{2, 1}))
+	testing.expect(t, slice_is(ids_of(&h, collections.to_slice(&shown)), []u64{2, 1}))
 }
 
 @(test)
@@ -122,7 +122,7 @@ the_sort_goes_by_the_column :: proc(t: ^testing.T) {
 	sample(&h)
 	by :: proc(h: ^History, c: History_Column, descending: bool) -> []u64 {
 		shown := history_shown(h, "", .All, c, descending, context.temp_allocator)
-		return ids_of(h, collections.array_alloc_slice(&shown))
+		return ids_of(h, collections.to_slice(&shown))
 	}
 	testing.expect(t, slice_is(by(&h, .Date, false), []u64{1, 2, 3, 4, 5}))
 	testing.expect(t, slice_is(by(&h, .Date, true), []u64{5, 4, 3, 2, 1}))
@@ -134,7 +134,7 @@ the_sort_goes_by_the_column :: proc(t: ^testing.T) {
 @(test)
 a_text_names_its_entry_by_its_first_words :: proc(t: ^testing.T) {
 	testing.expect_value(t, history_name(entry(1, 0, .Text, text = "Hello\nworld,  the text\tread")), "Hello world, the text read")
-	long := strings.repeat("word ", 40, context.temp_allocator)
+	long, _ := strings.repeat("word ", 40, context.temp_allocator)
 	name := history_first_words(long, 22)
 	testing.expect(t, strings.has_suffix(name, "…"))
 	testing.expect(t, len(name) <= 22 + len("…"))
@@ -144,7 +144,7 @@ a_text_names_its_entry_by_its_first_words :: proc(t: ^testing.T) {
 
 @(test)
 a_long_text_is_cut_on_a_character :: proc(t: ^testing.T) {
-	text := strings.repeat("é", HISTORY_TEXT_MAX, context.temp_allocator)   // (2 bytes each)
+	text, _ := strings.repeat("é", HISTORY_TEXT_MAX, context.temp_allocator)   // (2 bytes each)
 	cut := history_text_cut(text)
 	testing.expect(t, len(cut) <= HISTORY_TEXT_MAX)
 	testing.expect_value(t, len(cut) % 2, 0)
@@ -158,15 +158,15 @@ the_file_reads_back_what_it_wrote :: proc(t: ^testing.T) {
 	odd := entry(9, 9000, .Gif, path = "/p/a\tb\\c.gif", text = "line\nnext\r\\t")
 	odd.size, odd.length_ms = {640, 480}, 4200
 	history_add(&h, odd, 100)
-	text := history_format(collections.array_alloc_slice(&h.entries), context.temp_allocator)
+	text := history_format(collections.to_slice(&h.entries), context.temp_allocator)
 	testing.expect_value(t, strings.count(text, "\n"), h.entries.count + 1)
 	back := history_parse(text)
 	defer {
-		for &e in collections.array_alloc_slice(&back) { history_entry_free(&e) }
-		collections.array_alloc_destroy(&back)
+		for &e in collections.to_slice(&back) { history_entry_free(&e) }
+		collections.destroy(&back)
 	}
 	testing.expect_value(t, back.count, h.entries.count)
-	for e, i in collections.array_alloc_slice(&back) {
+	for e, i in collections.to_slice(&back) {
 		want := h.entries.data[i]
 		want.path = path_native(want.path, context.temp_allocator)   // (Windows reads "/p/x" back as "\p\x")
 		testing.expect_value(t, e, want)
@@ -181,8 +181,8 @@ a_mixed_path_of_the_file_reads_in_the_systems_form :: proc(t: ^testing.T) {
 	text := HISTORY_HEADER + "\n1\t10\tvideo\t0\t0\t0\t0\t" + `C:\\Users\\sacha\\Pictures/cliche/cliche-20261114-175520.mp4` + "\t\t\n"
 	back := history_parse(text)
 	defer {
-		for &e in collections.array_alloc_slice(&back) { history_entry_free(&e) }
-		collections.array_alloc_destroy(&back)
+		for &e in collections.to_slice(&back) { history_entry_free(&e) }
+		collections.destroy(&back)
 	}
 	testing.expect_value(t, back.count, 1)
 	#if target.OS == .Windows {
@@ -217,15 +217,15 @@ lines_that_do_not_read_are_skipped :: proc(t: ^testing.T) {
 		"3\t40\tqr\t0\t0\t0\t0\t\t\thello\r\n"
 	back := history_parse(text)
 	defer {
-		for &e in collections.array_alloc_slice(&back) { history_entry_free(&e) }
-		collections.array_alloc_destroy(&back)
+		for &e in collections.to_slice(&back) { history_entry_free(&e) }
+		collections.destroy(&back)
 	}
 	testing.expect_value(t, back.count, 2)
 	testing.expect_value(t, back.data[0].path, path_native("/a.png", context.temp_allocator))
 	testing.expect_value(t, back.data[0].size, [2]int{1, 2})
 	testing.expect_value(t, back.data[1].text, "hello")
 	other := history_parse("something else\n1\t10\tregion\t0\t0\t0\t0\t\t\t\n")
-	defer collections.array_alloc_destroy(&other)
+	defer collections.destroy(&other)
 	testing.expect_value(t, other.count, 0)
 }
 
@@ -234,11 +234,11 @@ the_file_goes_under_what_was_added_before_it :: proc(t: ^testing.T) {
 	h: History
 	defer history_destroy(&h)
 	history_add(&h, entry(50, 5000, .Region, path = "/new.png"), 10)
-	loaded := memory.allocator_make_slice(context.allocator, History_Entry, 2)
+	loaded := (memory.make_slice(History_Entry, 2, context.allocator) or_else nil)
 	loaded[0] = history_entry_clone(entry(10, 1000, .Region, path = "/old.png"))
 	loaded[1] = history_entry_clone(entry(50, 5000, .Region, path = "/new.png"))   // (the worker had it already)
 	history_merge_loaded(&h, loaded, 10)
-	memory.allocator_free_slice(context.allocator, loaded)
+	memory.free(loaded, context.allocator)
 	testing.expect_value(t, h.entries.count, 2)
 	testing.expect_value(t, h.entries.data[0].id, u64(10))
 	testing.expect_value(t, h.entries.data[1].id, u64(50))

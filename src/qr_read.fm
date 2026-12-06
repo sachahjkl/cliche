@@ -17,8 +17,8 @@ qr_read :: proc(shot: Shot, allocator: Allocator = context.allocator) -> (text: 
 // A code's bytes as UTF-8. Most writers put UTF-8 in byte segments; the standard's default is ISO 8859-1, so bytes that
 // are not UTF-8 are read as that.
 qr_text :: proc(data: []u8, allocator: Allocator = context.allocator) -> string {
-	if utf8.is_valid(data) { return strings.clone_or_empty(allocator, string(data)) }
-	b := strings.allocator_builder_make(allocator, len(data) * 2)
-	for c in data { strings.allocator_builder_append_rune(&b, u32(c)) }
-	return strings.allocator_builder_to_string(&b)
+	if utf8.is_valid(data) { return (strings.clone(string(data), allocator) or_else "") }
+	b := strings.builder_make(len(data) * 2, allocator)
+	for c in data { strings.builder_write_rune(&b, rune(c)) }
+	return strings.to_string(&b)
 }

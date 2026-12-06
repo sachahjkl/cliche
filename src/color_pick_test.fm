@@ -7,7 +7,7 @@ capture :: #import "trame:capture"
 // A picture of 4 x 2 physical pixels at scale 2 (2 x 1 logical), placed at (100, 50) on the desktop.
 @(private = "file")
 picture :: proc(order: capture.Pixel_Order) -> capture.Frame {
-	px := memory.allocator_make_slice(context.temp_allocator, u8, 4 * 2 * 4)
+	px := (memory.make_slice(u8, 4 * 2 * 4, context.temp_allocator) or_else nil)
 	for i in 0 ..< 8 {
 		px[i * 4 + 0] = u8(i * 10)       // (R in RGBA, B in BGRA)
 		px[i * 4 + 1] = u8(i * 10 + 1)

@@ -10,8 +10,8 @@ prefs_page :: #import "trame:prefs_page"
 // About's metadata, copy formatters and in-app What's new jump work with no window.
 @(test)
 about_info_and_whats_new_jump :: proc(t: ^testing.T) {
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free(context.allocator, app)
+	app := (memory.new(App, context.allocator) or_else nil)
+	defer memory.free(app, context.allocator)
 	app.prefs = config.prefs_make()
 	prefs_register(&app.prefs, context.temp_allocator)
 	app.settings = prefs_read(&app.prefs)

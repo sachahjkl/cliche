@@ -1,6 +1,5 @@
 #module cliche
 
-fmt :: #import "std:format"
 #import "std:testing"
 
 // The angle reads as a protractor: 0 to the right, 90 up (the screen's y goes down), 180 to the left, negative below.
@@ -8,13 +7,13 @@ fmt :: #import "std:format"
 a_line_is_measured :: proc(t: ^testing.T) {
 	near :: proc(a, b: f64) -> bool { return abs(a - b) < 0.01 }
 	length, degrees := ruler_measure({0, 0}, {3, 4})
-	testing.expectf(t, near(length, 5) && near(degrees, -53.13), "down and right: %v, %v", fmt.value(length), fmt.value(degrees))
+	testing.expectf(t, near(length, 5) && near(degrees, -53.13), "down and right: {}, {}", length, degrees)
 	_, degrees = ruler_measure({0, 0}, {10, 0})
 	testing.expect(t, near(degrees, 0))
 	_, degrees = ruler_measure({0, 0}, {0, -10})
 	testing.expect(t, near(degrees, 90))
 	_, degrees = ruler_measure({0, 0}, {-10, 0})
-	testing.expectf(t, near(degrees, 180), "to the left is 180, not -180: %v", fmt.value(degrees))
+	testing.expectf(t, near(degrees, 180), "to the left is 180, not -180: {}", degrees)
 	length, degrees = ruler_measure({7, 7}, {7, 7})
 	testing.expect(t, length == 0 && degrees == 0, "a click is no line")
 	testing.expect_value(t, ruler_label({0, 0}, {3, 4}), "5.0 px  -53.1°  (3 × 4)")

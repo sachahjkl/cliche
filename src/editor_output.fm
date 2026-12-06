@@ -50,13 +50,13 @@ editor_save_as_begin :: proc(ed: ^Editor) {
 	if _, idle := ed.save_as.(Editor_Save_As_Idle); !idle || !ed.has_picture { return }
 	ed.save_as_serial += 1
 	ed.save_as = Editor_Save_As_Asking{serial = ed.save_as_serial}
-	ask := memory.allocator_new(context.allocator, Save_As_Ask)
+	ask := (memory.new(Save_As_Ask, context.allocator) or_else nil)
 	ask^ = {
 		app = app, editor = ed.id, serial = ed.save_as_serial, owner = ed.host.win, source = ed.shot.source,
-		pattern = strings.clone_or_empty(context.allocator, app.settings.name_pattern),
-		folder = strings.clone_or_empty(context.allocator, app.settings.folder),
+		pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else ""),
+		folder = (strings.clone(app.settings.folder, context.allocator) or_else ""),
 		filter = save_as_index(app.settings.save_as_format),
-		title = strings.clone_or_empty(context.allocator, i18n.tr("Save the picture as")),
+		title = (strings.clone(i18n.tr("Save the picture as"), context.allocator) or_else ""),
 	}
 	work :: proc(data: rawptr) {
 		ask := (^Save_As_Ask)(data)
@@ -90,10 +90,10 @@ editor_save_as_begin :: proc(ed: ^Editor) {
 @(private = "file")
 save_as_ask_free :: proc(ask: ^Save_As_Ask) {
 	platform.dialog_result_destroy(&ask.result)
-	memory.allocator_free_string(context.allocator, ask.pattern)
-	memory.allocator_free_string(context.allocator, ask.folder)
-	memory.allocator_free_string(context.allocator, ask.title)
-	memory.allocator_free(context.allocator, ask)
+	memory.free(ask.pattern, context.allocator)
+	memory.free(ask.folder, context.allocator)
+	memory.free(ask.title, context.allocator)
+	memory.free(ask, context.allocator)
 }
 
 // The dialog's answer, in a build of its editor: a path chosen is flattened and written; cancelled, nothing.
@@ -113,7 +113,7 @@ editor_save_as_answer :: proc(app: ^App, editor, serial: u64, r: platform.Dialog
 			app.settings.save_as_format = format
 			_ = config_set_string(app, "save.as_format", SAVE_AS_NAMES[save_as_index(format)])
 		}
-		ed.save_as = Editor_Save_As_Chosen{path = strings.clone_or_empty(context.allocator, path), format = format}
+		ed.save_as = Editor_Save_As_Chosen{path = (strings.clone(path, context.allocator) or_else ""), format = format}
 		editor_export_start(ed, .Save_As)
 	case .Cancelled:
 	case .Unsupported, .Failed:
@@ -132,7 +132,7 @@ editor_save_as_write :: proc(ed: ^Editor, shot: Shot) {
 
 // The picture goes, or its export failed: a path chosen is let go; a dialog open stays, its answer let go (serial).
 editor_save_as_stop :: proc(ed: ^Editor) {
-	if s, chosen := ed.save_as.(Editor_Save_As_Chosen); chosen { memory.allocator_free_string(context.allocator, s.path) }
+	if s, chosen := ed.save_as.(Editor_Save_As_Chosen); chosen { memory.free(s.path, context.allocator) }
 	ed.save_as_serial += 1
 	ed.save_as = Editor_Save_As_Idle{}
 }
@@ -153,19 +153,19 @@ config_set_string :: proc(app: ^App, name, value: string) -> bool {
 editor_upload_work :: proc(j: ^Job_Upload) -> (out: Result_Uploaded) {
 	defer {
 		shot_free(&j.shot)
-		memory.allocator_free_string(context.allocator, j.uploader)
-		memory.allocator_free_string(context.allocator, j.pattern)
+		memory.free(j.uploader, context.allocator)
+		memory.free(j.pattern, context.allocator)
 	}
 	out = {editor = j.editor, size = j.shot.size, source = j.shot.source}
 	file := png.encode(j.shot.rgba, j.shot.size.x, j.shot.size.y, .Fast)
-	defer memory.allocator_free_slice(context.allocator, file)
-	if file == nil { out.problem = strings.clone_or_empty(context.allocator, i18n.tr(FLOW_ERROR_TEXT[.Empty])); return }
+	defer memory.free(file, context.allocator)
+	if file == nil { out.problem = (strings.clone(i18n.tr(FLOW_ERROR_TEXT[.Empty]), context.allocator) or_else ""); return }
 	list, _ := uploaders_load(context.temp_allocator)
 	u, _ := uploader_find(list, j.uploader)
-	if u == nil { out.problem = strings.clone_or_empty(context.allocator, i18n.tr("no uploader is set up")); return }
+	if u == nil { out.problem = (strings.clone(i18n.tr("no uploader is set up"), context.allocator) or_else ""); return }
 	file_name := name_with_extension(name_expand(j.pattern != "" ? j.pattern : DEFAULT_NAME_PATTERN, stamp_now(), j.shot.source, context.temp_allocator), ".png")
 	url, problem := upload_shot(u^, file, file_name)
-	if problem != "" { memory.allocator_free_string(context.allocator, url); out.problem = problem; return }
+	if problem != "" { memory.free(url, context.allocator); out.problem = problem; return }
 	out.url = url
 	return
 }
@@ -173,7 +173,7 @@ editor_upload_work :: proc(j: ^Job_Upload) -> (out: Result_Uploaded) {
 // The upload is done: its address on the clipboard (the anchor's: it outlives the editor's window) and in the history,
 // and said where the editor is (or cliche's usual place once it is closed).
 editor_uploaded :: proc(app: ^App, r: Result_Uploaded) {
-	defer { memory.allocator_free_string(context.allocator, r.url); memory.allocator_free_string(context.allocator, r.problem) }
+	defer { memory.free(r.url, context.allocator); memory.free(r.problem, context.allocator) }
 	window := editor_window(app, r.editor)
 	if r.url == "" {
 		app_announce(app, .Bad, i18n.tr("Not uploaded"), r.problem, window)
@@ -201,8 +201,8 @@ Print_Ask :: struct {
 // The flattened picture printed (`shot` taken): the system's print dialog on the chores (it waits for the person),
 // then the page to the printer. Said when it is over.
 editor_print :: proc(ed: ^Editor, shot: Shot) {
-	ask := memory.allocator_new(context.allocator, Print_Ask)
-	ask^ = {app = ed.app, editor = ed.id, owner = ed.host.win, shot = shot, title = strings.clone_or_empty(context.allocator, i18n.tr("Screenshot"))}
+	ask := (memory.new(Print_Ask, context.allocator) or_else nil)
+	ask^ = {app = ed.app, editor = ed.id, owner = ed.host.win, shot = shot, title = (strings.clone(i18n.tr("Screenshot"), context.allocator) or_else "")}
 	work :: proc(data: rawptr) {
 		ask := (^Print_Ask)(data)
 		ask.status = platform.print_image(ask.owner, ask.title, ask.shot.rgba, ask.shot.size)
@@ -225,8 +225,8 @@ editor_print :: proc(ed: ^Editor, shot: Shot) {
 @(private = "file")
 print_ask_free :: proc(ask: ^Print_Ask) {
 	shot_free(&ask.shot)
-	memory.allocator_free_string(context.allocator, ask.title)
-	memory.allocator_free(context.allocator, ask)
+	memory.free(ask.title, context.allocator)
+	memory.free(ask, context.allocator)
 }
 
 ////////////////////////////////
@@ -237,7 +237,7 @@ print_ask_free :: proc(ask: ^Print_Ask) {
 picture_file :: proc(path: string) -> bool {
 	dot := strings.last_index_byte(path, '.')
 	if dot < 0 || strings.last_index_any(path, "/\\") > dot { return false }
-	switch strings.to_lower_alloc(context.temp_allocator, path[dot + 1:]) {
+	switch (strings.to_lower(path[dot + 1:], context.temp_allocator) or_else "") {
 	case "png", "jpg", "jpeg", "jpe", "webp", "bmp", "dib": return true
 	}
 	return false
@@ -249,10 +249,10 @@ EDITOR_DROP_MOST :: 8
 // The pictures of a drop, each to open in an editor of its own (at most EDITOR_DROP_MOST), and whether anything was
 // left out (not a picture, or past the most). Temp allocator.
 drop_pictures :: proc(files: []string) -> (open: []string, left_out: bool) {
-	out := collections.array_alloc_make(context.temp_allocator, string, min(len(files), EDITOR_DROP_MOST))
+	out := collections.array_make(string, min(len(files), EDITOR_DROP_MOST), context.temp_allocator)
 	for f in files {
 		if !picture_file(f) || out.count == EDITOR_DROP_MOST { left_out = true; continue }
-		collections.array_alloc_append(&out, f)
+		collections.append(&out, f)
 	}
-	return collections.array_alloc_slice(&out), left_out
+	return collections.to_slice(&out), left_out
 }

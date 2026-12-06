@@ -75,8 +75,8 @@ main :: proc() {
 	r := release.commands({project = p, dist = "build/dist", files = DIST_FILES[:], check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = cliche_update.PRODUCT})
 	l := toolbox.licence_commands(LICENCE_TOOL)
 	b := toolbox.build_commands(build_options())
-	cmds := collections.array_alloc_make(context.temp_allocator, toolbox.Command, 16)
-	collections.array_alloc_append_slice(&cmds, []toolbox.Command{
+	cmds := collections.array_make(toolbox.Command, 16, context.temp_allocator)
+	collections.append_slice(&cmds, []toolbox.Command{
 		b[0],
 		toolbox.Command{name = "prepare", usage = ": builds the native library and Windows runtime assets (for CI caching)", run = run_prepare},
 		b[1], b[2],
@@ -90,7 +90,7 @@ main :: proc() {
 		r[0], r[1], r[2],
 		l[0], l[1],
 	})
-	toolbox.tool_main("clichetool", collections.array_alloc_slice(&cmds), toolbox.ROOT_MARK_DEFAULT)
+	toolbox.tool_main("clichetool", collections.to_slice(&cmds), toolbox.ROOT_MARK_DEFAULT)
 }
 
 ////////////////////////////////

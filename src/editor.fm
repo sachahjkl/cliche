@@ -37,6 +37,7 @@
 // (of the history, or dropped on the window: PNG, JPEG, WebP, BMP) is read and decoded by a task of the chores; each
 // file dropped opens in an editor of its own, after the frame.
 
+#import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:log"
@@ -337,7 +338,7 @@ Editor :: struct {
 	has_pointer: bool,
 	space:       bool,       // Space held: a left drag pans
 	hover:       platform.Cursor,   // the canvas' cursor where the pointer rests
-	last_press:  time.Tick,
+	last_press:  time.Monotonic_Instant,
 	last_press_at: Edit_Vec,
 
 	export:      Edit_Export,
@@ -383,7 +384,7 @@ editor_open_shot :: proc(ed: ^Editor, shot: Shot, scale: f32 = 1) -> bool {
 @(private = "file")
 editor_show :: proc(ed: ^Editor) {
 	token := app_take_token(ed.app)
-	defer memory.allocator_free_string(context.allocator, token)
+	defer memory.free(token, context.allocator)
 	if !ed.visible {
 		app_host_show(&ed.host, &ed.surface_state)
 		ed.visible = true
@@ -395,7 +396,7 @@ editor_show :: proc(ed: ^Editor) {
 // An editor for a new picture: the one kept hidden for it, else a new window. nil: no window can open.
 editor_take :: proc(app: ^App) -> ^Editor {
 	render.trace_mark("editor asked")
-	for ed in collections.array_alloc_slice(&app.editors) {
+	for ed in collections.to_slice(&app.editors) {
 		if editor_free_for_picture(ed) { return ed }
 	}
 	return editor_open(app, headless = false)
@@ -414,13 +415,13 @@ editor_open_file :: proc(app: ^App, path: string) {
 	if ed == nil { return }
 	ed.ask = {}
 	ed.load_problem = ""
-	work := memory.allocator_new(context.allocator, Editor_Load_Work)
-	work^ = {path = strings.clone_or_empty(context.allocator, path), app = app}
+	work := (memory.new(Editor_Load_Work, context.allocator) or_else nil)
+	work^ = {path = (strings.clone(path, context.allocator) or_else ""), app = app}
 	if tasks.add(ui.chores(), editor_load_run, work) {
 		ed.load_work = work
 	} else {
-		memory.allocator_free_string(context.allocator, work.path)
-		memory.allocator_free(context.allocator, work)
+		memory.free(work.path, context.allocator)
+		memory.free(work, context.allocator)
 		ed.load_problem = i18n.tr("The picture cannot be read.")
 	}
 	editor_show(ed)
@@ -431,11 +432,11 @@ editor_load_run :: proc(data: rawptr) {
 	work := (^Editor_Load_Work)(data)
 	if bytes, read_ok := fsx.read_all(work.path, context.allocator); read_ok {
 		img, _, ok := pic.decode(bytes)
-		memory.allocator_free_slice(context.allocator, bytes)
+		memory.free(bytes, context.allocator)
 		if ok { work.rgba, work.size, work.ok = img.pixels, {img.width, img.height}, true }
 	}
 	app := work.app
-	if _, done := sync.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
+	if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
 		app_wake(app)
 		return
 	}
@@ -445,27 +446,27 @@ editor_load_run :: proc(data: rawptr) {
 
 @(private = "file")
 editor_load_free :: proc(work: ^Editor_Load_Work) {
-	memory.allocator_free_string(context.allocator, work.path)
-	memory.allocator_free_slice(context.allocator, work.rgba)
-	memory.allocator_free(context.allocator, work)
+	memory.free(work.path, context.allocator)
+	memory.free(work.rgba, context.allocator)
+	memory.free(work, context.allocator)
 }
 
 // Opens a new editor's window (hidden) and adds it to app.editors. `headless`: offscreen, on the software renderer
 // (shots, tests). nil: the window cannot open.
 editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
-	ed := memory.allocator_new(context.allocator, Editor)
+	ed := (memory.new(Editor, context.allocator) or_else nil)
 	app.editor_next_id += 1
 	ed.app, ed.id = app, app.editor_next_id
 	if !host.host_open(&ed.host, &app.shared, {title = i18n.tr("Cliche editor"), size = EDITOR_SIZE, headless = headless, integrated_title = !app.settings.system_title}, editor_build, ed) {
 		log.error("the editor's window cannot open")
-		memory.allocator_free(context.allocator, ed)
+		memory.free(ed, context.allocator)
 		return nil
 	}
 	app_standard_follow(app, &ed.host)
 	views_window(app, &ed.host)
 	// (the editors' choices in the palette, their Recent: one file for every editor)
 	ui.palette_memory_open(&ed.palette, &ed.host.state, palette_choices_path(EDITOR_PALETTE_CHOICES_FILE, headless))
-	ed.name = fmt.printf_alloc(context.allocator, "%s%d", fmt.value(EDITOR_INSTANCE), fmt.value(ed.id))   // (its views' instances: two editors' dialogs side by side)
+	ed.name = fmt.to_string("{}{}", EDITOR_INSTANCE, ed.id, allocator = context.allocator)   // (its views' instances: two editors' dialogs side by side)
 	ed.host.input = editor_input
 	ed.host.close_asked = editor_host_close
 	ed.host.params = editor_params
@@ -474,15 +475,15 @@ editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
 	// (once per window: the face is looked for, and kept by the fonts' state)
 	ed.font_bold = font.styled_face(&app.shared.fonts, app.shared.font, true, false)
 	// (a picture file dropped on the window opens; offscreen there is no drag to come)
-	if !headless && !platform.drop_target_enable(ed.host.win, true) { log.warning("the editor takes no files dropped here") }
-	collections.array_alloc_append(&app.editors, ed)
+	if !headless && !platform.drop_target_enable(ed.host.win, true) { log.warn("the editor takes no files dropped here") }
+	collections.append(&app.editors, ed)
 	app_wake_add(app, ed.host.win)
 	return ed
 }
 
 // The editor of id `id`; nil: it is closed and freed (a result of the worker for it comes too late).
 editor_find :: proc(app: ^App, id: u64) -> ^Editor {
-	for ed in collections.array_alloc_slice(&app.editors) { if ed.id == id { return ed } }
+	for ed in collections.to_slice(&app.editors) { if ed.id == id { return ed } }
 	return nil
 }
 
@@ -531,7 +532,7 @@ editor_after_frame :: proc(ed: ^Editor) {
 // frame of an editor.
 editors_sweep :: proc(app: ^App) {
 	kept := false
-	for ed in collections.array_alloc_slice(&app.editors) {
+	for ed in collections.to_slice(&app.editors) {
 		// (closed while its file was read: the read is let go once done, without a wait here)
 		if !ed.visible { editor_load_take(ed) }
 		if editor_free_for_picture(ed) && app.shared.main == &ed.host { kept = true }
@@ -548,28 +549,28 @@ editors_sweep :: proc(app: ^App) {
 // another window is open.
 editor_dispose :: proc(ed: ^Editor) {
 	app := ed.app
-	for e, i in collections.array_alloc_slice(&app.editors) {
-		if e == ed { collections.array_alloc_ordered_remove(&app.editors, i); break }
+	for e, i in collections.to_slice(&app.editors) {
+		if e == ed { collections.ordered_remove(&app.editors, i); break }
 	}
 	// (no other thread wakes a window about to go)
 	app_wake_remove(app, ed.host.win)
 	editor_destroy(ed)
 	app_host_close(app, &ed.host)
 	editor_free(ed)
-	memory.allocator_free(context.allocator, ed)
+	memory.free(ed, context.allocator)
 }
 
 // The file, once its task is done: shown, or why not.
 @(private = "file")
 editor_load_take :: proc(ed: ^Editor) {
 	work := ed.load_work
-	if work == nil || sync.atomic_load(&work.state) != .Done { return }
+	if work == nil || intrinsics.atomic_load(&work.state) != .Done { return }
 	ed.load_work = nil
-	memory.allocator_free_string(context.allocator, work.path)
+	memory.free(work.path, context.allocator)
 	ok, rgba, size := work.ok, work.rgba, work.size
-	memory.allocator_free(context.allocator, work)
+	memory.free(work, context.allocator)
 	if !ed.visible {
-		memory.allocator_free_slice(context.allocator, rgba)   // (closed while the file was read: nobody waits for it)
+		memory.free(rgba, context.allocator)   // (closed while the file was read: nobody waits for it)
 		return
 	}
 	if !ok {
@@ -586,7 +587,7 @@ editor_load_stop :: proc(ed: ^Editor) {
 	work := ed.load_work
 	if work == nil { return }
 	ed.load_work = nil
-	if _, given_up := sync.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); given_up { return }   // (its task frees it)
+	if _, given_up := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); given_up { return }   // (its task frees it)
 	editor_load_free(work)
 }
 
@@ -594,7 +595,7 @@ editor_load_stop :: proc(ed: ^Editor) {
 // (app_announce), in that editor when it is still shown. The file is written either way: a closed editor's save is
 // still said.
 editor_saved :: proc(app: ^App, r: Result_Saved) {
-	defer { memory.allocator_free_string(context.allocator, r.path); memory.allocator_free_string(context.allocator, r.problem) }
+	defer { memory.free(r.path, context.allocator); memory.free(r.problem, context.allocator) }
 	window := editor_window(app, r.editor)
 	switch {
 	case r.problem != "":    app_announce(app, .Bad, i18n.tr("Not saved"), r.problem, window)
@@ -619,16 +620,16 @@ editor_free :: proc(ed: ^Editor) {
 	editor_load_stop(ed)
 	editor_picture_drop(ed)
 	ui.shortcuts_sheet_destroy(&ed.sheet)
-	memory.allocator_free_string(context.allocator, ed.name)
+	memory.free(ed.name, context.allocator)
 	ui.text_edit_destroy(&ed.field)
 	ui.color_pick_destroy(&ed.color_pick)
-	for p in collections.array_alloc_slice(&ed.drops) { memory.allocator_free_string(context.allocator, p) }
-	collections.array_alloc_destroy(&ed.drops)
-	collections.array_alloc_destroy(&ed.filters)
-	collections.array_alloc_destroy(&ed.mosaics)
-	collections.array_alloc_destroy(&ed.blurs)
-	collections.array_alloc_destroy(&ed.images)
-	collections.array_alloc_destroy(&ed.picture_ops)
+	for p in collections.to_slice(&ed.drops) { memory.free(p, context.allocator) }
+	collections.destroy(&ed.drops)
+	collections.destroy(&ed.filters)
+	collections.destroy(&ed.mosaics)
+	collections.destroy(&ed.blurs)
+	collections.destroy(&ed.images)
+	collections.destroy(&ed.picture_ops)
 }
 
 // The window hidden, the picture and its shapes let go: editors_sweep frees it, or keeps it for the next picture.
@@ -699,32 +700,32 @@ editor_pixels :: proc(ed: ^Editor) -> (rgba: []u8, size: [2]int) {
 // taken is shown again at once.
 @(private = "file")
 editor_picture_follow :: proc(ed: ^Editor) {
-	ops := collections.array_alloc_slice(&ed.model.doc.ops)
+	ops := collections.to_slice(&ed.model.doc.ops)
 	if work := ed.picture_work; work != nil {
-		if sync.atomic_load(&work.ended) == 0 { return }
+		if work.ended.load(.Acquire) == 0 { return }
 		ed.picture_work = nil
 		if slice.equal(work.ops, ops) && len(work.out) > 0 {
 			editor_picture_show(ed, work.out, work.out_size, ops)
 			work.out = nil
 		} else if slice.equal(work.ops, ops) {
 			// (no picture made, which the model's checks keep from happening: the one shown stays, not made again and again)
-			collections.array_alloc_clear(&ed.picture_ops)
-			collections.array_alloc_append_slice(&ed.picture_ops, ops)
+			collections.clear(&ed.picture_ops)
+			collections.append_slice(&ed.picture_ops, ops)
 		}
 		editor_picture_work_free(work)
 	}
-	if slice.equal(collections.array_alloc_slice(&ed.picture_ops), ops) { return }
+	if slice.equal(collections.to_slice(&ed.picture_ops), ops) { return }
 	if len(ops) == 0 {
 		editor_picture_show(ed, nil, ed.shot.size, ops)
 		return
 	}
-	work := memory.allocator_new(context.allocator, Editor_Picture_Work)
-	work^ = {rgba = ed.shot.rgba, size = ed.shot.size, ops = slice.clone_or_nil(context.allocator, ops), app = ed.app}
+	work := (memory.new(Editor_Picture_Work, context.allocator) or_else nil)
+	work^ = {rgba = ed.shot.rgba, size = ed.shot.size, ops = (slice.clone(ops, context.allocator) or_else nil), app = ed.app}
 	run :: proc(data: rawptr) {
 		work := (^Editor_Picture_Work)(data)
 		work.out, work.out_size = edit_picture_make(work.rgba, work.size, work.ops)
 		app := work.app   // (read first: once ended, the editor may free the work)
-		sync.atomic_store(&work.ended, 1)
+		work.ended.store(1, .Release)
 		sync.futex_broadcast(&work.ended)
 		app_wake(app)
 	}
@@ -741,10 +742,10 @@ editor_picture_show :: proc(ed: ^Editor, pixels: []u8, size: [2]int, ops: []Edit
 	// (what reads the picture shown stops first: its pixels go)
 	editor_trim_stop(ed)
 	editor_filters_reset(ed)
-	memory.allocator_free_slice(context.allocator, ed.picture)
+	memory.free(ed.picture, context.allocator)
 	ed.picture, ed.picture_size = pixels, size
-	collections.array_alloc_clear(&ed.picture_ops)
-	collections.array_alloc_append_slice(&ed.picture_ops, ops)
+	collections.clear(&ed.picture_ops)
+	collections.append_slice(&ed.picture_ops, ops)
 	ed.picture_serial += 1
 	// (release so same-size pixel mutations, such as a flip, upload the new pixels on the next draw)
 	render.kept_release(&ed.tex)
@@ -754,7 +755,7 @@ editor_picture_show :: proc(ed: ^Editor, pixels: []u8, size: [2]int, ops: []Edit
 // Whether the picture shown is not yet the document's (an export waits for it).
 @(private = "file")
 editor_picture_pending :: proc(ed: ^Editor) -> bool {
-	return ed.picture_work != nil || !slice.equal(collections.array_alloc_slice(&ed.picture_ops), collections.array_alloc_slice(&ed.model.doc.ops))
+	return ed.picture_work != nil || !slice.equal(collections.to_slice(&ed.picture_ops), collections.to_slice(&ed.model.doc.ops))
 }
 
 // Auto crop: the plain edges of the picture shown found by a task; its answer crops (one undo step).
@@ -762,13 +763,13 @@ editor_picture_pending :: proc(ed: ^Editor) -> bool {
 editor_trim_begin :: proc(ed: ^Editor) {
 	if ed.trim_work != nil || editor_picture_pending(ed) { return }
 	rgba, size := editor_pixels(ed)
-	work := memory.allocator_new(context.allocator, Editor_Picture_Work)
+	work := (memory.new(Editor_Picture_Work, context.allocator) or_else nil)
 	work^ = {trim = true, rgba = rgba, size = size, serial = ed.picture_serial, app = ed.app}
 	run :: proc(data: rawptr) {
 		work := (^Editor_Picture_Work)(data)
 		work.box, work.found = edit_trim_box(work.rgba, work.size)
 		app := work.app
-		sync.atomic_store(&work.ended, 1)
+		work.ended.store(1, .Release)
 		sync.futex_broadcast(&work.ended)
 		app_wake(app)
 	}
@@ -782,7 +783,7 @@ editor_trim_begin :: proc(ed: ^Editor) {
 @(private = "file")
 editor_trim_take :: proc(ed: ^Editor) {
 	work := ed.trim_work
-	if work == nil || sync.atomic_load(&work.ended) == 0 { return }
+	if work == nil || work.ended.load(.Acquire) == 0 { return }
 	ed.trim_work = nil
 	defer editor_picture_work_free(work)
 	if work.serial != ed.picture_serial { return }   // (another picture since: its edges are not these)
@@ -799,7 +800,7 @@ editor_trim_stop :: proc(ed: ^Editor) {
 	work := ed.trim_work
 	if work == nil { return }
 	ed.trim_work = nil
-	for sync.atomic_load(&work.ended) == 0 { sync.futex_wait(&work.ended, 0) }
+	for work.ended.load(.Acquire) == 0 { sync.futex_wait(&work.ended, 0) }
 	editor_picture_work_free(work)
 }
 
@@ -809,19 +810,19 @@ editor_picture_stop :: proc(ed: ^Editor) {
 	editor_trim_stop(ed)
 	if work := ed.picture_work; work != nil {
 		ed.picture_work = nil
-		for sync.atomic_load(&work.ended) == 0 { sync.futex_wait(&work.ended, 0) }
+		for work.ended.load(.Acquire) == 0 { sync.futex_wait(&work.ended, 0) }
 		editor_picture_work_free(work)
 	}
-	memory.allocator_free_slice(context.allocator, ed.picture)
+	memory.free(ed.picture, context.allocator)
 	ed.picture, ed.picture_size = nil, {}
-	collections.array_alloc_clear(&ed.picture_ops)
+	collections.clear(&ed.picture_ops)
 }
 
 @(private = "file")
 editor_picture_work_free :: proc(work: ^Editor_Picture_Work) {
-	memory.allocator_free_slice(context.allocator, work.ops)
-	memory.allocator_free_slice(context.allocator, work.out)
-	memory.allocator_free(context.allocator, work)
+	memory.free(work.ops, context.allocator)
+	memory.free(work.out, context.allocator)
+	memory.free(work, context.allocator)
 }
 
 ////////////////////////////////
@@ -838,7 +839,7 @@ editor_filters_want :: proc(ed: ^Editor) {
 	}
 	if m.doc.revision == ed.filters_revision { return }
 	ed.filters_revision = m.doc.revision
-	for &s in collections.array_alloc_slice(&m.doc.shapes) {
+	for &s in collections.to_slice(&m.doc.shapes) {
 		#partial switch s.kind {
 		case .Pixelate: editor_filter_ask(ed, .Mosaic, edit_pixel_cell(&m.doc, s.style))
 		case .Blur:     editor_filter_ask(ed, .Blur, edit_blur_px(&m.doc, s.style))
@@ -849,8 +850,8 @@ editor_filters_want :: proc(ed: ^Editor) {
 // A filter of `amount` picture pixels: made by a task of the chores, unless it was asked already.
 @(private = "file")
 editor_filter_ask :: proc(ed: ^Editor, kind: Editor_Filter_Kind, amount: int) {
-	for f in collections.array_alloc_slice(&ed.filters) { if f.kind == kind && f.amount == amount { return } }
-	work := memory.allocator_new(context.allocator, Editor_Filter_Work)
+	for f in collections.to_slice(&ed.filters) { if f.kind == kind && f.amount == amount { return } }
+	work := (memory.new(Editor_Filter_Work, context.allocator) or_else nil)
 	rgba, size := editor_pixels(ed)
 	work^ = {rgba = rgba, size = size, kind = kind, amount = amount, app = ed.app}
 	run :: proc(data: rawptr) {
@@ -860,47 +861,47 @@ editor_filter_ask :: proc(ed: ^Editor, kind: Editor_Filter_Kind, amount: int) {
 		case .Blur:   work.blurred, work.blurred_size, work.cell = edit_blur_make(work.rgba, work.size, work.amount, &work.cancel)
 		}
 		app := work.app   // (read first: once ended, the editor may free the work)
-		sync.atomic_store(&work.ended, 1)
+		work.ended.store(1, .Release)
 		sync.futex_broadcast(&work.ended)
 		app_wake(app)
 	}
 	if !tasks.add(ui.chores(), run, work) {
-		memory.allocator_free(context.allocator, work)
-		collections.array_alloc_append(&ed.filters, Editor_Filter{kind = kind, amount = amount})   // (the chores are stopping: its box stays grey)
+		memory.free(work, context.allocator)
+		collections.append(&ed.filters, Editor_Filter{kind = kind, amount = amount})   // (the chores are stopping: its box stays grey)
 		return
 	}
-	collections.array_alloc_append(&ed.filters, Editor_Filter{kind = kind, amount = amount, work = work})
+	collections.append(&ed.filters, Editor_Filter{kind = kind, amount = amount, work = work})
 }
 
 // The filters whose tasks are done: a mosaic kept, a blurred copy made a texture.
 @(private = "file")
 editor_filters_take :: proc(ed: ^Editor) {
-	for &f in collections.array_alloc_slice(&ed.filters) {
+	for &f in collections.to_slice(&ed.filters) {
 		work := f.work
-		if work == nil || sync.atomic_load(&work.ended) == 0 { continue }
+		if work == nil || work.ended.load(.Acquire) == 0 { continue }
 		f.work = nil
 		switch work.kind {
 		case .Mosaic:
-			collections.array_alloc_append(&ed.mosaics, work.mosaic)
+			collections.append(&ed.mosaics, work.mosaic)
 		case .Blur:
 			w, h := work.blurred_size.x, work.blurred_size.y
 			most := render.max_texture_size(&ed.app.shared.r)
 			if w > 0 && h > 0 && w <= most && h <= most && len(work.blurred) >= w * h * 4 {
 				// (move blurred pixels without copying so Kept_Texture re-uploads them after rest or device loss)
-				collections.array_alloc_append(&ed.blurs, Edit_Blur{radius = work.amount, cell = work.cell, size = work.blurred_size, rgba = work.blurred})
+				collections.append(&ed.blurs, Edit_Blur{radius = work.amount, cell = work.cell, size = work.blurred_size, rgba = work.blurred})
 				work.blurred = nil
 			} else {
-				memory.allocator_free_slice(context.allocator, work.blurred)
+				memory.free(work.blurred, context.allocator)
 			}
 		}
-		memory.allocator_free(context.allocator, work)
+		memory.free(work, context.allocator)
 		ed.host.settle = max(ed.host.settle, 1)
 	}
 }
 
 // Whether a filter is still being made (an export waits for it: a box would be grey in the file).
 editor_filters_busy :: proc(ed: ^Editor) -> bool {
-	for f in collections.array_alloc_slice(&ed.filters) { if f.work != nil { return true } }
+	for f in collections.to_slice(&ed.filters) { if f.work != nil { return true } }
 	return false
 }
 
@@ -915,34 +916,34 @@ editor_filters_pending :: proc(ed: ^Editor) -> bool {
 @(private = "file")
 editor_filters_stop :: proc(ed: ^Editor) {
 	editor_filters_reset(ed)
-	for &img in collections.array_alloc_slice(&ed.images) {
+	for &img in collections.to_slice(&ed.images) {
 		render.kept_release(&img.kept)
-		memory.allocator_free_slice(context.allocator, img.rgba)
+		memory.free(img.rgba, context.allocator)
 	}
-	collections.array_alloc_clear(&ed.images)
+	collections.clear(&ed.images)
 }
 
 // The filters of the picture shown let go (it goes, or its operations made another): the tasks that read it, told to
 // stop, each end within a row of cells, and are waited for. The next frame asks again for what the shapes need.
 @(private = "file")
 editor_filters_reset :: proc(ed: ^Editor) {
-	for f in collections.array_alloc_slice(&ed.filters) {
+	for f in collections.to_slice(&ed.filters) {
 		work := f.work
 		if work == nil { continue }
-		sync.atomic_store(&work.cancel, true)
-		for sync.atomic_load(&work.ended) == 0 { sync.futex_wait(&work.ended, 0) }
+		intrinsics.atomic_store(&work.cancel, true)
+		for work.ended.load(.Acquire) == 0 { sync.futex_wait(&work.ended, 0) }
 		edit_mosaic_free(&work.mosaic)
-		memory.allocator_free_slice(context.allocator, work.blurred)
-		memory.allocator_free(context.allocator, work)
+		memory.free(work.blurred, context.allocator)
+		memory.free(work, context.allocator)
 	}
-	collections.array_alloc_clear(&ed.filters)
-	for &x in collections.array_alloc_slice(&ed.mosaics) { edit_mosaic_free(&x) }
-	collections.array_alloc_clear(&ed.mosaics)
-	for &b in collections.array_alloc_slice(&ed.blurs) {
+	collections.clear(&ed.filters)
+	for &x in collections.to_slice(&ed.mosaics) { edit_mosaic_free(&x) }
+	collections.clear(&ed.mosaics)
+	for &b in collections.to_slice(&ed.blurs) {
 		render.kept_release(&b.kept)
-		memory.allocator_free_slice(context.allocator, b.rgba)
+		memory.free(b.rgba, context.allocator)
 	}
-	collections.array_alloc_clear(&ed.blurs)
+	collections.clear(&ed.blurs)
 	ed.filters_revision = 0
 }
 
@@ -980,13 +981,13 @@ editor_paste_reply :: proc(ed: ^Editor, r: platform.Clipboard_Reply) {
 	switch s.format {
 	case .Image:
 		if !r.ok || len(r.data) == 0 { editor_paste_ask(ed, .Text, s.at); return }
-		work := memory.allocator_new(context.allocator, Editor_Decode_Work)
-		work^ = {mime = strings.clone_or_empty(context.allocator, r.mime), data = slice.clone_or_nil(context.allocator, r.data), app = ed.app}
+		work := (memory.new(Editor_Decode_Work, context.allocator) or_else nil)
+		work^ = {mime = (strings.clone(r.mime, context.allocator) or_else ""), data = (slice.clone(r.data, context.allocator) or_else nil), app = ed.app}
 		run :: proc(data: rawptr) {
 			work := (^Editor_Decode_Work)(data)
 			if img, ok := platform.clipboard_image_decode(work.mime, work.data); ok { work.rgba, work.size, work.ok = img.rgba, img.size, true }
 			app := work.app
-			if _, done := sync.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
+			if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
 				app_wake(app)
 				return
 			}
@@ -1011,7 +1012,7 @@ editor_paste_nothing :: proc(ed: ^Editor) {
 editor_paste_take :: proc(ed: ^Editor) {
 	#partial switch s in ed.paste {
 	case Editor_Paste_Decoding:
-		if sync.atomic_load(&s.work.state) != .Done { return }
+		if intrinsics.atomic_load(&s.work.state) != .Done { return }
 		ed.paste = Editor_Paste_Idle{}
 		work := s.work
 		defer editor_decode_free(work)
@@ -1021,7 +1022,7 @@ editor_paste_take :: proc(ed: ^Editor) {
 		}
 		editor_image_add(ed, work.rgba, work.size, s.at)
 	case Editor_Paste_Reading:
-		if sync.atomic_load(&s.work.state) != .Done { return }
+		if intrinsics.atomic_load(&s.work.state) != .Done { return }
 		ed.paste = Editor_Paste_Idle{}
 		work := s.work
 		defer editor_load_free(work)
@@ -1038,7 +1039,7 @@ editor_image_add :: proc(ed: ^Editor, rgba: []u8, size: [2]int, at: Edit_Vec) {
 	most := render.max_texture_size(&ed.app.shared.r)
 	if size.x <= 0 || size.y <= 0 || size.x > most || size.y > most || len(rgba) < size.x * size.y * 4 { return }
 	ed.image_next += 1
-	collections.array_alloc_append(&ed.images, Edit_Image{id = ed.image_next, size = size, rgba = slice.clone_or_nil(context.allocator, rgba)})
+	collections.append(&ed.images, Edit_Image{id = ed.image_next, size = size, rgba = (slice.clone(rgba, context.allocator) or_else nil)})
 	edit_paste_image(&ed.model, ed.image_next, size, at)
 	ed.host.settle = max(ed.host.settle, 2)
 }
@@ -1048,9 +1049,9 @@ editor_image_add :: proc(ed: ^Editor, rgba: []u8, size: [2]int, at: Edit_Vec) {
 editor_paste_stop :: proc(ed: ^Editor) {
 	#partial switch s in ed.paste {
 	case Editor_Paste_Decoding:
-		if _, given_up := sync.atomic_compare_exchange_strong(&s.work.state, .Running, .Given_Up); !given_up { editor_decode_free(s.work) }
+		if _, given_up := intrinsics.atomic_compare_exchange_strong(&s.work.state, .Running, .Given_Up); !given_up { editor_decode_free(s.work) }
 	case Editor_Paste_Reading:
-		if _, given_up := sync.atomic_compare_exchange_strong(&s.work.state, .Running, .Given_Up); !given_up { editor_load_free(s.work) }
+		if _, given_up := intrinsics.atomic_compare_exchange_strong(&s.work.state, .Running, .Given_Up); !given_up { editor_load_free(s.work) }
 	}
 	ed.paste = Editor_Paste_Idle{}
 }
@@ -1067,8 +1068,8 @@ editor_insert_at :: proc(ed: ^Editor) -> Edit_Vec {
 @(private = "file")
 editor_insert_path :: proc(ed: ^Editor, path: string, at: Edit_Vec) {
 	editor_paste_stop(ed)
-	work := memory.allocator_new(context.allocator, Editor_Load_Work)
-	work^ = {path = strings.clone_or_empty(context.allocator, path), app = ed.app}
+	work := (memory.new(Editor_Load_Work, context.allocator) or_else nil)
+	work^ = {path = (strings.clone(path, context.allocator) or_else ""), app = ed.app}
 	if !tasks.add(ui.chores(), editor_load_run, work) {
 		editor_load_free(work)
 		return
@@ -1084,11 +1085,11 @@ editor_insert_file :: proc(ed: ^Editor) {
 	ed.insert_serial += 1
 	patterns := [5]string{"*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"}
 	filters := [1]platform.File_Filter{{i18n.tr("Pictures"), patterns[:]}}
-	ask := memory.allocator_new(context.allocator, Ask)
+	ask := (memory.new(Ask, context.allocator) or_else nil)
 	ask^ = {ed.app, ed.id, ed.insert_serial, editor_insert_at(ed)}
 	ui.file_dialog(&ed.host.state, .Open, {title = i18n.tr("Insert a picture"), filters = filters[:], remember_id = "cliche-insert"}, proc(r: platform.Dialog_Result, user: rawptr) {
 		ask := (^Ask)(user)
-		defer memory.allocator_free(context.allocator, ask)
+		defer memory.free(ask, context.allocator)
 		ed := editor_find(ask.app, ask.editor)
 		if ed == nil || !ed.has_picture || ed.insert_serial != ask.serial { return }
 		if r.status == .Chosen && len(r.paths) > 0 { editor_insert_path(ed, r.paths[0], ask.at) }
@@ -1099,7 +1100,7 @@ editor_insert_file :: proc(ed: ^Editor) {
 @(private = "file")
 editor_insert_last :: proc(ed: ^Editor) {
 	h := &ed.app.history_window.history
-	#reverse for e in collections.array_alloc_slice(&h.entries) {
+	#reverse for e in collections.to_slice(&h.entries) {
 		if !history_kind_picture(e.kind) || e.path == "" || e.missing { continue }
 		editor_insert_path(ed, e.path, editor_insert_at(ed))
 		return
@@ -1109,10 +1110,10 @@ editor_insert_last :: proc(ed: ^Editor) {
 
 @(private = "file")
 editor_decode_free :: proc(work: ^Editor_Decode_Work) {
-	memory.allocator_free_string(context.allocator, work.mime)
-	memory.allocator_free_slice(context.allocator, work.data)
-	memory.allocator_free_slice(context.allocator, work.rgba)
-	memory.allocator_free(context.allocator, work)
+	memory.free(work.mime, context.allocator)
+	memory.free(work.data, context.allocator)
+	memory.free(work.rgba, context.allocator)
+	memory.free(work, context.allocator)
 }
 
 ////////////////////////////////
@@ -1126,7 +1127,7 @@ editor_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	a := app.settings.appearance
 	choice := prefs_page.appearance_choice(a)
 	choice.glow = 1
-	if ui.theme_show(&app.shared.theme, collections.array_alloc_slice(&app.themes_file.all), choice, &ed.theme_shown, render.blend_space(&app.shared.r)) {
+	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &ed.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !ed.theme_shown.light)
 	}
 	bp.base = ui.Style{pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = a.font_size, text_pad = 6, cursor = .Arrow}
@@ -1148,7 +1149,7 @@ editor_host_close :: proc(h: ^host.Host) {
 editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	ed := (^Editor)(h.user)
 	m := &ed.model
-	out := collections.array_alloc_make(context.temp_allocator, platform.Event, len(events))
+	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	// (a file dropped opens with a picture or without one: before anything else)
 	for e in events {
 		#partial switch e.kind {
@@ -1191,7 +1192,7 @@ editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Even
 			case .Right:  button = .Right
 			case:         continue
 			}
-			double := button == .Left && os.tick_diff(ed.last_press, e.stamp) < EDITOR_DOUBLE_CLICK_MS * time.Millisecond &&
+			double := button == .Left && time.monotonic_diff(ed.last_press, e.stamp) < EDITOR_DOUBLE_CLICK_MS * time.Millisecond &&
 				abs(e.pos.x - ed.last_press_at.x) <= EDITOR_DOUBLE_CLICK_PX && abs(e.pos.y - ed.last_press_at.y) <= EDITOR_DOUBLE_CLICK_PX
 			if button == .Left { ed.last_press, ed.last_press_at = e.stamp, e.pos }
 			was_idle := edit_idle(m)
@@ -1213,9 +1214,9 @@ editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Even
 			edit_step(m, Edit_Wheel{at = e.pos, delta = e.delta, zoom = .Ctrl in e.mods, sideways = .Shift in e.mods})
 			continue
 		}
-		collections.array_alloc_append(&out, e)
+		collections.append(&out, e)
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // A drag over the window: taken as a copy when it may hold a picture file (Windows says its files as it enters; X11
@@ -1228,7 +1229,7 @@ editor_drop_event :: proc(ed: ^Editor, e: platform.Event) {
 	case .Drop_Enter, .Drop_Over:
 		files := false
 		if d := platform.drop_data(win); d != nil && d.files.count > 0 {
-			for f in collections.array_alloc_slice(&d.files) { if picture_file(f) { files = true } }
+			for f in collections.to_slice(&d.files) { if picture_file(f) { files = true } }
 		} else {
 			for t in platform.drop_types(win) { if t == "text/uri-list" { files = true } }
 		}
@@ -1238,8 +1239,8 @@ editor_drop_event :: proc(ed: ^Editor, e: platform.Event) {
 	case .Drop:
 		d := platform.drop_data(win)
 		if d == nil { return }
-		open, left_out := drop_pictures(collections.array_alloc_slice(&d.files))
-		for p in open { collections.array_alloc_append(&ed.drops, strings.clone_or_empty(context.allocator, p)) }
+		open, left_out := drop_pictures(collections.to_slice(&d.files))
+		for p in open { collections.append(&ed.drops, (strings.clone(p, context.allocator) or_else "")) }
 		if left_out { app_announce(ed.app, .Info, i18n.tr("Only pictures open here"), i18n.tr("PNG, JPEG, WebP and BMP files, each in an editor of its own."), &ed.host) }
 		platform.drop_data_release(win)
 	case .Drop_Leave:
@@ -1253,10 +1254,10 @@ editor_drops_open :: proc(ed: ^Editor) {
 	paths := ed.drops
 	ed.drops = {}
 	defer {
-		for p in collections.array_alloc_slice(&paths) { memory.allocator_free_string(context.allocator, p) }
-		collections.array_alloc_destroy(&paths)
+		for p in collections.to_slice(&paths) { memory.free(p, context.allocator) }
+		collections.destroy(&paths)
 	}
-	for p in collections.array_alloc_slice(&paths) { editor_open_file(ed.app, p) }
+	for p in collections.to_slice(&paths) { editor_open_file(ed.app, p) }
 }
 
 // The cursor of the canvas where the pointer is: what a press there would do. (On a move, not at each frame.)
@@ -1465,12 +1466,12 @@ editor_export_poll :: proc(ed: ^Editor) {
 		// (its PNG is made on the worker: editor_copied puts it on the clipboard)
 		worker_send(&app.worker, Job_Copy_Encode{editor = ed.id, shot = shot})
 	case .Save:
-		worker_send(&app.worker, Job_Save{editor = ed.id, shot = shot, folder = strings.clone_or_empty(context.allocator, app.settings.folder), pattern = strings.clone_or_empty(context.allocator, app.settings.name_pattern)})
+		worker_send(&app.worker, Job_Save{editor = ed.id, shot = shot, folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
 	case .Save_As:
 		editor_save_as_write(ed, shot)
 	case .Upload:
 		app_announce(app, .Info, i18n.tr("Uploading…"), "", &ed.host)
-		worker_send(&app.worker, Job_Upload{editor = ed.id, shot = shot, uploader = strings.clone_or_empty(context.allocator, app.settings.uploader), pattern = strings.clone_or_empty(context.allocator, app.settings.name_pattern)})
+		worker_send(&app.worker, Job_Upload{editor = ed.id, shot = shot, uploader = (strings.clone(app.settings.uploader, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
 	case .Pin:
 		// (as large on the screen as the picture it came from: its pixels per logical pixel; after the frame: its window
 		// may open now)
@@ -1581,7 +1582,7 @@ editor_waiting :: proc(ed: ^Editor, em: f32) {
 			text := ed.load_problem != "" ? ed.load_problem : i18n.tr("Reading the picture…")
 			if ui.tags(ed.load_problem != "" ? "bad" : "weak") {
 				ui.next({width = ui.text_size(em), height = ui.px(em * 2)})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###waiting_text", fmt.value(text)))
+				ui.label(fmt.temp("{}###waiting_text", text))
 			}
 		}
 	}
@@ -1671,7 +1672,7 @@ editor_tools_bar :: proc(ed: ^Editor, em: f32) {
 			if ui.toolbar_group("tools", {title = i18n.tr("Tools")}) {
 				for t in Edit_Tool {
 					a := Editor_Action(int(Editor_Action.Tool_Select) + int(t))
-					if ui.toolbar_tool(fmt.printf_alloc(context.temp_allocator, "tool%d", fmt.value(int(t))), {command = EDITOR_ACTIONS[a], on = m.tool == t}) { editor_action(ed, a) }
+					if ui.toolbar_tool(fmt.temp("tool{}", int(t)), {command = EDITOR_ACTIONS[a], on = m.tool == t}) { editor_action(ed, a) }
 				}
 				// (each opens its menu, built outside the bar: editor_menus)
 				ui.toolbar_tool("insert", {label = i18n.tr("Insert a picture, a pointer, an emoji"), icon = lucide.IMAGE_PLUS, menu = EDITOR_INSERT_MENU})
@@ -1695,11 +1696,11 @@ editor_actions_bar :: proc(ed: ^Editor, em: f32) {
 		if ui.toolbar("editor_actions", {overflow = .Wrap, align = .Center}) {
 			if ui.toolbar_group("zoom", {title = i18n.tr("Zoom")}) {
 				// (its words are the zoom in percent; its menu, built outside the bar: editor_zoom_menu)
-				ui.toolbar_tool("zoom", {label = fmt.printf_alloc(context.temp_allocator, "%d %%", fmt.value(int(math.round(ed.model.view.zoom * 100)))), words = true, tip = i18n.tr("Zoom"), menu = EDITOR_ZOOM_MENU})
+				ui.toolbar_tool("zoom", {label = fmt.temp("{} %", int(math.round(ed.model.view.zoom * 100))), words = true, tip = i18n.tr("Zoom"), menu = EDITOR_ZOOM_MENU})
 			}
 			if ui.toolbar_group("picture", {title = i18n.tr("Picture"), separator = true}) {
 				for a in ([6]Editor_Action{.Undo, .Redo, .Copy, .Save, .Upload, .Pin}) {
-					if ui.toolbar_tool(fmt.printf_alloc(context.temp_allocator, "act%d", fmt.value(int(a))), {command = EDITOR_ACTIONS[a], disabled = !editor_action_enabled(ed, a)}) { editor_action(ed, a) }
+					if ui.toolbar_tool(fmt.temp("act{}", int(a)), {command = EDITOR_ACTIONS[a], disabled = !editor_action_enabled(ed, a)}) { editor_action(ed, a) }
 				}
 			}
 			// (Cancel ends the workflow's step as given up: what hangs on its "cancelled" runs, what needs its picture does
@@ -1749,7 +1750,7 @@ editor_menus :: proc(ed: ^Editor) {
 		ui.menu_separator()
 		if ui.menu_submenu(i18n.tr("Emoji"), icon = lucide.STICKER, disabled = !edit_idle(&ed.model)) {
 			for e, i in EDIT_STICKERS {
-				if ui.menu_item(fmt.printf_alloc(context.temp_allocator, "%s   %s", fmt.value(e), fmt.value(i18n.tr(EDITOR_STICKER_NAMES[i])))).clicked { edit_add_sticker(&ed.model, e, editor_insert_at(ed)) }
+				if ui.menu_item(fmt.temp("{}   {}", e, i18n.tr(EDITOR_STICKER_NAMES[i]))).clicked { edit_add_sticker(&ed.model, e, editor_insert_at(ed)) }
 			}
 		}
 	}
@@ -1784,7 +1785,7 @@ editor_zoom_menu :: proc(ed: ^Editor) {
 		ui.menu_separator()
 		for z in EDIT_ZOOMS {
 			keys := z == 1 ? ui.command_shortcut(EDITOR_ACTIONS[.Zoom_Actual]) : ""
-			zoom := ui.menu_item(fmt.printf_alloc(context.temp_allocator, "%d %%", fmt.value(int(z * 100))), keys, checked = !m.view.fit && abs(m.view.zoom - z) < 0.001)
+			zoom := ui.menu_item(fmt.temp("{} %", int(z * 100)), keys, checked = !m.view.fit && abs(m.view.zoom - z) < 0.001)
 			if z == 1 { ui.act_command(zoom.box, EDITOR_ACTIONS[.Zoom_Actual].id) }   // (what the Zoom_Actual action does)
 			if zoom.clicked { edit_view_zoom_to(m, z) }
 		}
@@ -1811,7 +1812,7 @@ editor_properties :: proc(ed: ^Editor, em: f32, side: f32) {
 	if .Color in props { if ui.toolbar_group("colours", {title = i18n.tr("Colour"), separator = true}) {
 		if ui.toolbar_control("colours", {label = i18n.tr("Colours")}) {
 			for c, i in EDIT_COLORS {
-				if swatch(fmt.printf_alloc(context.temp_allocator, "swatch%d", fmt.value(i)), c, i18n.tr(EDITOR_COLOR_NAMES[i]), style.color == c, math.round(side * 0.62)) { style.color = c }
+				if swatch(fmt.temp("swatch{}", i), c, i18n.tr(EDITOR_COLOR_NAMES[i]), style.color == c, math.round(side * 0.62)) { style.color = c }
 				ui.space(ui.TOOL_GAP)
 			}
 			// (another colour: the colour picker, in a popover anchored on this disc; the disc shows the colour when it is
@@ -1894,8 +1895,8 @@ editor_properties :: proc(ed: ^Editor, em: f32, side: f32) {
 			labels: [len(EDIT_MAGNIFY_ZOOMS)]string
 			tips: [len(EDIT_MAGNIFY_ZOOMS)]string
 			for v, i in EDIT_MAGNIFY_ZOOMS {
-				labels[i] = fmt.printf_alloc(context.temp_allocator, "%g×", fmt.value(v))
-				tips[i] = fmt.printf_alloc(context.temp_allocator, i18n.tr("%g times larger"), fmt.value(v))
+				labels[i] = fmt.temp("{}×", v)
+				tips[i] = fmt.temp(i18n.tr("{} times larger"), v)
 			}
 			at := nearest(EDIT_MAGNIFY_ZOOMS[:], style.zoom)
 			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
@@ -1912,7 +1913,7 @@ editor_properties :: proc(ed: ^Editor, em: f32, side: f32) {
 		if .Blur_Radius in props { if ui.toolbar_control("blur_radius", {label = i18n.tr("Blur"), labelled = true}) {
 			labels := [len(EDIT_BLUR_RADII)]string{i18n.tr("text size, short", "S"), i18n.tr("text size, short", "M"), i18n.tr("text size, short", "L"), i18n.tr("text size, short", "XL")}
 			tips: [len(EDIT_BLUR_RADII)]string
-			for v, i in EDIT_BLUR_RADII { tips[i] = fmt.printf_alloc(context.temp_allocator, i18n.tr("A blur of %d px"), fmt.value(int(v))) }
+			for v, i in EDIT_BLUR_RADII { tips[i] = fmt.temp(i18n.tr("A blur of {} px"), int(v)) }
 			at := nearest(EDIT_BLUR_RADII[:], style.blur_radius)
 			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
 			if ui.segmented("###blur_radius", labels[:], &at, tips[:]) { style.blur_radius = EDIT_BLUR_RADII[at] }
@@ -1920,7 +1921,7 @@ editor_properties :: proc(ed: ^Editor, em: f32, side: f32) {
 		if .Pixel_Size in props { if ui.toolbar_control("pixel_size", {label = i18n.tr("Pixel size"), labelled = true}) {
 			labels := [len(EDIT_PIXEL_SIZES)]string{i18n.tr("text size, short", "S"), i18n.tr("text size, short", "M"), i18n.tr("text size, short", "L"), i18n.tr("text size, short", "XL")}
 			tips: [len(EDIT_PIXEL_SIZES)]string
-			for v, i in EDIT_PIXEL_SIZES { tips[i] = fmt.printf_alloc(context.temp_allocator, i18n.tr("Pixels of %d px"), fmt.value(int(v))) }
+			for v, i in EDIT_PIXEL_SIZES { tips[i] = fmt.temp(i18n.tr("Pixels of {} px"), int(v)) }
 			at := nearest(EDIT_PIXEL_SIZES[:], style.pixel_size)
 			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
 			if ui.segmented("###pixel_size", labels[:], &at, tips[:]) { style.pixel_size = EDIT_PIXEL_SIZES[at] }
@@ -1985,7 +1986,7 @@ editor_color_popover :: proc(ed: ^Editor) {
 						if _, clicked := swatch_box("fill_none", 0, i18n.tr("No fill"), !filled, side, .Slash); clicked { style.fill_color = 0 }
 						ui.space(ui.SPACE_1)
 						for c, i in EDIT_COLORS {
-							if swatch(fmt.printf_alloc(context.temp_allocator, "fill_swatch%d", fmt.value(i)), c, i18n.tr(EDITOR_COLOR_NAMES[i]), filled && style.fill_color & 0xFFFFFF == c, side) {
+							if swatch(fmt.temp("fill_swatch{}", i), c, i18n.tr(EDITOR_COLOR_NAMES[i]), filled && style.fill_color & 0xFFFFFF == c, side) {
 								style.fill_color = EDIT_OPAQUE | c
 								ui.color_pick_set(&ed.color_pick, rgb_srgba(c, 1), {format = .Hex})
 							}
@@ -2054,7 +2055,7 @@ swatch_box :: proc(id: string, rgb: u32, name: string, chosen: bool, side: f32, 
 	d := ui.frame_new(Swatch_Draw)
 	d^ = {color = edit_color(rgb), ring = ui.color("text"), ink = ui.color("text"), chosen = chosen, mark = mark, scale = ui.scale()}
 	ui.next({width = ui.px(side), height = ui.px(side)})
-	b := ui.custom(fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(id)), proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	b := ui.custom(fmt.temp("###{}", id), proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		d := (^Swatch_Draw)(user)
 		r := b.rect
 		half := (r.max.x - r.min.x) * 0.5
@@ -2152,12 +2153,12 @@ editor_size_view :: proc(v: ^ui.View, ed: ^Editor) {
 	// (a row: a label, then a number field; `focus`: the field takes the keyboard)
 	field :: proc(id, text: string, v: ^int, em: f32, focus: bool) -> (changed: bool) {
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
-		if ui.row(.Center, id = fmt.printf_alloc(context.temp_allocator, "###%s_row", fmt.value(id))) {
+		if ui.row(.Center, id = fmt.temp("###{}_row", id)) {
 			ui.next({width = ui.px(math.round(em * 7)), height = ui.px(math.round(em * 2.2)), text_pad = 0})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###%s_label", fmt.value(text), fmt.value(id)))
+			ui.label(fmt.temp("{}###{}_label", text, id))
 			ui.next({width = ui.px(math.round(em * 9)), height = ui.px(math.round(em * 2))})
 			if focus { ui.focus_next_field() }
-			changed = ui.number(fmt.printf_alloc(context.temp_allocator, "###%s", fmt.value(id)), v, lo = 0, hi = EDIT_PICTURE_MAX, step = 1, unit = "px")
+			changed = ui.number(fmt.temp("###{}", id), v, lo = 0, hi = EDIT_PICTURE_MAX, step = 1, unit = "px")
 		}
 		ui.space(ui.LINE_GAP)
 		return
@@ -2167,7 +2168,7 @@ editor_size_view :: proc(v: ^ui.View, ed: ^Editor) {
 	if ui.dialog_body("size_body") {
 		if d.margins {
 			names := [4]string{i18n.tr("Left"), i18n.tr("Top"), i18n.tr("Right"), i18n.tr("Bottom")}
-			for &x, i in d.sides { field(fmt.printf_alloc(context.temp_allocator, "side%d", fmt.value(i)), names[i], &x, em, focus && i == 0) }
+			for &x, i in d.sides { field(fmt.temp("side{}", i), names[i], &x, em, focus && i == 0) }
 			side := math.round(em * 1.6)
 			ui.next({width = ui.fill(), height = ui.px(side), axis = .X, cross = .Center})
 			if ui.row(.Center, id = "###margin_colors") {
@@ -2175,7 +2176,7 @@ editor_size_view :: proc(v: ^ui.View, ed: ^Editor) {
 				if _, clicked := swatch_box("margin_none", 0, i18n.tr("Transparent"), transparent, side, .Slash); clicked { d.color = 0 }
 				ui.space(ui.SPACE_1)
 				for c, i in EDIT_COLORS {
-					if swatch(fmt.printf_alloc(context.temp_allocator, "margin_swatch%d", fmt.value(i)), c, i18n.tr(EDITOR_COLOR_NAMES[i]), !transparent && d.color & 0xFFFFFF == c, side) { d.color = EDIT_OPAQUE | c }
+					if swatch(fmt.temp("margin_swatch{}", i), c, i18n.tr(EDITOR_COLOR_NAMES[i]), !transparent && d.color & 0xFFFFFF == c, side) { d.color = EDIT_OPAQUE | c }
 					ui.space(ui.SPACE_1)
 				}
 			}
@@ -2195,7 +2196,7 @@ editor_size_view :: proc(v: ^ui.View, ed: ^Editor) {
 	if ui.dialog_buttons("size_buttons") {
 		if ui.button("size_cancel", i18n.tr("Cancel"), lucide.X).clicked { ui.view_end(v, ui.VIEW_CANCELLED) }
 		act := d.margins ? i18n.tr("Add the margins") : i18n.tr("Resize")
-		if ui.button("size_apply", fmt.printf_alloc(context.temp_allocator, i18n.tr("%s (Enter)"), fmt.value(act)), lucide.CHECK, {intent = .Primary}).clicked || ui.key_press(.Return) {
+		if ui.button("size_apply", fmt.temp(i18n.tr("{} (Enter)"), act), lucide.CHECK, {intent = .Primary}).clicked || ui.key_press(.Return) {
 			ui.view_end(v, 0)
 		}
 	}
@@ -2226,10 +2227,10 @@ editor_canvas_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	// (mips: a picture shown smaller than its pixels stays sharp, not grainy; Kept_Texture re-uploads after rest or device loss)
 	tex := render.kept_texture(dc.renderer, &ed.tex, rgba, pic_size.x, pic_size.y, mips = true)
 	if tex == 0 { return }
-	for &b in collections.array_alloc_slice(&ed.blurs) {
+	for &b in collections.to_slice(&ed.blurs) {
 		if len(b.rgba) > 0 { b.tex = render.kept_texture(dc.renderer, &b.kept, b.rgba, b.size.x, b.size.y) }
 	}
-	for &img in collections.array_alloc_slice(&ed.images) {
+	for &img in collections.to_slice(&ed.images) {
 		if len(img.rgba) > 0 { img.tex = render.kept_texture(dc.renderer, &img.kept, img.rgba, img.size.x, img.size.y, mips = true) }
 	}
 	// (the view follows the canvas of this frame: the next input is placed by it)
@@ -2238,9 +2239,9 @@ editor_canvas_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	if s, typing := m.mode.(Edit_Typing); typing { skip = s.index }
 	paint := Edit_Paint{
 		doc = &m.doc, picture = tex,
-		mosaics = collections.array_alloc_slice(&ed.mosaics),
-		blurs = collections.array_alloc_slice(&ed.blurs),
-		images = collections.array_alloc_slice(&ed.images),
+		mosaics = collections.to_slice(&ed.mosaics),
+		blurs = collections.to_slice(&ed.blurs),
+		images = collections.to_slice(&ed.images),
 		font_id = app.shared.font, font_bold = ed.font_bold, fonts = &app.shared.fonts,
 		zoom = m.view.zoom, origin = m.view.canvas.min + m.view.offset, skip = skip,
 	}
@@ -2300,7 +2301,7 @@ canvas_selection :: proc(dc: ^draw.Context, m: ^Edit_Model, accent: draw.Color, 
 	if m.doc.picked_count == 0 { return }
 	// (a frame around each shape picked but a line or an arrow, whose two handles say where it is when it is alone)
 	alone := m.doc.picked_count == 1
-	for &s in collections.array_alloc_slice(&m.doc.shapes) {
+	for &s in collections.to_slice(&m.doc.shapes) {
 		if !s.picked || (alone && (s.kind == .Arrow || s.kind == .Line)) { continue }
 		r := edit_shape_box(&m.doc, &s)
 		pad := edit_stroke_px(&m.doc, &s) * 0.5 * m.view.zoom + 3
@@ -2317,7 +2318,7 @@ canvas_selection :: proc(dc: ^draw.Context, m: ^Edit_Model, accent: draw.Color, 
 // on the clipboard: the person asked for it.
 editor_copied :: proc(app: ^App, r: Result_Copy_Encoded) {
 	r := r
-	defer { shot_free(&r.shot); memory.allocator_free_slice(context.allocator, r.png) }
+	defer { shot_free(&r.shot); memory.free(r.png, context.allocator) }
 	ok := len(r.png) > 0 && platform.clipboard_set_image(app.anchor, {rgba = r.shot.rgba, size = r.shot.size, png = r.png})
 	window := editor_window(app, r.editor)
 	if ok { app_announce(app, .Good, i18n.tr("Copied to the clipboard"), "", window) } else { app_announce(app, .Bad, i18n.tr("The picture cannot go to the clipboard"), "", window) }
@@ -2347,15 +2348,15 @@ editor_choices_keep :: proc(app: ^App, m: ^Edit_Model) {
 
 // The tool and the styles of `m` as editor.tool and editor.styles say them. Temp allocator.
 edit_choices_text :: proc(m: ^Edit_Model) -> (tool, styles: string) {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	for t in Edit_Tool {
 		s := m.styles[t]
-		if t != .Select { strings.allocator_builder_append_string(&b, ";") }
-		_ = fmt.printf_builder(&b, "%s %06x %g %g %08x %g %d %d %d %g %g %d %g %d %g %d",
-			fmt.value(EDIT_TOOL_NAMES[t]), fmt.value(s.color), fmt.value(s.width), fmt.value(s.shadow), fmt.value(s.fill_color), fmt.value(s.text_size),
-			fmt.value(int(s.text_look)), fmt.value(s.bold ? 1 : 0), fmt.value(int(s.step_format)), fmt.value(s.blur_radius), fmt.value(s.pixel_size), fmt.value(int(s.dash)), fmt.value(s.radius), fmt.value(int(s.heads)), fmt.value(s.zoom), fmt.value(int(s.lens)))
+		if t != .Select { strings.builder_write_string(&b, ";") }
+		_ = fmt.write(&b, "{} {:06x} {} {} {:08x} {} {} {} {} {} {} {} {} {} {} {}",
+			EDIT_TOOL_NAMES[t], s.color, s.width, s.shadow, s.fill_color, s.text_size,
+			int(s.text_look), s.bold ? 1 : 0, int(s.step_format), s.blur_radius, s.pixel_size, int(s.dash), s.radius, int(s.heads), s.zoom, int(s.lens))
 	}
-	return EDIT_TOOL_NAMES[m.tool], strings.allocator_builder_to_string(&b)
+	return EDIT_TOOL_NAMES[m.tool], strings.to_string(&b)
 }
 
 // `m` given the tool and the styles that editor.tool and editor.styles say; a part not read is left as it is.
@@ -2363,7 +2364,7 @@ edit_choices_read :: proc(m: ^Edit_Model, tool, styles: string) {
 	if t, ok := edit_tool_named(tool); ok { m.tool = t }
 	rest := styles
 	for part in strings.split_iterator(&rest, ";") {
-		f := strings.fields_alloc(context.temp_allocator, part)
+		f, _ := strings.fields(part, context.temp_allocator)
 		if len(f) != 16 { continue }
 		t, known := edit_tool_named(f[0])
 		color, c_ok := strconv.parse_u64(f[1], 16)

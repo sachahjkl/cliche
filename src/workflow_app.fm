@@ -12,8 +12,8 @@
 // starts a run of the workflow of its trigger. An Ask node's question is a notification with Yes and No; its answer is
 // an event of the anchor too (Questions, workflow_run.fm).
 
+#import "base:intrinsics"
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:log"
 #import "std:memory"
 #import "std:strings"
@@ -56,10 +56,10 @@ Files_Box :: struct {
 
 @(private = "file")
 files_box_release :: proc(b: ^Files_Box) {
-	if sync.atomic_sub(&b.refs, 1) > 1 { return }
-	for p in collections.array_alloc_slice(&b.chosen) { memory.allocator_free_string(context.allocator, p) }
-	collections.array_alloc_destroy(&b.chosen)
-	memory.allocator_free_ptr(context.allocator, b)
+	if intrinsics.atomic_sub(&b.refs, 1) > 1 { return }
+	for p in collections.to_slice(&b.chosen) { memory.free(p, context.allocator) }
+	collections.destroy(&b.chosen)
+	memory.free(b, context.allocator)
 }
 
 // The workflows of the app, from the start: the defaults until the file is read (a capture at once runs them).
@@ -69,13 +69,13 @@ workflows_start :: proc(app: ^App) {
 }
 
 workflows_stop :: proc(app: ^App) {
-	for run in collections.array_alloc_slice(&app.runs) {
+	for run in collections.to_slice(&app.runs) {
 		run_free(run)
-		memory.allocator_free_ptr(context.allocator, run)
+		memory.free(run, context.allocator)
 	}
-	collections.array_alloc_destroy(&app.runs)
+	collections.destroy(&app.runs)
 	workflows_free(&app.workflows)
-	memory.allocator_free_string(context.allocator, app.workflows_problem)
+	memory.free(app.workflows_problem, context.allocator)
 	d := &app.desk
 	questions_destroy(&d.questions)
 	// (a dialog still open hands its files to no one: the last of the two frees the box)
@@ -86,7 +86,7 @@ workflows_stop :: proc(app: ^App) {
 		files_box_release(d.files)
 		d.files = nil
 	}
-	memory.allocator_free_string(context.allocator, d.notice_open)
+	memory.free(d.notice_open, context.allocator)
 	d.notice_open = ""
 }
 
@@ -95,7 +95,7 @@ workflows_loaded :: proc(app: ^App, r: Result_Workflows) {
 	workflows_free(&app.workflows)
 	app.workflows = r.workflows
 	app.workflows.version += 1
-	memory.allocator_free_string(context.allocator, app.workflows_problem)
+	memory.free(app.workflows_problem, context.allocator)
 	app.workflows_problem = r.problem
 	app.workflows_loaded = true
 	workflow_view_reset(app)
@@ -118,7 +118,7 @@ workflows_changed :: proc(app: ^App, now: bool) {
 workflows_save :: proc(app: ^App) {
 	if !app.workflows_save_due { return }
 	app.workflows_save_due = false
-	worker_send(&app.worker, Job_Write{path = strings.clone_or_empty(context.allocator, workflows_file()), text = workflows_text(&app.workflows)})
+	worker_send(&app.worker, Job_Write{path = (strings.clone(workflows_file(), context.allocator) or_else ""), text = workflows_text(&app.workflows)})
 }
 
 // Whether an editor is opened ahead (app_prewarm): a screenshot's workflow opens one.
@@ -156,13 +156,13 @@ workflow_run_start_value :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, v: flowg
 	start := start
 	app.run_next_id += 1
 	start.id, start.workflow = app.run_next_id, wf.id
-	run := memory.allocator_new(context.allocator, Run)
+	run := (memory.new(Run, context.allocator) or_else nil)
 	run_start_value(run, wf.graph, v, start)
-	collections.array_alloc_append(&app.runs, run)
+	collections.append(&app.runs, run)
 	workflow_view_run_started(app, run)
 	// (the Capture node's thumbnail: its picture made smaller on the worker, as every other node's)
 	if workflow_view_wants(app, run) {
-		for n, i in collections.array_alloc_slice(&run.flow.graph.nodes) {
+		for n, i in collections.to_slice(&run.flow.graph.nodes) {
 			if Node_Kind(n.kind) != .Capture { continue }
 			if run.input.kind != PORT_IMAGE { break }   // (a file or a text has no thumbnail)
 			worker_send(&app.worker, Job_Thumbnail{run = run.flow.id, node = i, input = flowgraph.value_hold(run.input)})
@@ -174,7 +174,7 @@ workflow_run_start_value :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, v: flowg
 
 @(private = "file")
 workflow_run_find :: proc(app: ^App, id: u64) -> ^Run {
-	for run in collections.array_alloc_slice(&app.runs) { if run.flow.id == id { return run } }
+	for run in collections.to_slice(&app.runs) { if run.flow.id == id { return run } }
 	return nil
 }
 
@@ -226,13 +226,13 @@ workflow_defaults :: proc(app: ^App, n: ^flowgraph.Node) -> Node_Defaults {
 	d: Node_Defaults
 	#partial switch Node_Kind(n.kind) {
 	case .Save_File:
-		d.folder = strings.clone_or_empty(context.allocator, app.settings.folder)
-		d.pattern = strings.clone_or_empty(context.allocator, app.settings.name_pattern)
+		d.folder = (strings.clone(app.settings.folder, context.allocator) or_else "")
+		d.pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")
 	case .Upload:
-		d.uploader = strings.clone_or_empty(context.allocator, app.settings.uploader)
-		d.pattern = strings.clone_or_empty(context.allocator, app.settings.name_pattern)
+		d.uploader = (strings.clone(app.settings.uploader, context.allocator) or_else "")
+		d.pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")
 	case .Read_Text:
-		d.languages = strings.clone_or_empty(context.allocator, app.settings.ocr_languages)
+		d.languages = (strings.clone(app.settings.ocr_languages, context.allocator) or_else "")
 	}
 	return d
 }
@@ -300,7 +300,7 @@ workflow_history_note :: proc(app: ^App, run: ^Run, inputs: []flowgraph.Input) {
 // A thumbnail made on the worker for a node that is not run there (Capture): to the Workflows mode.
 workflow_thumbnail_result :: proc(app: ^App, r: Result_Thumbnail) {
 	if run := workflow_run_find(app, r.run); run != nil { workflow_view_thumbnail(app, run, r.node, r.thumbnail, r.thumbnail_size) }
-	memory.allocator_free_slice(context.allocator, r.thumbnail)
+	memory.free(r.thumbnail, context.allocator)
 }
 
 // A node's result from the worker: given to its run (gone meanwhile: freed), its thumbnail to the Workflows mode.
@@ -312,7 +312,7 @@ workflow_node_result :: proc(app: ^App, r: Result_Node) {
 		return
 	}
 	workflow_view_thumbnail(app, run, r.node, r.thumbnail, r.thumbnail_size)
-	memory.allocator_free_slice(context.allocator, r.thumbnail)
+	memory.free(r.thumbnail, context.allocator)
 	r.thumbnail = nil
 	if r.clipboard_png != nil {
 		// Copy image: its PNG made on the worker; the clipboard is the anchor's (it outlives every window)
@@ -320,14 +320,14 @@ workflow_node_result :: proc(app: ^App, r: Result_Node) {
 		if d != nil && platform.clipboard_set_image(app.anchor, {rgba = d.shot.rgba, size = d.shot.size, png = r.clipboard_png}) {
 			r.result.outputs[0] = flowgraph.value_hold(r.input)
 		} else {
-			r.result = {outcome = .Failed, message = strings.clone_or_empty(context.allocator, i18n.tr("the picture cannot go to the clipboard"))}
+			r.result = {outcome = .Failed, message = (strings.clone(i18n.tr("the picture cannot go to the clipboard"), context.allocator) or_else "")}
 		}
-		memory.allocator_free_slice(context.allocator, r.clipboard_png)
+		memory.free(r.clipboard_png, context.allocator)
 		r.clipboard_png = nil
 	}
 	flowgraph.run_finish(&run.flow, r.node, r.result)   // (its outputs are the run's now)
 	r.result.outputs = {}
-	memory.allocator_free_string(context.allocator, r.result.message)
+	memory.free(r.result.message, context.allocator)
 	flowgraph.value_release(&r.input)
 	workflow_pump(app, run)
 }
@@ -337,25 +337,25 @@ workflow_node_result :: proc(app: ^App, r: Result_Node) {
 workflow_run_end :: proc(app: ^App, run: ^Run) {
 	if !run.preview {
 		s := run_summary(run)
-		if s.failed { log.warning(fmt.printf_alloc(context.temp_allocator, "%s: %s", fmt.value(s.title), fmt.value(s.body))) }
+		if s.failed { log.warnf("{}: {}", s.title, s.body) }
 		if s.notify || s.failed {
 			app_announce(app, s.failed ? .Bad : .Good, s.title, s.body)
 			// (what its click opens, kept after the announce, which forgets the one before: each notification
 			// replaces the last, so the last one said is the one there)
 			d := &app.desk
-			d.notice_open, d.notice_url = strings.clone_or_empty(context.allocator, s.open), s.open_url
+			d.notice_open, d.notice_url = (strings.clone(s.open, context.allocator) or_else ""), s.open_url
 		}
 	}
 	questions_forget_run(&app.desk.questions, run.flow.id)
 	workflow_view_run_ended(app, run)
-	for r, i in collections.array_alloc_slice(&app.runs) {
+	for r, i in collections.to_slice(&app.runs) {
 		if r == run {
-			collections.array_alloc_ordered_remove(&app.runs, i)
+			collections.ordered_remove(&app.runs, i)
 			break
 		}
 	}
 	run_free(run)
-	memory.allocator_free_ptr(context.allocator, run)
+	memory.free(run, context.allocator)
 }
 
 // The preview of the Workflows mode: `wf` run on the newest picture of the history, with its effects off. The picture
@@ -365,7 +365,7 @@ workflow_preview :: proc(app: ^App, wf: ^flowgraph.Graph_Entry) -> bool {
 	for i := h.entries.count - 1; i >= 0; i -= 1 {
 		e := h.entries.data[i]
 		if e.path == "" || e.missing || !history_kind_picture(e.kind) { continue }
-		worker_send(&app.worker, Job_Picture_Load{path = strings.clone_or_empty(context.allocator, e.path), workflow = wf.id})
+		worker_send(&app.worker, Job_Picture_Load{path = (strings.clone(e.path, context.allocator) or_else ""), workflow = wf.id})
 		return true
 	}
 	return false
@@ -446,7 +446,7 @@ workflow_editor_closed :: proc(app: ^App, ask: Annotate_Ask) {
 // No workflow runs for this capture: said, so the user knows where to choose one.
 workflow_no_workflow :: proc(app: ^App) {
 	body := FLOW_ERROR_TEXT[.No_Workflow]
-	log.warning(body)
+	log.warn(body)
 	app_announce(app, .Warn, i18n.tr("Nothing ran"), i18n.tr(body))
 }
 
@@ -465,11 +465,11 @@ workflow_ask :: proc(app: ^App, run: ^Run, task: flowgraph.Task) {
 	actions := [2]platform.Notification_Action{{QUESTION_YES, i18n.tr("Yes")}, {QUESTION_NO, i18n.tr("No")}}
 	// (Critical: a server does not take it away by itself, and the run waits for the person)
 	n := platform.Notification{title = q, body = i18n.tr("Cliche waits for your answer."), actions = actions[:], urgency = .Critical}
-	shown := memory.allocator_new(context.allocator, Shown)
+	shown := (memory.new(Shown, context.allocator) or_else nil)
 	shown^ = {app, key}
 	sent := platform.notify_async(app.anchor, n, proc(user: rawptr, id: platform.Notification_Id, ok: bool) {
 		s := (^Shown)(user)
-		defer memory.allocator_free_ptr(context.allocator, s)
+		defer memory.free(s, context.allocator)
 		workflow_question_shown(s.app, s.key, id, ok)
 	}, shown)
 	if !sent {
@@ -523,7 +523,7 @@ workflow_anchor_event :: proc(app: ^App, e: platform.Event) -> bool {
 
 // Something else is said now: a click on it opens nothing of a run (app_announce calls it).
 workflow_notice_forget :: proc(app: ^App) {
-	memory.allocator_free_string(context.allocator, app.desk.notice_open)
+	memory.free(app.desk.notice_open, context.allocator)
 	app.desk.notice_open, app.desk.notice_url = "", false
 }
 
@@ -576,12 +576,12 @@ workflow_clipboard_answer :: proc(app: ^App, r: platform.Clipboard_Reply) {
 	#partial switch r.format {
 	case .Image:
 		j.image = clone_bytes(r.data)
-		j.mime = strings.clone_or_empty(context.allocator, r.mime)
+		j.mime = (strings.clone(r.mime, context.allocator) or_else "")
 	case .Files:
-		j.paths = memory.allocator_make_slice(context.allocator, string, len(r.files))
-		for p, i in r.files { j.paths[i] = strings.clone_or_empty(context.allocator, p) }
+		j.paths = (memory.make_slice(string, len(r.files), context.allocator) or_else nil)
+		for p, i in r.files { j.paths[i] = (strings.clone(p, context.allocator) or_else "") }
 	case .Text:
-		j.text = strings.clone_or_empty(context.allocator, r.text)
+		j.text = (strings.clone(r.text, context.allocator) or_else "")
 	}
 	worker_send(&app.worker, j)
 }
@@ -592,7 +592,7 @@ workflow_from_files :: proc(app: ^App) {
 	d := &app.desk
 	if workflows_for(&app.workflows, .Upload_File) == nil { workflow_no_workflow(app); return }
 	if d.files == nil {
-		d.files = memory.allocator_new(context.allocator, Files_Box)
+		d.files = (memory.new(Files_Box, context.allocator) or_else nil)
 		d.files^ = {refs = 1, app = app}
 	}
 	box := d.files
@@ -602,9 +602,9 @@ workflow_from_files :: proc(app: ^App) {
 	sync.mutex_unlock(&box.lock)
 	if busy { return }   // (one dialog at a time)
 	Pick :: struct { box: ^Files_Box, title: string }
-	pick := memory.allocator_new(context.allocator, Pick)
-	pick^ = {box, strings.clone_or_empty(context.allocator, i18n.tr("Files to upload"))}
-	sync.atomic_add(&box.refs, 1)
+	pick := (memory.new(Pick, context.allocator) or_else nil)
+	pick^ = {box, (strings.clone(i18n.tr("Files to upload"), context.allocator) or_else "")}
+	intrinsics.atomic_add(&box.refs, 1)
 	work :: proc(user: rawptr) {
 		pick := (^Pick)(user)
 		box := pick.box
@@ -612,18 +612,18 @@ workflow_from_files :: proc(app: ^App) {
 		sync.mutex_lock(&box.lock)
 		box.choosing = false
 		if !box.closed {
-			if r.status == .Chosen { for p in r.paths { collections.array_alloc_append(&box.chosen, strings.clone_or_empty(context.allocator, p)) } }
+			if r.status == .Chosen { for p in r.paths { collections.append(&box.chosen, (strings.clone(p, context.allocator) or_else "")) } }
 			app_wake(box.app)
 		}
 		sync.mutex_unlock(&box.lock)
 		platform.dialog_result_destroy(&r)
-		memory.allocator_free_string(context.allocator, pick.title)
-		memory.allocator_free_ptr(context.allocator, pick)
+		memory.free(pick.title, context.allocator)
+		memory.free(pick, context.allocator)
 		files_box_release(box)
 	}
 	if !tasks.add(ui.chores(), work, pick) {
-		memory.allocator_free_string(context.allocator, pick.title)
-		memory.allocator_free_ptr(context.allocator, pick)
+		memory.free(pick.title, context.allocator)
+		memory.free(pick, context.allocator)
 		sync.mutex_lock(&box.lock)
 		box.choosing = false
 		sync.mutex_unlock(&box.lock)
@@ -640,14 +640,14 @@ workflow_files_take :: proc(app: ^App) {
 		sync.mutex_unlock(&box.lock)
 		return
 	}
-	paths := memory.allocator_make_slice(context.allocator, string, box.chosen.count)
-	copy(paths, collections.array_alloc_slice(&box.chosen))   // (the strings move to the job)
-	collections.array_alloc_clear(&box.chosen)
+	paths := (memory.make_slice(string, box.chosen.count, context.allocator) or_else nil)
+	copy(paths, collections.to_slice(&box.chosen))   // (the strings move to the job)
+	collections.clear(&box.chosen)
 	sync.mutex_unlock(&box.lock)
 	wf := workflows_for(&app.workflows, .Upload_File)
 	if wf == nil {
-		for p in paths { memory.allocator_free_string(context.allocator, p) }
-		memory.allocator_free_slice(context.allocator, paths)
+		for p in paths { memory.free(p, context.allocator) }
+		memory.free(paths, context.allocator)
 		workflow_no_workflow(app)
 		return
 	}
@@ -683,7 +683,7 @@ workflow_pin :: proc(app: ^App, shot: Shot) -> bool {
 
 @(private = "file")
 clone_bytes :: proc(b: []u8) -> []u8 {
-	out := memory.allocator_make_slice(context.allocator, u8, len(b))
+	out := (memory.make_slice(u8, len(b), context.allocator) or_else nil)
 	copy(out, b)
 	return out
 }

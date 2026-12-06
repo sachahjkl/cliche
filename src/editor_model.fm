@@ -311,11 +311,11 @@ edit_model_init :: proc(m: ^Edit_Model, size: [2]int, scale: f32, measure: Edit_
 }
 
 edit_model_destroy :: proc(m: ^Edit_Model) {
-	if t, typing := m.mode.(Edit_Typing); typing { memory.allocator_free_string(context.allocator, t.before) }
+	if t, typing := m.mode.(Edit_Typing); typing { memory.free(t.before, context.allocator) }
 	m.mode = Edit_Idle{}
-	shapes_free(collections.array_alloc_slice(&m.doc.shapes))
-	collections.array_alloc_destroy(&m.doc.shapes)
-	collections.array_alloc_destroy(&m.doc.ops)
+	shapes_free(collections.to_slice(&m.doc.shapes))
+	collections.destroy(&m.doc.shapes)
+	collections.destroy(&m.doc.ops)
 	undo.destroy(&m.doc.history, snapshot_free)
 	if m.doc.has_pending { snapshot_free(&m.doc.pending) }
 	m.doc = {}
@@ -437,16 +437,16 @@ shape_clone :: proc(s: Edit_Shape) -> Edit_Shape {
 	out.points = {}
 	if s.points.count > 0 {
 		s_pts := s.points
-		collections.array_alloc_append_slice(&out.points, collections.array_alloc_slice(&s_pts))
+		collections.append_slice(&out.points, collections.to_slice(&s_pts))
 	}
-	out.text = strings.clone_or_empty(context.allocator, s.text)
+	out.text = (strings.clone(s.text, context.allocator) or_else "")
 	return out
 }
 
 @(private = "file")
 shape_free :: proc(s: ^Edit_Shape) {
-	collections.array_alloc_destroy(&s.points)
-	memory.allocator_free_string(context.allocator, s.text)
+	collections.destroy(&s.points)
+	memory.free(s.text, context.allocator)
 	s.points, s.text = {}, ""
 }
 
@@ -459,7 +459,7 @@ shapes_equal :: proc(x, y: []Edit_Shape) -> bool {
 	for i in 0 ..< len(x) {
 		p, q := x[i], y[i]
 		if p.kind != q.kind || p.a != q.a || p.b != q.b || p.c != q.c || p.number != q.number || p.image != q.image || p.sample != q.sample || p.style != q.style || p.text != q.text { return false }
-		if !slice.equal(collections.array_alloc_slice(&p.points), collections.array_alloc_slice(&q.points)) { return false }
+		if !slice.equal(collections.to_slice(&p.points), collections.to_slice(&q.points)) { return false }
 	}
 	return true
 }
@@ -474,7 +474,7 @@ edit_shape_box :: proc(doc: ^Edit_Doc, s: ^Edit_Shape) -> Edit_Box {
 	#partial switch s.kind {
 	case .Pen:
 		if s.points.count == 0 { return {s.a, s.a} }
-		pts := collections.array_alloc_slice(&s.points)
+		pts := collections.to_slice(&s.points)
 		r := Edit_Box{pts[0], pts[0]}
 		for p in pts[1:] { r = {{min(r.min.x, p.x), min(r.min.y, p.y)}, {max(r.max.x, p.x), max(r.max.y, p.y)}} }
 		return r
@@ -524,7 +524,7 @@ edit_blur_px :: proc(doc: ^Edit_Doc, style: Edit_Style) -> int { return max(int(
 // The number the next step takes: one past the highest (a step deleted last is given again), and the start at least.
 edit_step_next :: proc(doc: ^Edit_Doc) -> int {
 	n := 0
-	for s in collections.array_alloc_slice(&doc.shapes) { if s.kind == .Step { n = max(n, s.number) } }
+	for s in collections.to_slice(&doc.shapes) { if s.kind == .Step { n = max(n, s.number) } }
 	return max(n + 1, doc.step_start)
 }
 
@@ -532,7 +532,7 @@ edit_step_next :: proc(doc: ^Edit_Doc) -> int {
 // or less; past 3999 in Roman) is written in digits.
 edit_step_label :: proc(buf: []u8, n: int, format: Edit_Step_Format) -> string {
 	if n <= 0 || format == .Number || (format == .Roman && n > 3999) {
-		text, _ := strconv.format_int(buf, i64(n), 10)
+		text, _ := strconv.format_int(buf, n, 10)
 		return text
 	}
 	i := len(buf)
@@ -614,7 +614,7 @@ edit_shape_hit :: proc(doc: ^Edit_Doc, s: ^Edit_Shape, p: Edit_Vec, tolerance: f
 	case .Arrow, .Line:
 		return segment_distance(p, s.a, s.b) <= half
 	case .Pen:
-		pts := collections.array_alloc_slice(&s.points)
+		pts := collections.to_slice(&s.points)
 		if len(pts) == 1 { return length(p - pts[0]) <= half }
 		for i in 1 ..< len(pts) { if segment_distance(p, pts[i - 1], pts[i]) <= half { return true } }
 		return false
@@ -634,7 +634,7 @@ edit_shape_hit :: proc(doc: ^Edit_Doc, s: ^Edit_Shape, p: Edit_Vec, tolerance: f
 
 // The topmost shape under `p` (picture pixels), or -1.
 edit_hit :: proc(doc: ^Edit_Doc, p: Edit_Vec, tolerance: f32) -> int {
-	#reverse for &s, i in collections.array_alloc_slice(&doc.shapes) { if edit_shape_hit(doc, &s, p, tolerance) { return i } }
+	#reverse for &s, i in collections.to_slice(&doc.shapes) { if edit_shape_hit(doc, &s, p, tolerance) { return i } }
 	return -1
 }
 
@@ -689,7 +689,7 @@ shape_translate :: proc(s: ^Edit_Shape, d: Edit_Vec) {
 	s.a += d
 	s.b += d
 	s.c += d
-	for &p in collections.array_alloc_slice(&s.points) { p += d }
+	for &p in collections.to_slice(&s.points) { p += d }
 }
 
 // The shape as it was (`a`, `b`, `c`) with `handle` moved by `d`. Shift keeps a line or an arrow straight or diagonal.
@@ -737,7 +737,7 @@ shape_scale :: proc(doc: ^Edit_Doc, s: ^Edit_Shape, was: ^Edit_Shape, d: Edit_Ve
 		if s.kind != .Step { text_measure(doc, s) }
 	case .Pen:
 		f = max(f, EDIT_SCALE_MIN)
-		for p, i in collections.array_alloc_slice(&was.points) { if i < s.points.count { s.points.data[i] = anchor + (p - anchor) * f } }
+		for p, i in collections.to_slice(&was.points) { if i < s.points.count { s.points.data[i] = anchor + (p - anchor) * f } }
 		s.a, s.b = anchor + (was.a - anchor) * f, anchor + (was.b - anchor) * f
 	case .Cursor:
 		f = max(f, EDIT_SCALE_MIN)
@@ -766,7 +766,7 @@ eraser_sample :: proc(doc: ^Edit_Doc, s: ^Edit_Shape) {
 // Only shape `i` picked (and shown in the bar); -1: none.
 @(private = "file")
 select_only :: proc(doc: ^Edit_Doc, i: int) {
-	for &s in collections.array_alloc_slice(&doc.shapes) { s.picked = false }
+	for &s in collections.to_slice(&doc.shapes) { s.picked = false }
 	doc.selected = -1
 	if i >= 0 && i < doc.shapes.count {
 		doc.shapes.data[i].picked = true
@@ -781,7 +781,7 @@ select_only :: proc(doc: ^Edit_Doc, i: int) {
 picks_update :: proc(doc: ^Edit_Doc) {
 	doc.picked_count, doc.picked_kinds = 0, {}
 	last := -1
-	for s, i in collections.array_alloc_slice(&doc.shapes) {
+	for s, i in collections.to_slice(&doc.shapes) {
 		if !s.picked { continue }
 		doc.picked_count += 1
 		doc.picked_kinds += {s.kind}
@@ -883,7 +883,7 @@ shape_through :: proc(s: ^Edit_Shape, op: Edit_Op, size: Edit_Vec) {
 		}
 	}
 	s.a, s.b, s.c = f(op, size, s.a), f(op, size, s.b), f(op, size, s.c)
-	for &p in collections.array_alloc_slice(&s.points) { p = f(op, size, p) }
+	for &p in collections.to_slice(&s.points) { p = f(op, size, p) }
 	#partial switch s.kind {
 	case .Rectangle, .Ellipse, .Highlighter, .Pixelate, .Blur, .Eraser, .Magnify, .Balloon, .Image, .Cursor:
 		r := edit_box_of(s.a, s.b)
@@ -903,7 +903,7 @@ edit_picture_change :: proc(m: ^Edit_Model, op: Edit_Op) -> bool {
 	before := doc.size
 	doc.size = edit_op_size(o, before)
 	if o.kind == .Resize { doc.scale *= math.sqrt(doc.size.x / before.x * doc.size.y / before.y) }
-	for &s in collections.array_alloc_slice(&doc.shapes) {
+	for &s in collections.to_slice(&doc.shapes) {
 		shape_through(&s, o, before)
 		if s.kind == .Text || s.kind == .Sticker { text_measure(doc, &s) }
 	}
@@ -914,7 +914,7 @@ edit_picture_change :: proc(m: ^Edit_Model, op: Edit_Op) -> bool {
 		doc.crop, doc.has_crop = r, size.x >= 1 && size.y >= 1
 		if !doc.has_crop { doc.crop = {} }
 	}
-	collections.array_alloc_append(&doc.ops, o)
+	collections.append(&doc.ops, o)
 	change_end(doc)
 	return true
 }
@@ -948,35 +948,35 @@ edit_selecting_shown :: proc(m: ^Edit_Model) -> (box: Edit_Box, ok: bool) {
 @(private = "file")
 snapshot_take :: proc(doc: ^Edit_Doc) -> Edit_Snapshot {
 	out := Edit_Snapshot{
-		shapes = memory.allocator_make_slice(context.allocator, Edit_Shape, doc.shapes.count),
+		shapes = (memory.make_slice(Edit_Shape, doc.shapes.count, context.allocator) or_else nil),
 		crop = doc.crop,
 		has_crop = doc.has_crop,
-		ops = slice.clone_or_nil(context.allocator, collections.array_alloc_slice(&doc.ops)),
+		ops = (slice.clone(collections.to_slice(&doc.ops), context.allocator) or_else nil),
 		size = doc.size,
 		scale = doc.scale,
 	}
-	for s, i in collections.array_alloc_slice(&doc.shapes) { out.shapes[i] = shape_clone(s) }
+	for s, i in collections.to_slice(&doc.shapes) { out.shapes[i] = shape_clone(s) }
 	return out
 }
 
 @(private = "file")
 snapshot_free :: proc(s: ^Edit_Snapshot) {
 	shapes_free(s.shapes)
-	memory.allocator_free_slice(context.allocator, s.shapes)
-	memory.allocator_free_slice(context.allocator, s.ops)
+	memory.free(s.shapes, context.allocator)
+	memory.free(s.ops, context.allocator)
 	s^ = {}
 }
 
 // The document becomes `s` (taken: its shapes are the document's now). Nothing is selected.
 @(private = "file")
 snapshot_restore :: proc(doc: ^Edit_Doc, s: Edit_Snapshot) {
-	shapes_free(collections.array_alloc_slice(&doc.shapes))
-	collections.array_alloc_clear(&doc.shapes)
-	collections.array_alloc_append_slice(&doc.shapes, s.shapes)
-	memory.allocator_free_slice(context.allocator, s.shapes)
-	collections.array_alloc_clear(&doc.ops)
-	collections.array_alloc_append_slice(&doc.ops, s.ops)
-	memory.allocator_free_slice(context.allocator, s.ops)
+	shapes_free(collections.to_slice(&doc.shapes))
+	collections.clear(&doc.shapes)
+	collections.append_slice(&doc.shapes, s.shapes)
+	memory.free(s.shapes, context.allocator)
+	collections.clear(&doc.ops)
+	collections.append_slice(&doc.ops, s.ops)
+	memory.free(s.ops, context.allocator)
 	doc.crop, doc.has_crop = s.crop, s.has_crop
 	doc.size, doc.scale = s.size, s.scale
 	select_only(doc, -1)
@@ -998,7 +998,7 @@ change_end :: proc(doc: ^Edit_Doc) {
 	doc.has_pending = false
 	p := doc.pending
 	doc.pending = {}
-	if shapes_equal(p.shapes, collections.array_alloc_slice(&doc.shapes)) && p.crop == doc.crop && p.has_crop == doc.has_crop && slice.equal(p.ops, collections.array_alloc_slice(&doc.ops)) {
+	if shapes_equal(p.shapes, collections.to_slice(&doc.shapes)) && p.crop == doc.crop && p.has_crop == doc.has_crop && slice.equal(p.ops, collections.to_slice(&doc.ops)) {
 		snapshot_free(&p)
 		return
 	}
@@ -1044,7 +1044,7 @@ edit_selected_shape :: proc(m: ^Edit_Model) -> ^Edit_Shape {
 // Adds a shape (taken: its points and text are the document's now) on top, alone selected; one undo step.
 edit_add :: proc(m: ^Edit_Model, s: Edit_Shape) -> int {
 	change_begin(&m.doc)
-	collections.array_alloc_append(&m.doc.shapes, s)
+	collections.append(&m.doc.shapes, s)
 	i := m.doc.shapes.count - 1
 	text_measure(&m.doc, &m.doc.shapes.data[i])
 	eraser_sample(&m.doc, &m.doc.shapes.data[i])
@@ -1057,10 +1057,10 @@ edit_add :: proc(m: ^Edit_Model, s: Edit_Shape) -> int {
 edit_delete :: proc(m: ^Edit_Model) -> bool {
 	if !edit_idle(m) || !edit_has_selection(m) { return false }
 	change_begin(&m.doc)
-	#reverse for &s, i in collections.array_alloc_slice(&m.doc.shapes) {
+	#reverse for &s, i in collections.to_slice(&m.doc.shapes) {
 		if !s.picked { continue }
 		shape_free(&s)
-		collections.array_alloc_ordered_remove(&m.doc.shapes, i)
+		collections.ordered_remove(&m.doc.shapes, i)
 	}
 	m.doc.selected = -1
 	change_end(&m.doc)
@@ -1071,8 +1071,8 @@ edit_delete :: proc(m: ^Edit_Model) -> bool {
 edit_delete_all :: proc(m: ^Edit_Model) -> bool {
 	if !edit_idle(m) || m.doc.shapes.count == 0 { return false }
 	change_begin(&m.doc)
-	shapes_free(collections.array_alloc_slice(&m.doc.shapes))
-	collections.array_alloc_clear(&m.doc.shapes)
+	shapes_free(collections.to_slice(&m.doc.shapes))
+	collections.clear(&m.doc.shapes)
 	m.doc.selected = -1
 	change_end(&m.doc)
 	return true
@@ -1086,9 +1086,9 @@ Edit_Order :: enum u8 { Front, Back, Forward, Backward }
 @(private = "file")
 order_plan :: proc(m: ^Edit_Model, o: Edit_Order) -> (order: []int, changed: bool) {
 	if !edit_idle(m) || !edit_has_selection(m) { return }
-	shapes := collections.array_alloc_slice(&m.doc.shapes)
+	shapes := collections.to_slice(&m.doc.shapes)
 	n := len(shapes)
-	order = memory.allocator_make_slice(context.temp_allocator, int, n)
+	order = (memory.make_slice(int, n, context.temp_allocator) or_else nil)
 	switch o {
 	case .Front, .Back:
 		j := 0
@@ -1122,7 +1122,7 @@ edit_order :: proc(m: ^Edit_Model, o: Edit_Order) -> bool {
 	order, ok := order_plan(m, o)
 	if !ok { return false }
 	change_begin(&m.doc)
-	was := slice.clone_or_nil(context.temp_allocator, collections.array_alloc_slice(&m.doc.shapes))
+	was := (slice.clone(collections.to_slice(&m.doc.shapes), context.temp_allocator) or_else nil)
 	shown := m.doc.selected
 	for v, i in order {
 		m.doc.shapes.data[i] = was[v]
@@ -1147,7 +1147,7 @@ edit_duplicate :: proc(m: ^Edit_Model) -> bool {
 		if c.kind == .Step { c.number = edit_step_next(doc) }
 		doc.shapes.data[i].picked = false
 		if i == doc.selected { shown = doc.shapes.count }
-		collections.array_alloc_append(&doc.shapes, c)
+		collections.append(&doc.shapes, c)
 	}
 	doc.selected = shown
 	change_end(doc)
@@ -1158,7 +1158,7 @@ edit_duplicate :: proc(m: ^Edit_Model) -> bool {
 edit_nudge :: proc(m: ^Edit_Model, d: Edit_Vec) -> bool {
 	if !edit_idle(m) || !edit_has_selection(m) { return false }
 	change_begin(&m.doc)
-	for &s in collections.array_alloc_slice(&m.doc.shapes) {
+	for &s in collections.to_slice(&m.doc.shapes) {
 		if !s.picked { continue }
 		shape_translate(&s, d)
 		eraser_sample(&m.doc, &s)
@@ -1176,7 +1176,7 @@ edit_deselect :: proc(m: ^Edit_Model) -> bool {
 // Every shape selected (Ctrl+A).
 edit_select_all :: proc(m: ^Edit_Model) -> bool {
 	if !edit_idle(m) || m.doc.shapes.count == 0 { return false }
-	for &s in collections.array_alloc_slice(&m.doc.shapes) { s.picked = true }
+	for &s in collections.to_slice(&m.doc.shapes) { s.picked = true }
 	picks_update(&m.doc)
 	return true
 }
@@ -1185,11 +1185,11 @@ edit_select_all :: proc(m: ^Edit_Model) -> bool {
 // undo step. Its line ends become "\n"; an empty text is no text.
 edit_paste_text :: proc(m: ^Edit_Model, text: string, at: Edit_Vec) -> bool {
 	if !edit_idle(m) { return false }
-	t, _ := strings.replace_all(context.temp_allocator, text, "\r\n", "\n")
-	t, _ = strings.replace_all(context.temp_allocator, t, "\r", "\n")
+	t, _ := strings.replace_all(text, "\r\n", "\n", context.temp_allocator)
+	t, _ = strings.replace_all(t, "\r", "\n", context.temp_allocator)
 	t = strings.trim_right(t, "\n")
 	if strings.trim_space(t) == "" { return false }
-	edit_add(m, {kind = .Text, a = picture_clamp(&m.doc, at), text = strings.clone_or_empty(context.allocator, t), style = m.styles[.Text]})
+	edit_add(m, {kind = .Text, a = picture_clamp(&m.doc, at), text = (strings.clone(t, context.allocator) or_else ""), style = m.styles[.Text]})
 	return true
 }
 
@@ -1217,7 +1217,7 @@ edit_add_cursor :: proc(m: ^Edit_Model, at: Edit_Vec) -> bool {
 // An emoji (not kept) centred on `at` (picture pixels), at the Select tool's text size; one undo step.
 edit_add_sticker :: proc(m: ^Edit_Model, emoji: string, at: Edit_Vec) -> bool {
 	if !edit_idle(m) || emoji == "" { return false }
-	s := Edit_Shape{kind = .Sticker, a = picture_clamp(&m.doc, at), text = strings.clone_or_empty(context.allocator, emoji), style = m.styles[.Select]}
+	s := Edit_Shape{kind = .Sticker, a = picture_clamp(&m.doc, at), text = (strings.clone(emoji, context.allocator) or_else ""), style = m.styles[.Select]}
 	text_measure(&m.doc, &s)
 	shape_translate(&s, (s.a - s.b) * 0.5)
 	edit_add(m, s)
@@ -1321,7 +1321,7 @@ edit_style_set :: proc(m: ^Edit_Model, style: Edit_Style) -> bool {
 		field := run_field(was, style)
 		run := field != .None && m.run_field == field && m.run_shape == m.doc.selected + 1 && m.run_undo == m.doc.history.undo.count && !undo.can_redo(&m.doc.history)
 		if !run { change_begin(&m.doc) }
-		for &x in collections.array_alloc_slice(&m.doc.shapes) {
+		for &x in collections.to_slice(&m.doc.shapes) {
 			if !x.picked { continue }
 			x.style = style_merge(x.style, was, style)
 			text_measure(&m.doc, &x)
@@ -1440,7 +1440,7 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 			case .Rectangle, .Ellipse, .Arrow, .Line, .Highlighter, .Pixelate, .Blur, .Eraser, .Magnify, .Balloon:
 				if small {
 					shape_free(sh)
-					collections.array_alloc_ordered_remove(&doc.shapes, s.index)
+					collections.ordered_remove(&doc.shapes, s.index)
 					select_only(doc, -1)
 					change_end(doc)
 					m.mode = Edit_Idle{}
@@ -1450,7 +1450,7 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 			eraser_sample(doc, sh)
 			if sh.kind == .Balloon {
 				// (its words next, in the same undo step: the step began with the drawing)
-				m.mode = Edit_Typing{index = s.index, before = strings.clone_or_empty(context.allocator, sh.text), fresh = true}
+				m.mode = Edit_Typing{index = s.index, before = (strings.clone(sh.text, context.allocator) or_else ""), fresh = true}
 				m.typing += 1
 				return true
 			}
@@ -1469,7 +1469,7 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 			if v.button != .Left { return false }
 			p := edit_to_picture(m.view, v.at)
 			picked_translate(doc, p - s.last)
-			for &x in collections.array_alloc_slice(&doc.shapes) { if x.picked { eraser_sample(doc, &x) } }
+			for &x in collections.to_slice(&doc.shapes) { if x.picked { eraser_sample(doc, &x) } }
 			change_end(doc)
 			m.mode = Edit_Idle{}
 			return true
@@ -1543,7 +1543,7 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 			size := edit_box_size(box) * m.view.zoom
 			if max(size.x, size.y) >= EDIT_SMALL_PX {
 				// (what it touches, as a press takes a shape near its stroke)
-				for &x, i in collections.array_alloc_slice(&doc.shapes) {
+				for &x, i in collections.to_slice(&doc.shapes) {
 					if !edit_box_touches(box, edit_shape_box(doc, &x)) { continue }
 					x.picked = true
 					doc.selected = i
@@ -1558,8 +1558,8 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 		case Edit_Typed:
 			sh := &doc.shapes.data[s.index]
 			if sh.text == v.text { return false }
-			memory.allocator_free_string(context.allocator, sh.text)
-			sh.text = strings.clone_or_empty(context.allocator, v.text)
+			memory.free(sh.text, context.allocator)
+			sh.text = (strings.clone(v.text, context.allocator) or_else "")
 			text_measure(doc, sh)
 			return true
 		case Edit_Type_End:
@@ -1578,7 +1578,7 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 
 @(private = "file")
 picked_translate :: proc(doc: ^Edit_Doc, d: Edit_Vec) {
-	for &x in collections.array_alloc_slice(&doc.shapes) { if x.picked { shape_translate(&x, d) } }
+	for &x in collections.to_slice(&doc.shapes) { if x.picked { shape_translate(&x, d) } }
 }
 
 @(private = "file")
@@ -1660,10 +1660,10 @@ idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 	change_begin(doc)
 	sh := Edit_Shape{kind = kind, a = p, b = p, c = p, style = m.styles[m.tool]}
 	#partial switch kind {
-	case .Pen:  collections.array_alloc_append(&sh.points, p)
+	case .Pen:  collections.append(&sh.points, p)
 	case .Step: sh.number = edit_step_next(doc)
 	}
-	collections.array_alloc_append(&doc.shapes, sh)
+	collections.append(&doc.shapes, sh)
 	i := doc.shapes.count - 1
 	select_only(doc, i)
 	if kind == .Text {
@@ -1689,7 +1689,7 @@ drawing_follow :: proc(m: ^Edit_Model, s: Edit_Drawing, p: Edit_Vec, shift: bool
 	case .Pen:
 		// (a point only where the pointer went far enough: a held mouse adds none)
 		last := sh.points.data[sh.points.count - 1]
-		if length(p - last) * m.view.zoom >= 1 { collections.array_alloc_append(&sh.points, p) }
+		if length(p - last) * m.view.zoom >= 1 { collections.append(&sh.points, p) }
 		sh.b = p
 	case .Step:
 		sh.a, sh.b = p, p
@@ -1743,7 +1743,7 @@ typing_start :: proc(m: ^Edit_Model, index: int, fresh: bool) {
 	// (a new text was added inside a change already begun; an old one begins its change here)
 	if !fresh { change_begin(&m.doc) }
 	select_only(&m.doc, index)
-	m.mode = Edit_Typing{index = index, before = strings.clone_or_empty(context.allocator, m.doc.shapes.data[index].text), fresh = fresh}
+	m.mode = Edit_Typing{index = index, before = (strings.clone(m.doc.shapes.data[index].text, context.allocator) or_else ""), fresh = fresh}
 	m.typing += 1
 }
 
@@ -1752,19 +1752,19 @@ typing_end :: proc(m: ^Edit_Model, s: Edit_Typing, keep: bool) {
 	doc := &m.doc
 	sh := &doc.shapes.data[s.index]
 	if !keep {
-		memory.allocator_free_string(context.allocator, sh.text)
-		sh.text = strings.clone_or_empty(context.allocator, s.before)
+		memory.free(sh.text, context.allocator)
+		sh.text = (strings.clone(s.before, context.allocator) or_else "")
 		text_measure(doc, sh)
 	}
 	// (a text left empty, or only blanks, is no text; a balloon stays: its box says something by itself)
 	if sh.kind == .Text && strings.trim_space(sh.text) == "" {
 		shape_free(sh)
-		collections.array_alloc_ordered_remove(&doc.shapes, s.index)
+		collections.ordered_remove(&doc.shapes, s.index)
 		select_only(doc, -1)
 	} else {
 		select_only(doc, s.index)
 	}
-	memory.allocator_free_string(context.allocator, s.before)
+	memory.free(s.before, context.allocator)
 	change_end(doc)
 	m.mode = Edit_Idle{}
 }

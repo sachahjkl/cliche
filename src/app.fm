@@ -139,8 +139,8 @@ App :: struct {
 // False: no window can be opened here, nothing ran.
 app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> bool {
 	heap := os.heap_allocator()
-	app := memory.allocator_new(heap, App)
-	defer memory.allocator_free(heap, app)
+	app := (memory.new(App, heap) or_else nil)
+	defer memory.free(app, heap)
 	app.inbox.allocator = heap
 	app.wakes.allocator = heap
 	app.editors.allocator = heap
@@ -227,7 +227,7 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	workflows_save(app)   // (a change still waiting for the end of its gesture)
 	worker_stop(&app.worker)   // (before the desktop goes: a cut may be reading it)
 	workflows_stop(app)   // (after the worker: its jobs held the runs' pictures)
-	if !config.user_writer_stop(&app.prefs_writer, &app.prefs) { log.error(fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(prefs_file()))) }
+	if !config.user_writer_stop(&app.prefs_writer, &app.prefs) { log.errorf("{} cannot be written", prefs_file()) }
 	if app.has_desktop { desktop_free(&app.desktop) }
 	app_windows_close(app)
 	// (the instance is let go above: the installed copy the install's dialog opened is the running cliche now)
@@ -251,18 +251,18 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 @(private = "file")
 app_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
-	for item in collections.array_alloc_slice(&app.inbox) { memory.allocator_free_string(heap, item.token) }
-	collections.array_alloc_destroy(&app.inbox)
-	memory.allocator_free_string(context.allocator, app.token)
-	for k in app.shortcuts_bound { memory.allocator_free_string(context.allocator, k) }
-	for k in app.tray_keys { memory.allocator_free_string(context.allocator, k) }
-	memory.allocator_free_string(context.allocator, app.tray_edit_keys)
+	for item in collections.to_slice(&app.inbox) { memory.free(item.token, heap) }
+	collections.destroy(&app.inbox)
+	memory.free(app.token, context.allocator)
+	for k in app.shortcuts_bound { memory.free(k, context.allocator) }
+	for k in app.tray_keys { memory.free(k, context.allocator) }
+	memory.free(app.tray_edit_keys, context.allocator)
 	uploaders_result_free(&app.uploaders)
-	memory.allocator_free_string(context.allocator, app.default_folder)
+	memory.free(app.default_folder, context.allocator)
 	settings_free(&app.settings)
 	ui.keymap_destroy(&app.keymap)
 	config.prefs_destroy(&app.prefs)
-	collections.array_alloc_destroy(&app.wakes)
+	collections.destroy(&app.wakes)
 }
 
 // Every table's ids, before any window reads a key: a person's key on an id not known yet would take no chord, and the
@@ -286,13 +286,13 @@ app_prewarm :: proc(app: ^App) {
 // The shown windows' frames, else the anchor: what ends the wait is a wake of any window (app_wake), input, the tray.
 @(private = "file")
 app_wait :: proc(app: ^App) {
-	shown := collections.array_alloc_make(context.temp_allocator, ^host.Host, 4)
-	for w in collections.array_alloc_slice(&app.overlay.windows) { if w.visible { collections.array_alloc_append(&shown, &w.host) } }
-	if app.history_window.visible { collections.array_alloc_append(&shown, &app.history_window.host) }
-	for ed in collections.array_alloc_slice(&app.editors) { if ed.visible { collections.array_alloc_append(&shown, &ed.host) } }
-	if app.record_overlay.visible { collections.array_alloc_append(&shown, &app.record_overlay.host) }
+	shown := collections.array_make(^host.Host, 4, context.temp_allocator)
+	for w in collections.to_slice(&app.overlay.windows) { if w.visible { collections.append(&shown, &w.host) } }
+	if app.history_window.visible { collections.append(&shown, &app.history_window.host) }
+	for ed in collections.to_slice(&app.editors) { if ed.visible { collections.append(&shown, &ed.host) } }
+	if app.record_overlay.visible { collections.append(&shown, &app.record_overlay.host) }
 	pins_shown(app, &shown)
-	if shown.count > 0 { host.hosts_wait(collections.array_alloc_slice(&shown)) } else { platform.wait_event(app.anchor, 0) }
+	if shown.count > 0 { host.hosts_wait(collections.to_slice(&shown)) } else { platform.wait_event(app.anchor, 0) }
 }
 
 // A frame of each shown window, then what it decided. A close the system asked for is each window's close_asked: each of
@@ -301,7 +301,7 @@ app_wait :: proc(app: ^App) {
 app_frames :: proc(app: ^App) {
 	if app.overlay.visible {
 		overlay_prepare(app)
-		for w in collections.array_alloc_slice(&app.overlay.windows) { if w.visible { host.host_frame(&w.host) } }
+		for w in collections.to_slice(&app.overlay.windows) { if w.visible { host.host_frame(&w.host) } }
 		overlay_after_frame(app)
 	}
 	if app.history_window.visible {
@@ -329,7 +329,7 @@ app_frames :: proc(app: ^App) {
 app_windows_close :: proc(app: ^App) {
 	// (no other thread wakes a window about to go; the anchor goes after them)
 	sync.mutex_lock(&app.wake_lock)
-	collections.array_alloc_clear(&app.wakes)
+	collections.clear(&app.wakes)
 	sync.mutex_unlock(&app.wake_lock)
 	overlay_destroy(app)
 	// (the install's thread waited for while the main window's State is there)
@@ -341,21 +341,21 @@ app_windows_close :: proc(app: ^App) {
 	// (textures go while the renderer is there: before any host closes; the pins are never the renderer's own window)
 	pins_close_all(app)
 	history_window_free(app)
-	for ed in collections.array_alloc_slice(&app.editors) { editor_destroy(ed) }
-	hosts := collections.array_alloc_make(context.temp_allocator, ^host.Host, 2 + app.overlay.windows.count + app.editors.count)
-	for w in collections.array_alloc_slice(&app.overlay.windows) { collections.array_alloc_append(&hosts, &w.host) }
-	if app.history_window.opened { collections.array_alloc_append(&hosts, &app.history_window.host) }
-	for ed in collections.array_alloc_slice(&app.editors) { collections.array_alloc_append(&hosts, &ed.host) }
-	if app.record_overlay.opened { collections.array_alloc_append(&hosts, &app.record_overlay.host) }
-	for h in collections.array_alloc_slice(&hosts) { if app.shared.main != h { app_host_close(app, h) } }
-	for h in collections.array_alloc_slice(&hosts) { if app.shared.main == h { app_host_close(app, h) } }
+	for ed in collections.to_slice(&app.editors) { editor_destroy(ed) }
+	hosts := collections.array_make(^host.Host, 2 + app.overlay.windows.count + app.editors.count, context.temp_allocator)
+	for w in collections.to_slice(&app.overlay.windows) { collections.append(&hosts, &w.host) }
+	if app.history_window.opened { collections.append(&hosts, &app.history_window.host) }
+	for ed in collections.to_slice(&app.editors) { collections.append(&hosts, &ed.host) }
+	if app.record_overlay.opened { collections.append(&hosts, &app.record_overlay.host) }
+	for h in collections.to_slice(&hosts) { if app.shared.main != h { app_host_close(app, h) } }
+	for h in collections.to_slice(&hosts) { if app.shared.main == h { app_host_close(app, h) } }
 	overlay_free(app)
-	for ed in collections.array_alloc_slice(&app.editors) {
+	for ed in collections.to_slice(&app.editors) {
 		editor_free(ed)
-		memory.allocator_free(context.allocator, ed)
+		memory.free(ed, context.allocator)
 	}
-	collections.array_alloc_destroy(&app.editors)
-	collections.array_alloc_destroy(&app.standards)
+	collections.destroy(&app.editors)
+	collections.destroy(&app.standards)
 }
 
 // A window opened: the toolkit's standard settings apply to its interface now, then each one again as it changes
@@ -365,18 +365,18 @@ app_standard_follow :: proc(app: ^App, h: ^host.Host) {
 	// (the title bar and the About modal draw it; three sizes cover the em sizes the settings allow)
 	logos := [3][]u8{ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png}
 	ui.set_logo(&h.state, logos[:])
-	w := memory.allocator_new(context.allocator, prefs_page.Standard_Watch)
+	w := (memory.new(prefs_page.Standard_Watch, context.allocator) or_else nil)
 	prefs_page.standard_watch(w, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
-	collections.array_alloc_append(&app.standards, w)
+	collections.append(&app.standards, w)
 }
 
 // A window about to close: its watch ends first (a change would reach a state that is gone), then the window.
 app_host_close :: proc(app: ^App, h: ^host.Host) {
-	for w, i in collections.array_alloc_slice(&app.standards) {
+	for w, i in collections.to_slice(&app.standards) {
 		if w.s != &h.state { continue }
 		prefs_page.standard_unwatch(w)
-		memory.allocator_free(context.allocator, w)
-		collections.array_alloc_unordered_remove(&app.standards, i)
+		memory.free(w, context.allocator)
+		collections.unordered_remove(&app.standards, i)
 		break
 	}
 	host.host_close(h)
@@ -429,22 +429,22 @@ app_wake :: proc(user: rawptr) {
 	app := (^App)(user)
 	sync.mutex_lock(&app.wake_lock)
 	defer sync.mutex_unlock(&app.wake_lock)
-	for w in collections.array_alloc_slice(&app.wakes) { platform.wake(w) }
+	for w in collections.to_slice(&app.wakes) { platform.wake(w) }
 }
 
 // A window opened: other threads wake it from now on.
 app_wake_add :: proc(app: ^App, w: ^platform.Window) {
 	sync.mutex_lock(&app.wake_lock)
 	defer sync.mutex_unlock(&app.wake_lock)
-	collections.array_alloc_append(&app.wakes, w)
+	collections.append(&app.wakes, w)
 }
 
 // Before a window is destroyed: once this returns, no other thread wakes it (a wake under way ends first: the lock).
 app_wake_remove :: proc(app: ^App, w: ^platform.Window) {
 	sync.mutex_lock(&app.wake_lock)
 	defer sync.mutex_unlock(&app.wake_lock)
-	for x, i in collections.array_alloc_slice(&app.wakes) {
-		if x == w { collections.array_alloc_unordered_remove(&app.wakes, i); return }
+	for x, i in collections.to_slice(&app.wakes) {
+		if x == w { collections.unordered_remove(&app.wakes, i); return }
 	}
 }
 
@@ -455,31 +455,31 @@ app_message :: proc(user: rawptr, message: []byte) {
 	c, ok := command_parse(string(message))
 	if !ok { return }
 	sync.mutex_lock(&app.inbox_lock)
-	collections.array_alloc_append(&app.inbox, Inbox_Item{verb = c.verb, token = strings.clone_or_empty(os.heap_allocator(), c.token)})
+	collections.append(&app.inbox, Inbox_Item{verb = c.verb, token = (strings.clone(c.token, os.heap_allocator()) or_else "")})
 	sync.mutex_unlock(&app.inbox_lock)
 	app_wake(app)
 }
 
 app_inbox :: proc(app: ^App) {
 	sync.mutex_lock(&app.inbox_lock)
-	items := memory.allocator_make_slice(context.temp_allocator, Inbox_Item, app.inbox.count)
-	copy(items, collections.array_alloc_slice(&app.inbox))
-	collections.array_alloc_clear(&app.inbox)
+	items := (memory.make_slice(Inbox_Item, app.inbox.count, context.temp_allocator) or_else nil)
+	copy(items, collections.to_slice(&app.inbox))
+	collections.clear(&app.inbox)
 	sync.mutex_unlock(&app.inbox_lock)
 	heap := os.heap_allocator()
 	for item in items {
 		// (a tick queued just before its run was stopped or replaced: the stop has the last word)
 		stale := item.auto_generation != 0 && !auto_capture_current(&app.auto_capture, item.auto_generation)
 		if !stale { app_command(app, item.verb, item.token) }
-		memory.allocator_free_string(heap, item.token)
+		memory.free(item.token, heap)
 	}
 }
 
 // Runs a command (`token` is not kept: a copy is).
 app_command :: proc(app: ^App, verb: Verb, token: string) {
 	if token != "" {
-		memory.allocator_free_string(context.allocator, app.token)
-		app.token = strings.clone_or_empty(context.allocator, token)
+		memory.free(app.token, context.allocator)
+		app.token = (strings.clone(token, context.allocator) or_else "")
 	}
 	switch verb {
 	case .Ping:
@@ -575,7 +575,7 @@ app_capture_start :: proc(app: ^App, asked: Source, target: Capture_Target, use:
 app_countdown :: proc(app: ^App, r: Result_Countdown) {
 	if _, capturing := app.flow.(Flow_Capturing); !capturing { return }
 	if r.seconds > 0 {
-		app_announce(app, .Info, fmt.printf_alloc(context.temp_allocator, i18n.tr("Capture in %d s"), fmt.value(r.seconds)))
+		app_announce(app, .Info, fmt.temp(i18n.tr("Capture in {} s"), r.seconds))
 		app.countdown_shown = true
 		return
 	}
@@ -591,9 +591,9 @@ app_results :: proc(app: ^App) {
 		switch v in r {
 		case Result_Opened:
 			app.backend = v.backend
-			memory.allocator_free_string(context.allocator, app.default_folder)
+			memory.free(app.default_folder, context.allocator)
 			app.default_folder = v.default_folder
-			if v.error != .None { log.error(fmt.printf_alloc(context.temp_allocator, "no capture here: %s", fmt.value(FLOW_ERROR_TEXT[flow_error_of(v.error)]))) }
+			if v.error != .None { log.errorf("no capture here: {}", FLOW_ERROR_TEXT[flow_error_of(v.error)]) }
 		case Result_Node:
 			workflow_node_result(app, v)
 		case Result_Run_Input:
@@ -614,7 +614,7 @@ app_results :: proc(app: ^App) {
 			app_uploaders(app, v)
 		case Result_Integrated:
 			if v.problem != "" { log.error(v.problem) }
-			memory.allocator_free_string(context.allocator, v.problem)
+			memory.free(v.problem, context.allocator)
 		case Result_Setup_Facts:
 			updates_installed(app, v)
 		case Result_Countdown:
@@ -632,8 +632,8 @@ app_results :: proc(app: ^App) {
 		case Result_Uploaded:
 			editor_uploaded(app, v)
 		case Result_Written:
-			if !v.ok { log.error(fmt.printf_alloc(context.temp_allocator, "%s cannot be written", fmt.value(v.path))) }
-			memory.allocator_free_string(context.allocator, v.path)
+			if !v.ok { log.errorf("{} cannot be written", v.path) }
+			memory.free(v.path, context.allocator)
 		}
 	}
 }
@@ -657,7 +657,7 @@ app_desktop :: proc(app: ^App, d: Result_Desktop) {
 	mode := Overlay_Mode.Region
 	if s, selecting := app.flow.(Flow_Selecting); selecting { mode = overlay_mode_of(s.source) }
 	if !overlay_show(app, mode) {
-		log.warn(fmt.printf_alloc(context.temp_allocator, "overlay cannot show (outputs=%d, frame=%dx%d)", fmt.value(len(app.desktop.outputs)), fmt.value(app.desktop.frame.width), fmt.value(app.desktop.frame.height)))
+		log.warnf("overlay cannot show (outputs={}, frame={}x{})", len(app.desktop.outputs), app.desktop.frame.width, app.desktop.frame.height)
 		app_desktop_drop(app)
 		app_step(app, Flow_Capture_Failed{.Failed})
 		app_desktop_failed(app)
@@ -721,7 +721,7 @@ app_color_picked :: proc(app: ^App, c: [4]u8, rgb: bool) {
 		app_announce(app, .Bad, i18n.tr("The colour cannot go to the clipboard"), text)
 		return
 	}
-	app_announce(app, .Good, fmt.printf_alloc(context.temp_allocator, i18n.tr("Colour %s copied"), fmt.value(text)))
+	app_announce(app, .Good, fmt.temp(i18n.tr("Colour {} copied"), text))
 }
 
 app_region_cancelled :: proc(app: ^App) {
@@ -792,7 +792,7 @@ app_announce :: proc(app: ^App, kind: ui.Toast_Kind, title: string, body: string
 	if h == nil { h = app.shared.main }   // (hidden: a toast there waits for it; the system's notification is what is seen)
 	if h == nil {
 		// (no window at all yet, so no toast: the system's notification alone, and the console)
-		log.info(fmt.printf_alloc(context.temp_allocator, "%s%s%s", fmt.value(title), fmt.value(body != "" ? ": " : ""), fmt.value(body)))
+		log.infof("{}{}{}", title, body != "" ? ": " : "", body)
 		if app.announcer.mode == .Off && kind != .Bad { return }
 		if app.announcer.mode != .Window && !app.announcer.missing {
 			platform.notify_async(app.anchor, {title = title, body = body, silent = true, replace = app.announcer.last})
@@ -839,8 +839,8 @@ app_anchor_events :: proc(app: ^App) {
 		if workflow_anchor_event(app, e) { continue }
 		if e.kind == .Notification_Click {
 			// (the notification's activation token lets the history's window come to the front on Wayland)
-			memory.allocator_free_string(context.allocator, app.token)
-			app.token = strings.clone_or_empty(context.allocator, platform.notify_activation_token(app.anchor))
+			memory.free(app.token, context.allocator)
+			app.token = (strings.clone(platform.notify_activation_token(app.anchor), context.allocator) or_else "")
 			history_window_show(app, app.notice_entry)
 		}
 	}
@@ -883,42 +883,42 @@ app_tray_menu :: proc(app: ^App) {
 	case record_ready(app.record):   app.tray_menu = .Ready
 	case:                            app.tray_menu = .Rest
 	}
-	items := collections.array_alloc_make(context.temp_allocator, platform.Tray_Menu_Item, 16)
+	items := collections.array_make(platform.Tray_Menu_Item, 16, context.temp_allocator)
 	switch app.tray_menu {
 	case .Ready:
 		keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif : .Record]
-		collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Start), text = i18n.tr("Start recording"), default = true, shortcut = keys})
-		collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel")})
+		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Start), text = i18n.tr("Start recording"), default = true, shortcut = keys})
+		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel")})
 	case .Recording:
 		keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif : .Record]
-		collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Stop), text = i18n.tr("Stop recording"), default = true, shortcut = keys})
-		collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel recording")})
+		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Stop), text = i18n.tr("Stop recording"), default = true, shortcut = keys})
+		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel recording")})
 	case .Rest:
 		default_item := tray_item_of_click(app.settings.tray_click)
 		for a in Shortcut_Action {
 			item := Tray_Item(int(Tray_Item.Screen) + int(a))
-			collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(item), text = i18n.tr(TRAY_SHORTCUT_TEXT[a]), default = item == default_item, shortcut = app.tray_keys[a]})
+			collections.append(&items, platform.Tray_Menu_Item{id = int(item), text = i18n.tr(TRAY_SHORTCUT_TEXT[a]), default = item == default_item, shortcut = app.tray_keys[a]})
 		}
-		collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Edit), text = i18n.tr("Capture a region and edit"), shortcut = app.tray_edit_keys})
+		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Edit), text = i18n.tr("Capture a region and edit"), shortcut = app.tray_edit_keys})
 		// (a check item: its mark says whether it runs; its words, the interval it takes)
-		collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Auto_Capture), kind = .Check, checked = app.tray_auto.running, text = fmt.printf_alloc(context.temp_allocator, i18n.tr("Auto capture every %d s"), fmt.value(app.tray_auto.seconds))})
+		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Auto_Capture), kind = .Check, checked = app.tray_auto.running, text = fmt.temp(i18n.tr("Auto capture every {} s"), app.tray_auto.seconds)})
 		// (checked while one runs: a click then cancels it)
-		collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Scrolling_Capture), kind = .Check, checked = app.tray_scroll, text = i18n.tr("Scrolling capture")})
-		collections.array_alloc_append(&items, platform.Tray_Menu_Item{kind = .Separator})
-		collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Upload_Clipboard), text = i18n.tr("Upload the clipboard")})
-		collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Upload_File), text = i18n.tr("Upload files…")})
+		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Scrolling_Capture), kind = .Check, checked = app.tray_scroll, text = i18n.tr("Scrolling capture")})
+		collections.append(&items, platform.Tray_Menu_Item{kind = .Separator})
+		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Upload_Clipboard), text = i18n.tr("Upload the clipboard")})
+		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Upload_File), text = i18n.tr("Upload files…")})
 	}
-	collections.array_alloc_append(&items, platform.Tray_Menu_Item{kind = .Separator})
+	collections.append(&items, platform.Tray_Menu_Item{kind = .Separator})
 	if recent := tray_recent_items(app); len(recent) > 0 {
-		collections.array_alloc_append(&items, platform.Tray_Menu_Item{text = i18n.tr("Recent"), children = recent})
+		collections.append(&items, platform.Tray_Menu_Item{text = i18n.tr("Recent"), children = recent})
 	}
-	collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.History), text = i18n.tr("History"), default = app.tray_menu == .Rest && app.settings.tray_click == .History})
-	collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Workflows), text = i18n.tr("Workflows")})
-	collections.array_alloc_append(&items, platform.Tray_Menu_Item{kind = .Separator})
-	collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Settings), text = i18n.tr("Settings"), default = app.tray_menu == .Rest && app.settings.tray_click == .Settings})
-	collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.About), text = i18n.tr("About Cliche")})
-	collections.array_alloc_append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Quit), text = i18n.tr("Quit Cliche")})
-	platform.tray_set_menu(app.tray, collections.array_alloc_slice(&items))
+	collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.History), text = i18n.tr("History"), default = app.tray_menu == .Rest && app.settings.tray_click == .History})
+	collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Workflows), text = i18n.tr("Workflows")})
+	collections.append(&items, platform.Tray_Menu_Item{kind = .Separator})
+	collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Settings), text = i18n.tr("Settings"), default = app.tray_menu == .Rest && app.settings.tray_click == .Settings})
+	collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.About), text = i18n.tr("About Cliche")})
+	collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Quit), text = i18n.tr("Quit Cliche")})
+	platform.tray_set_menu(app.tray, collections.to_slice(&items))
 }
 
 // The tray item a click on the icon runs (general.tray_click): the menu marks it as the default.
@@ -947,16 +947,16 @@ app_tray_follow :: proc(app: ^App) {
 	for a in Shortcut_Action {
 		keys := shortcut_keys(app, a)
 		if keys == app.tray_keys[a] { continue }
-		memory.allocator_free_string(context.allocator, app.tray_keys[a])
-		app.tray_keys[a] = strings.clone_or_empty(context.allocator, keys)
+		memory.free(app.tray_keys[a], context.allocator)
+		app.tray_keys[a] = (strings.clone(keys, context.allocator) or_else "")
 		changed = true
 	}
 	// ("Capture a region and edit" has no fixed keys: its workflow's own, when that workflow has some)
 	edit_keys := ""
 	if wf := workflows_for(&app.workflows, .Edit); wf != nil { edit_keys = workflow_shortcut_keys(app, wf.id) }
 	if edit_keys != app.tray_edit_keys {
-		memory.allocator_free_string(context.allocator, app.tray_edit_keys)
-		app.tray_edit_keys = strings.clone_or_empty(context.allocator, edit_keys)
+		memory.free(app.tray_edit_keys, context.allocator)
+		app.tray_edit_keys = (strings.clone(edit_keys, context.allocator) or_else "")
 		changed = true
 	}
 	menu := Tray_Menu.Rest
@@ -1041,11 +1041,11 @@ app_prefs_save :: proc(app: ^App) {
 // (node 0), or a Save node's.
 app_pick_folder :: proc(app: ^App, start: string, workflow: u64 = 0, node: u64 = 0) {
 	Pick :: struct { app: ^App, workflow, node: u64 }
-	pick := memory.allocator_new(context.allocator, Pick)
+	pick := (memory.new(Pick, context.allocator) or_else nil)
 	pick^ = {app, workflow, node}
 	ui.file_dialog(&app.history_window.host.state, .Folder, {title = i18n.tr("The folder of the screenshots"), start_dir = start}, proc(r: platform.Dialog_Result, user: rawptr) {
 		pick := (^Pick)(user)
-		defer memory.allocator_free(context.allocator, pick)
+		defer memory.free(pick, context.allocator)
 		app := pick.app
 		path := r.status == .Chosen && len(r.paths) > 0 ? r.paths[0] : ""
 		if pick.node != 0 {
@@ -1063,7 +1063,7 @@ app_import_uploader :: proc(app: ^App) {
 	ui.file_dialog(&app.history_window.host.state, .Open, {title = i18n.tr("A ShareX uploader"), filters = filters[:]}, proc(r: platform.Dialog_Result, user: rawptr) {
 		app := (^App)(user)
 		if r.status != .Chosen || len(r.paths) == 0 { return }
-		worker_send(&app.worker, Job_Import_Uploader{path = strings.clone_or_empty(context.allocator, r.paths[0])})
+		worker_send(&app.worker, Job_Import_Uploader{path = (strings.clone(r.paths[0], context.allocator) or_else "")})
 	}, app)
 }
 

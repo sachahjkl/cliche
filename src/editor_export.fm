@@ -13,12 +13,12 @@
 // (a blur hides the detail a smaller copy loses anyway; the copy is small and quick to make). A task of the chores
 // makes each mosaic and each blurred copy once per picture and size (they go through every pixel; editor.fm).
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:math"
 #import "std:memory"
 #import "std:slice"
 #import "std:strings"
-#import "std:sync"
 #import "trame:draw"
 #import "trame:font"
 pic :: #import "trame:image"
@@ -91,10 +91,10 @@ edit_mosaic_make :: proc(rgba: []u8, size: [2]int, cell: int, cancel: ^bool = ni
 	c := max(cell, 1)
 	m := Edit_Mosaic{cell = c, cols = (size.x + c - 1) / c, rows = (size.y + c - 1) / c}
 	if size.x <= 0 || size.y <= 0 || len(rgba) < size.x * size.y * 4 { return {cell = c} }
-	m.colors = memory.allocator_make_slice(allocator, [4]u8, m.cols * m.rows)
-	sums := memory.allocator_make_slice(context.temp_allocator, [4]u32, m.cols)
+	m.colors = (memory.make_slice([4]u8, m.cols * m.rows, allocator) or_else nil)
+	sums := (memory.make_slice([4]u32, m.cols, context.temp_allocator) or_else nil)
 	for gy in 0 ..< m.rows {
-		if cancel != nil && sync.atomic_load(cancel) { break }
+		if cancel != nil && intrinsics.atomic_load(cancel) { break }
 		for &s in sums { s = {} }
 		y0, y1 := gy * c, min(gy * c + c, size.y)
 		for y in y0 ..< y1 {
@@ -117,7 +117,7 @@ edit_mosaic_make :: proc(rgba: []u8, size: [2]int, cell: int, cancel: ^bool = ni
 }
 
 edit_mosaic_free :: proc(m: ^Edit_Mosaic) {
-	memory.allocator_free_slice(context.allocator, m.colors)
+	memory.free(m.colors, context.allocator)
 	m^ = {}
 }
 
@@ -158,7 +158,7 @@ edit_paint :: proc(dc: ^draw.Context, p: ^Edit_Paint) {
 	circular := draw.set_circular_corners(dc, true)
 	defer draw.set_circular_corners(dc, circular)
 	draw.image(dc, p.picture, {p.origin, p.origin + p.doc.size * p.zoom})
-	for &s, i in collections.array_alloc_slice(&p.doc.shapes) {
+	for &s, i in collections.to_slice(&p.doc.shapes) {
 		if i != p.skip { edit_paint_shape(dc, p, &s) }
 	}
 }
@@ -179,11 +179,11 @@ edit_picture_make :: proc(rgba: []u8, size: [2]int, ops: []Edit_Op, allocator: A
 			next = pic.pad(img, m[0], m[1], m[2], m[3], pic.hex(op.color & 0xFFFFFF, u8(op.color >> 24)), allocator)
 		case .Cut:    next = pic.cut_out(img, op.at, op.length, op.across, allocator)
 		}
-		if owned { memory.allocator_free_slice(allocator, img.pixels) }
+		if owned { memory.free(img.pixels, allocator) }
 		img, owned = next, true
 		if img.width <= 0 || img.height <= 0 { return nil, {} }
 	}
-	if !owned { img.pixels = slice.clone_or_nil(allocator, rgba) }
+	if !owned { img.pixels = (slice.clone(rgba, allocator) or_else nil) }
 	return img.pixels, {img.width, img.height}
 }
 
@@ -257,8 +257,8 @@ paint_body :: proc(dc: ^draw.Context, p: ^Edit_Paint, s: ^Edit_Shape) {
 		paint_arrow(dc, pts[:], w, doc.scale * p.zoom, color, s.style.heads, s.style.dash)
 	case .Pen:
 		if s.points.count == 0 { return }
-		pts := memory.allocator_make_slice(context.temp_allocator, Edit_Vec, s.points.count)
-		for q, i in collections.array_alloc_slice(&s.points) { pts[i] = target(p, q) }
+		pts := (memory.make_slice(Edit_Vec, s.points.count, context.temp_allocator) or_else nil)
+		for q, i in collections.to_slice(&s.points) { pts[i] = target(p, q) }
 		paint_arrow(dc, pts, w, doc.scale * p.zoom, color, s.style.heads, s.style.dash)
 	case .Text:
 		paint_text(dc, p, s)
@@ -636,8 +636,8 @@ edit_export_begin :: proc(ex: ^Edit_Export, purpose: Edit_Export_Purpose, doc: ^
 }
 
 edit_export_free :: proc(ex: ^Edit_Export) {
-	for t in collections.array_alloc_slice(&ex.tiles) { memory.allocator_free_slice(context.allocator, t.pixels) }
-	collections.array_alloc_destroy(&ex.tiles)
+	for t in collections.to_slice(&ex.tiles) { memory.free(t.pixels, context.allocator) }
+	collections.destroy(&ex.tiles)
 	ex^ = {}
 }
 
@@ -659,7 +659,7 @@ edit_export_record :: proc(dc: ^draw.Context, ex: ^Edit_Export, paint: Edit_Pain
 			edit_paint(dc, &p)
 			id := draw.offscreen_end(dc)
 			if id == 0 { ex.failed = true; return }
-			collections.array_alloc_append(&ex.tiles, Edit_Tile{id = id, at = {tx, ty}, size = size})
+			collections.append(&ex.tiles, Edit_Tile{id = id, at = {tx, ty}, size = size})
 		}
 	}
 }
@@ -669,12 +669,12 @@ edit_export_poll :: proc(r: ^render.Renderer, ex: ^Edit_Export, source: Source) 
 	if ex.failed { return {}, .Failed }
 	if !ex.recorded { return {}, .Pending }
 	waiting := false
-	for &t in collections.array_alloc_slice(&ex.tiles) {
+	for &t in collections.to_slice(&ex.tiles) {
 		if t.pixels != nil { continue }
 		pixels, size, st := render.readback_poll(r, t.id)
 		switch st {
 		case .Ready:
-			if size != t.size { memory.allocator_free_slice(context.allocator, pixels); ex.failed = true; return {}, .Failed }
+			if size != t.size { memory.free(pixels, context.allocator); ex.failed = true; return {}, .Failed }
 			t.pixels = pixels
 		case .Failed:
 			ex.failed = true
@@ -692,8 +692,8 @@ edit_export_poll :: proc(r: ^render.Renderer, ex: ^Edit_Export, source: Source) 
 		ex.tiles.data[0].pixels = nil
 	} else {
 		// (a picture larger than a target: its tiles put together)
-		shot.rgba = memory.allocator_make_slice(context.allocator, u8, w * h * 4)
-		for t in collections.array_alloc_slice(&ex.tiles) {
+		shot.rgba = (memory.make_slice(u8, w * h * 4, context.allocator) or_else nil)
+		for t in collections.to_slice(&ex.tiles) {
 			for y in 0 ..< t.size.y {
 				copy(shot.rgba[((t.at.y + y) * w + t.at.x) * 4:][:t.size.x * 4], t.pixels[y * t.size.x * 4:][:t.size.x * 4])
 			}

@@ -26,6 +26,6 @@ frame_pixel :: proc(f: capture.Frame, p: Point) -> (c: [4]u8, ok: bool) {
 // The words of a colour for the clipboard: "#rrggbb", or with `rgb` "rgb(r, g, b)" (the alpha left out: a screen's
 // pixel is opaque). Temp allocator.
 color_pick_text :: proc(c: [4]u8, rgb: bool) -> string {
-	if rgb { return fmt.printf_alloc(context.temp_allocator, "rgb(%d, %d, %d)", fmt.value(c.r), fmt.value(c.g), fmt.value(c.b)) }
-	return fmt.printf_alloc(context.temp_allocator, "#%02x%02x%02x", fmt.value(c.r), fmt.value(c.g), fmt.value(c.b))
+	if rgb { return fmt.temp("rgb({}, {}, {})", c.r, c.g, c.b) }
+	return fmt.temp("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
 }

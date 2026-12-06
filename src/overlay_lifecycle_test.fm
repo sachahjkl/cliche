@@ -92,11 +92,11 @@ record_overlay_input_rects_keeps_frame_visible_and_interior_open :: proc(t: ^tes
 
 @(test)
 overlay_show_rejects_empty_frame_before_opening_windows :: proc(t: ^testing.T) {
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free_ptr(context.allocator, app)
+	app := (memory.new(App, context.allocator) or_else nil)
+	defer memory.free(app, context.allocator)
 	app.has_desktop = true
-	app.desktop.outputs = memory.allocator_make_slice(context.allocator, capture.Output, 1)
-	defer memory.allocator_free_slice(context.allocator, app.desktop.outputs)
+	app.desktop.outputs = (memory.make_slice(capture.Output, 1, context.allocator) or_else nil)
+	defer memory.free(app.desktop.outputs, context.allocator)
 	app.desktop.outputs[0] = {id = 1, rect = {0, 0, 1280, 720}, scale = 1}
 
 	testing.expect(t, !overlay_show(app, .Region), "empty desktop frame is rejected")
@@ -106,8 +106,8 @@ overlay_show_rejects_empty_frame_before_opening_windows :: proc(t: ^testing.T) {
 
 @(test)
 overlay_draw_renders_selection_with_and_without_texture :: proc(t: ^testing.T) {
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free_ptr(context.allocator, app)
+	app := (memory.new(App, context.allocator) or_else nil)
+	defer memory.free(app, context.allocator)
 	app.prefs = config.prefs_make()
 	prefs_register(&app.prefs)
 	app.settings = prefs_read(&app.prefs)
@@ -126,15 +126,15 @@ overlay_draw_renders_selection_with_and_without_texture :: proc(t: ^testing.T) {
 		settings_free(&app.settings)
 		ui.keymap_destroy(&app.keymap)
 		config.prefs_destroy(&app.prefs)
-		collections.array_alloc_destroy(&app.wakes)
-		collections.array_alloc_destroy(&app.standards)
+		collections.destroy(&app.wakes)
+		collections.destroy(&app.standards)
 		ui.chores_stop()
 		prefs_page.themes_file_destroy(&app.themes_file)
 		licence_destroy(app)
 	}
 
-	w := memory.allocator_new(context.allocator, Overlay_Window)
-	defer memory.allocator_free_ptr(context.allocator, w)
+	w := (memory.new(Overlay_Window, context.allocator) or_else nil)
+	defer memory.free(w, context.allocator)
 	w.out = {0, 0, 64, 64}
 	if !testing.expect(t, host.host_open(&w.host, &app.shared, {title = "overlay test", size = {64, 64}, headless = true}, overlay_build, app), "headless overlay host opens") {
 		return
@@ -143,7 +143,7 @@ overlay_draw_renders_selection_with_and_without_texture :: proc(t: ^testing.T) {
 	w.visible = true
 
 	// Build a solid bright desktop frame and select the center square (16..48, 16..48).
-	pixels := memory.allocator_make_slice(context.allocator, u8, 64 * 64 * 4)
+	pixels := (memory.make_slice(u8, 64 * 64 * 4, context.allocator) or_else nil)
 	for i := 0; i < len(pixels); i += 4 {
 		pixels[i + 0], pixels[i + 1], pixels[i + 2], pixels[i + 3] = 200, 160, 120, 255
 	}

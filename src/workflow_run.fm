@@ -38,7 +38,7 @@ Run_Data :: struct {
 
 // A value of `kind` holding `d` (taken): one reference, the caller's.
 run_value :: proc(kind: flowgraph.Port_Kind, d: Run_Data) -> flowgraph.Value {
-	data := memory.allocator_new(context.allocator, Run_Data)
+	data := (memory.new(Run_Data, context.allocator) or_else nil)
 	data^ = d
 	return flowgraph.value_make(kind, data, run_data_free)
 }
@@ -53,8 +53,8 @@ run_data :: proc(v: flowgraph.Value) -> ^Run_Data {
 run_data_free :: proc(data: rawptr) {
 	d := (^Run_Data)(data)
 	shot_free(&d.shot)
-	memory.allocator_free_string(context.allocator, d.text)
-	memory.allocator_free_ptr(context.allocator, d)
+	memory.free(d.text, context.allocator)
+	memory.free(d, context.allocator)
 }
 
 // What a run starts from: a capture's picture, what the clipboard held (a picture, a file, a text), or a file chosen to
@@ -113,15 +113,15 @@ capture_port_of :: proc(kind: flowgraph.Port_Kind) -> int {
 // The tasks ready for the app, now Running: the app does each one and ends it (flowgraph.run_finish, run_cancel). What
 // the run decides itself is done here first, until nothing more changes. Temp allocator.
 run_tasks :: proc(run: ^Run) -> []flowgraph.Task {
-	out := collections.array_alloc_make(context.temp_allocator, flowgraph.Task, 4)
+	out := collections.array_make(flowgraph.Task, 4, context.temp_allocator)
 	for {
 		decided := false
 		for task in flowgraph.run_next(&run.flow) {
-			if run_decide(run, task) { decided = true } else { collections.array_alloc_append(&out, task) }
+			if run_decide(run, task) { decided = true } else { collections.append(&out, task) }
 		}
 		if !decided { break }
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // The node of `task` finished at once when the run decides it (Capture, Condition, Annotate passed through). False: the
@@ -288,10 +288,10 @@ run_has :: proc(run: ^Run, kind: Node_Kind) -> bool {
 // What came into Notify node `i`, a line each (a picture says so; a text is cut).
 @(private = "file")
 run_notify_body :: proc(run: ^Run, i: int) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	g := &run.flow.graph
 	id := g.nodes.data[i].id
-	for l in collections.array_alloc_slice(&g.links) {
+	for l in collections.to_slice(&g.links) {
 		if l.to_node != id { continue }
 		from := flowgraph.graph_node_index(g, l.from_node)
 		if from < 0 || run.flow.nodes[from].state != .Done || int(l.from_port) >= flowgraph.PORTS_MAX { continue }
@@ -304,10 +304,10 @@ run_notify_body :: proc(run: ^Run, i: int) -> string {
 			line = notice_text(d.text)
 		}
 		if line == "" { continue }
-		if strings.builder_len(b) > 0 { strings.allocator_builder_append_byte(&b, '\n') }
-		strings.allocator_builder_append_string(&b, line)
+		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, '\n') }
+		strings.builder_write_string(&b, line)
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 ////////////////////////////////
@@ -334,28 +334,28 @@ QUESTION_YES :: 1
 QUESTION_NO  :: 2
 
 questions_destroy :: proc(q: ^Questions) {
-	collections.array_alloc_destroy(&q.list)
+	collections.destroy(&q.list)
 	q^ = {}
 }
 
 // Node `node` of run `run` asks: the key that the notification's answer is given with.
 questions_ask :: proc(q: ^Questions, run: u64, node: int) -> u64 {
 	q.next_key += 1
-	collections.array_alloc_append(&q.list, Question{key = q.next_key, run = run, node = node})
+	collections.append(&q.list, Question{key = q.next_key, run = run, node = node})
 	return q.next_key
 }
 
 // The system showed question `key` as notification `id`, or could not (`ok` false: the question is dropped and
 // returned, for its node to fail). found false: no such question (its run ended meanwhile).
 questions_shown :: proc(q: ^Questions, key: u64, id: platform.Notification_Id, ok: bool) -> (dropped: Question, found: bool) {
-	for &it, i in collections.array_alloc_slice(&q.list) {
+	for &it, i in collections.to_slice(&q.list) {
 		if it.key != key { continue }
 		if ok {
 			it.notification = id
 			return {}, false
 		}
 		dropped = it
-		collections.array_alloc_ordered_remove(&q.list, i)
+		collections.ordered_remove(&q.list, i)
 		return dropped, true
 	}
 	return {}, false
@@ -366,7 +366,7 @@ questions_shown :: proc(q: ^Questions, key: u64, id: platform.Notification_Id, o
 // Closed that follows an answer comes here too).
 questions_event :: proc(q: ^Questions, kind: platform.Event_Kind, e: platform.Notification_Event) -> (asked: Question, answer: Question_Answer) {
 	if e.id == 0 { return }
-	for it, i in collections.array_alloc_slice(&q.list) {
+	for it, i in collections.to_slice(&q.list) {
 		if it.notification != e.id { continue }
 		#partial switch kind {
 		case .Notification_Click:  answer = .Yes
@@ -378,7 +378,7 @@ questions_event :: proc(q: ^Questions, kind: platform.Event_Kind, e: platform.No
 			}
 		}
 		if answer == .None { return }
-		collections.array_alloc_ordered_remove(&q.list, i)
+		collections.ordered_remove(&q.list, i)
 		return it, answer
 	}
 	return
@@ -387,7 +387,7 @@ questions_event :: proc(q: ^Questions, kind: platform.Event_Kind, e: platform.No
 // The questions of a run that ended (a run that is let go while one waits).
 questions_forget_run :: proc(q: ^Questions, run: u64) {
 	for i := q.list.count - 1; i >= 0; i -= 1 {
-		if q.list.data[i].run == run { collections.array_alloc_ordered_remove(&q.list, i) }
+		if q.list.data[i].run == run { collections.ordered_remove(&q.list, i) }
 	}
 }
 

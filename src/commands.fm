@@ -51,13 +51,13 @@ verb_message :: proc(v: Verb) -> string {
 
 command_format :: proc(c: Command, allocator: Allocator = context.temp_allocator) -> string {
 	if c.verb in VERBS_WITH_TOKEN && c.token != "" && !strings.contains_any(c.token, " \n") {
-		return strings.concatenate(allocator, []string{verb_message(c.verb), " ", c.token}) or_else ""
+		return strings.concatenate([]string{verb_message(c.verb), " ", c.token}, allocator) or_else ""
 	}
-	return strings.clone_or_empty(allocator, verb_message(c.verb))
+	return (strings.clone(verb_message(c.verb), allocator) or_else "")
 }
 
 command_parse :: proc(text: string) -> (c: Command, ok: bool) {
-	f := strings.fields_alloc(context.temp_allocator, text)
+	f, _ := strings.fields(text, context.temp_allocator)
 	if len(f) == 0 || len(f) > 2 { return }
 	for v in Verb {
 		if verb_message(v) != f[0] { continue }

@@ -43,10 +43,10 @@ workflow_capture_show :: proc(app: ^App, id: u64) {
 	workflow_mode_enter(app)
 	workflow_show(app, id)
 	m := &app.history_window.workflow_mode
-	for n in collections.array_alloc_slice(&wf.graph.nodes) {
+	for n in collections.to_slice(&wf.graph.nodes) {
 		if Node_Kind(n.kind) != .Capture { continue }
-		collections.array_alloc_clear(&m.selection)
-		collections.array_alloc_append(&m.selection, n.id)
+		collections.clear(&m.selection)
+		collections.append(&m.selection, n.id)
 		m.inspector.node = 0
 		break
 	}
@@ -68,7 +68,7 @@ workflow_list_body :: proc(app: ^App, em: f32) {
 		ui.space(ui.SPACE_3)
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.pct(1), font_size = math.round(em * 0.78), text_pad = 0})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###wf_list_title", fmt.value(i18n.tr("WORKFLOWS"))))
+			ui.label(fmt.temp("{}###wf_list_title", i18n.tr("WORKFLOWS")))
 		}
 		if list_icon_button("new", lucide.PLUS, i18n.tr("New workflow"), em, true, .Add_Workflow) { workflow_action(app, .Add_Workflow) }
 		if list_icon_button("rename", lucide.PENCIL, i18n.tr("Rename (or double-click its name)"), em, m.shown != 0, .Rename) { workflow_action(app, .Rename) }
@@ -78,19 +78,19 @@ workflow_list_body :: proc(app: ^App, em: f32) {
 	}
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	if ui.scroll_y("###wf_list_scroll") {
-		for &wf in collections.array_alloc_slice(&app.workflows.set.list) { workflow_list_item(app, &wf, em) }
+		for &wf in collections.to_slice(&app.workflows.set.list) { workflow_list_item(app, &wf, em) }
 		unbound := workflows_unbound(&app.workflows)
 		if unbound != {} {
 			ui.space(ui.LINE_GAP)
-			b := strings.allocator_builder_make(context.temp_allocator)
+			b := strings.builder_make(0, context.temp_allocator)
 			for t in Trigger {
 				if t not_in unbound { continue }
-				if strings.builder_len(b) > 0 { strings.allocator_builder_append_string(&b, ", ") }
-				strings.allocator_builder_append_string(&b, i18n.tr(TRIGGER_WORDS[t]))
+				if strings.builder_len(&b) > 0 { strings.builder_write_string(&b, ", ") }
+				strings.builder_write_string(&b, i18n.tr(TRIGGER_WORDS[t]))
 			}
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), font_size = math.round(em * 0.84), text_pad = em * ui.SPACE_3})
-				ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###wf_unbound", fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr("No workflow runs for: %s. Choose one in a workflow's triggers."), fmt.value(strings.allocator_builder_to_string(&b))))))
+				ui.paragraph(fmt.temp("{}###wf_unbound", fmt.temp(i18n.tr("No workflow runs for: {}. Choose one in a workflow's triggers."), strings.to_string(&b))))
 			}
 		}
 	}
@@ -99,7 +99,7 @@ workflow_list_body :: proc(app: ^App, em: f32) {
 @(private = "file")
 workflow_list_item :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, em: f32) {
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
-	if ui.column(id = fmt.printf_alloc(context.temp_allocator, "###wf_item_%d", fmt.value(wf.id))) { workflow_list_item_body(app, wf, em) }
+	if ui.column(id = fmt.temp("###wf_item_{}", wf.id)) { workflow_list_item_body(app, wf, em) }
 }
 
 @(private = "file")
@@ -132,7 +132,7 @@ workflow_list_item_body :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, em: f32) 
 	}
 	if ui.tags("weak") {
 		ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.4)), font_size = math.round(em * 0.8), text_pad = em * 0.6, flags = {.Selectable}})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###wf_triggers", fmt.value(workflow_triggers_text(wf))))
+		ui.label(fmt.temp("{}###wf_triggers", workflow_triggers_text(wf)))
 	}
 	ui.space(ui.SPACE_1)
 }
@@ -142,8 +142,8 @@ workflow_duplicate :: proc(app: ^App, id: u64) {
 	wf := workflows_find(&app.workflows, id)
 	if wf == nil { return }
 	copy_wf := flowgraph.entry_clone(wf^)
-	memory.allocator_free_string(context.allocator, copy_wf.name)
-	copy_wf.name = fmt.printf_alloc(context.allocator, i18n.tr("%s (copy)"), fmt.value(wf.name))
+	memory.free(copy_wf.name, context.allocator)
+	copy_wf.name = fmt.to_string(i18n.tr("{} (copy)"), wf.name, allocator = context.allocator)
 	new_id := workflows_add(&app.workflows, copy_wf)
 	workflow_show(app, new_id)
 	workflows_changed(app, now = true)
@@ -153,7 +153,7 @@ workflow_duplicate :: proc(app: ^App, id: u64) {
 @(private = "file")
 list_icon_button :: proc(id, glyph, tip: string, em: f32, enabled: bool, act: Maybe(Workflow_Action) = nil) -> bool {
 	ui.next({width = ui.px(math.round(em * 1.9)), height = ui.px(math.round(em * 1.9)), font_size = em * 1.05})
-	sig := ui.button(fmt.printf_alloc(context.temp_allocator, "wf_list_%s", fmt.value(id)), icon = glyph, o = {tip = tip, disabled = !enabled})
+	sig := ui.button(fmt.temp("wf_list_{}", id), icon = glyph, o = {tip = tip, disabled = !enabled})
 	if a, ok := act.?; ok { ui.act_command(sig.box, WORKFLOW_ACTIONS[a].id) }
 	return sig.clicked && enabled
 }
@@ -190,16 +190,16 @@ workflow_inspector_body :: proc(app: ^App, em: f32) {
 		ui.icon(def.icon, em * 1.6)
 		ui.space(ui.ICON_GAP)
 		ui.next({width = ui.fill(), height = ui.pct(1), font_size = math.round(em * 1.1), text_pad = 0})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###wf_node_title", fmt.value(i18n.tr(def.title))))
+		ui.label(fmt.temp("{}###wf_node_title", i18n.tr(def.title)))
 	}
 	if ui.tags("weak") {
 		ui.next({width = ui.fill(), font_size = math.round(em * 0.84), text_pad = em * ui.SPACE_3})
-		ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###wf_node_group", fmt.value(node_what(n))))
+		ui.paragraph(fmt.temp("{}###wf_node_group", node_what(n)))
 	}
-	if l, has := collections.map_alloc_get(&m.last, n.id); has && l.message != "" {
+	if l, has := collections.get(&m.last, n.id); has && l.message != "" {
 		if ui.tags(l.state == .Failed ? "bad" : "weak") {
 			ui.next({width = ui.fill(), font_size = math.round(em * 0.84), text_pad = em * ui.SPACE_3})
-			ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###wf_node_last", fmt.value(fmt.printf_alloc(context.temp_allocator, i18n.tr("Last run: %s"), fmt.value(l.message)))))
+			ui.paragraph(fmt.temp("{}###wf_node_last", fmt.temp(i18n.tr("Last run: {}"), l.message)))
 		}
 	}
 	if len(def.params) == 0 { return }
@@ -220,7 +220,7 @@ workflow_inspector_body :: proc(app: ^App, em: f32) {
 				}
 				return u.names
 			},
-			default_text = fmt.printf_alloc(context.temp_allocator, i18n.tr("The default: %s"), fmt.value(node_list_default(app, n))),
+			default_text = fmt.temp(i18n.tr("The default: {}"), node_list_default(app, n)),
 		})
 		ui.space(ui.SPACE_3)
 	}
@@ -281,23 +281,23 @@ node_what :: proc(n: ^flowgraph.Node) -> string {
 	case .Notify:         return i18n.tr("One notification at the end of the run: its title, and what comes in or a summary. Linked to \"when\", it waits for that action.")
 	case .Add_To_History: return i18n.tr("Keeps the file, the address or the text that comes in, in the history.")
 	}
-	if def.effect { return fmt.printf_alloc(context.temp_allocator, i18n.tr("%s. Off in a preview. Linked to \"when\", it waits for that action: an editor's Done or Cancel, an answer, another step's end. Its \"done\" fires once it has acted."), fmt.value(i18n.tr(def.group))) }
-	return fmt.printf_alloc(context.temp_allocator, i18n.tr("%s: makes a new picture; the others that read this one keep it as it is."), fmt.value(i18n.tr(def.group)))
+	if def.effect { return fmt.temp(i18n.tr("{}. Off in a preview. Linked to \"when\", it waits for that action: an editor's Done or Cancel, an answer, another step's end. Its \"done\" fires once it has acted."), i18n.tr(def.group)) }
+	return fmt.temp(i18n.tr("{}: makes a new picture; the others that read this one keep it as it is."), i18n.tr(def.group))
 }
 
 // The captures that run the workflow: a toggle each, with its keys; one taken here leaves the workflow that had it.
 @(private = "file")
 workflow_triggers_edit :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.8)), font_size = math.round(em * 1.05), text_pad = em * ui.SPACE_3})
-	ui.label(fmt.printf_alloc(context.temp_allocator, "%s###wf_name_title", fmt.value(wf.name)))
+	ui.label(fmt.temp("{}###wf_name_title", wf.name))
 	if ui.tags("weak") {
 		ui.next({width = ui.fill(), font_size = math.round(em * 0.84), text_pad = em * ui.SPACE_3})
-		ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###wf_triggers_note", fmt.value(i18n.tr("The captures that run this workflow. Each capture runs one workflow: one chosen here leaves the workflow that had it."))))
+		ui.paragraph(fmt.temp("{}###wf_triggers_note", i18n.tr("The captures that run this workflow. Each capture runs one workflow: one chosen here leaves the workflow that had it.")))
 	}
 	for t in Trigger {
 		ui.space(ui.LINE_GAP)
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
-		if ui.column(id = fmt.printf_alloc(context.temp_allocator, "###wf_trigger_%d", fmt.value(int(t)))) { workflow_trigger(app, wf, t, em) }
+		if ui.column(id = fmt.temp("###wf_trigger_{}", int(t))) { workflow_trigger(app, wf, t, em) }
 	}
 }
 
@@ -314,18 +314,18 @@ workflow_trigger :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, t: Trigger, em: 
 	}
 	what := trigger_keys_text(app, t)
 	if other := workflows_for(&app.workflows, t); other != nil && other.id != wf.id {
-		what = fmt.printf_alloc(context.temp_allocator, i18n.tr("%s; runs \"%s\" now"), fmt.value(what), fmt.value(other.name))
+		what = fmt.temp(i18n.tr("{}; runs \"{}\" now"), what, other.name)
 	}
 	if ui.tags("weak") {
 		ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.4)), font_size = math.round(em * 0.8), text_pad = em * 2.6})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###keys", fmt.value(what)))
+		ui.label(fmt.temp("{}###keys", what))
 	}
 }
 
 // The keys and the command that start a trigger.
 @(private = "file")
 trigger_keys_text :: proc(app: ^App, t: Trigger) -> string {
-	command := fmt.printf_alloc(context.temp_allocator, "cliche --%s", fmt.value(TRIGGER_NAMES[t]))
+	command := fmt.temp("cliche --{}", TRIGGER_NAMES[t])
 	action: Shortcut_Action
 	switch t {
 	case .Region: action = .Region
@@ -338,6 +338,6 @@ trigger_keys_text :: proc(app: ^App, t: Trigger) -> string {
 	case .Edit:   return command   // (no fixed keys: a workflow's own shortcut takes its place)
 	case .Clipboard, .Upload_File: return command   // (the tray and the command: no shortcut of their own)
 	}
-	if keys := shortcut_keys(app, action); keys != "" { return fmt.printf_alloc(context.temp_allocator, "%s, %s", fmt.value(keys), fmt.value(command)) }
+	if keys := shortcut_keys(app, action); keys != "" { return fmt.temp("{}, {}", keys, command) }
 	return command
 }

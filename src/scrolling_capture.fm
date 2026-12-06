@@ -178,7 +178,7 @@ Scroll_Grab :: proc(user: rawptr) -> (shot: Shot, error: Flow_Error)
 // first frame of a run skips this), then until two captures in a row are equal (it stopped). At `bound` the newest
 // capture is taken: a page that never moved gives a frame equal to `last`, which the stitcher reads as its end.
 scroll_settle :: proc(last: []u8, first: bool, bound: time.Duration, grab: Scroll_Grab, user: rawptr) -> (shot: Shot, error: Flow_Error) {
-	deadline := time.tick_add(os.tick_now(), bound)
+	deadline := time.monotonic_advance(time.monotonic_now(), bound)
 	moved := first
 	newest: Shot
 	have := false
@@ -196,8 +196,8 @@ scroll_settle :: proc(last: []u8, first: bool, bound: time.Duration, grab: Scrol
 		}
 		if have { shot_free(&newest) }
 		newest, have = c, true
-		if stable || os.tick_diff(os.tick_now(), deadline) <= 0 { return newest, .None }
-		thread.sleep_milliseconds(SCROLL_PACE_MS)
+		if stable || time.monotonic_diff(time.monotonic_now(), deadline) <= 0 { return newest, .None }
+		thread.sleep(time.Duration(SCROLL_PACE_MS) * time.Millisecond)
 	}
 }
 
@@ -233,7 +233,7 @@ scroll_ignore_columns :: proc(logical: int, scale: f32) -> int {
 // pointer is off (a pointer stays where the page moves).
 scroll_frame_work :: proc(st: ^Scroll_Stitch, s: ^capture.Session, job: Job_Scroll_Frame) -> Result_Scroll_Frame {
 	first := !st.active
-	if first { thread.sleep_milliseconds(SCROLL_OVERLAY_GONE_MS) }
+	if first { thread.sleep(time.Duration(SCROLL_OVERLAY_GONE_MS) * time.Millisecond) }
 	Grab :: struct { s: ^capture.Session, rect: Rect }
 	g := Grab{s, job.rect}
 	grab :: proc(user: rawptr) -> (shot: Shot, error: Flow_Error) {
@@ -250,7 +250,7 @@ scroll_frame_work :: proc(st: ^Scroll_Stitch, s: ^capture.Session, job: Job_Scro
 		st.active = true
 	}
 	moved, result := pic.stitch_add(&st.stitcher, {pixels = shot.rgba, width = shot.size.x, height = shot.size.y})
-	memory.allocator_free_slice(context.allocator, st.last)
+	memory.free(st.last, context.allocator)
 	st.last, st.scale = shot.rgba, shot.scale
 	return {result = result, moved = moved}
 }
@@ -275,7 +275,7 @@ scroll_stitch_free :: proc(st: ^Scroll_Stitch) {
 		img, ok := pic.stitch_end(&st.stitcher)
 		if ok { pic.destroy(&img) }
 	}
-	memory.allocator_free_slice(context.allocator, st.last)
+	memory.free(st.last, context.allocator)
 	st^ = {}
 }
 

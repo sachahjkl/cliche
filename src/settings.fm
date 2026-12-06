@@ -3,11 +3,11 @@
 // The preferences: one registry (trame:config). The user's file is <config dir>/FromentSoftware/Cliche/prefs; `--pref name=value`
 // overrides a preference for one run. A preference is applied as soon as it changes (app_prefs_changed).
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
@@ -139,7 +139,7 @@ prefs_open :: proc(p: ^config.Prefs, args: []string) -> (rest: collections.Array
 	prefs_register(p)
 	_, file_problems := config.load_file(p, prefs_file(), .User)
 	rest, problems = config.apply_args(p, args, context.temp_allocator)
-	collections.array_alloc_append_slice(&problems, collections.array_alloc_slice(&file_problems))
+	collections.append_slice(&problems, collections.to_slice(&file_problems))
 	return
 }
 
@@ -171,7 +171,7 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 	s.record_max_s = int(config.int_of(p, "record.max_length"))
 	s.record_cursor = config.bool_of(p, "record.cursor")
 	s.history_size, s.history_view, s.history_thumbnail = history_settings_read(p)
-	s.ocr_languages = strings.clone_or_empty(allocator, strings.trim_space(config.string_of(p, "capture.ocr_languages")))
+	s.ocr_languages = (strings.clone(strings.trim_space(config.string_of(p, "capture.ocr_languages")), allocator) or_else "")
 	s.auto_interval_s = max(int(config.int_of(p, "capture.auto_interval")), 1)
 	s.auto_source = .Screen
 	auto_source := config.string_of(p, "capture.auto_source")
@@ -186,22 +186,22 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 	s.dim = f32(config.float_of(p, "region.dim"))
 	s.record_notify = config.bool_of(p, "record.notify")
 	s.record_reveal = config.bool_of(p, "record.reveal")
-	s.uploader = strings.clone_or_empty(allocator, config.string_of(p, "upload.uploader"))
-	s.folder = strings.clone_or_empty(allocator, strings.trim_space(config.string_of(p, "save.folder")))
-	s.name_pattern = strings.clone_or_empty(allocator, config.string_of(p, "save.name"))
+	s.uploader = (strings.clone(config.string_of(p, "upload.uploader"), allocator) or_else "")
+	s.folder = (strings.clone(strings.trim_space(config.string_of(p, "save.folder")), allocator) or_else "")
+	s.name_pattern = (strings.clone(config.string_of(p, "save.name"), allocator) or_else "")
 	s.quality = clamp(f32(config.float_of(p, "save.quality")), 0.01, 1)
 	s.save_as_format = save_as_format_named(config.string_of(p, "save.as_format"))
-	for pref, a in SHORTCUT_PREFS { s.shortcuts[a] = strings.clone_or_empty(allocator, strings.trim_space(config.string_of(p, pref))) }
+	for pref, a in SHORTCUT_PREFS { s.shortcuts[a] = (strings.clone(strings.trim_space(config.string_of(p, pref)), allocator) or_else "") }
 	return
 }
 
 settings_free :: proc(s: ^Settings, allocator: Allocator = context.allocator) {
 	prefs_page.appearance_destroy(&s.appearance)
-	memory.allocator_free_string(allocator, s.ocr_languages)
-	memory.allocator_free_string(allocator, s.uploader)
-	memory.allocator_free_string(allocator, s.folder)
-	memory.allocator_free_string(allocator, s.name_pattern)
-	for v in s.shortcuts { memory.allocator_free_string(allocator, v) }
+	memory.free(s.ocr_languages, allocator)
+	memory.free(s.uploader, allocator)
+	memory.free(s.folder, allocator)
+	memory.free(s.name_pattern, allocator)
+	for v in s.shortcuts { memory.free(v, allocator) }
 	s^ = {}
 }
 
@@ -214,7 +214,7 @@ save_folder_default :: proc(allocator: Allocator = context.allocator) -> string 
 		pictures = path_join(home, "Pictures")
 	}
 	shots := path_join(pictures, "Screenshots")
-	if folder_exists(shots) { return strings.clone_or_empty(allocator, shots) }
+	if folder_exists(shots) { return (strings.clone(shots, allocator) or_else "") }
 	return path_join(pictures, APP_NAME, allocator)
 }
 
@@ -231,13 +231,13 @@ Crash_Settings :: struct {
 
 crash_settings_keep :: proc(c: ^Crash_Settings, p: ^config.Prefs) {
 	text := config.export(p, .Own, allocator = context.temp_allocator)
-	sync.atomic_store(&c.size, 0)   // (a crash meanwhile says nothing rather than half of two texts)
+	intrinsics.atomic_store(&c.size, 0)   // (a crash meanwhile says nothing rather than half of two texts)
 	n := copy(c.text[:], text)
-	sync.atomic_store(&c.size, n)
+	intrinsics.atomic_store(&c.size, n)
 }
 
 crash_settings_text :: proc "contextless" (user: rawptr, buf: []u8) -> int {
 	c := (^Crash_Settings)(user)
-	n := min(sync.atomic_load(&c.size), len(buf))
+	n := min(intrinsics.atomic_load(&c.size), len(buf))
 	return copy(buf[:n], c.text[:n])
 }

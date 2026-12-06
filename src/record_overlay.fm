@@ -177,7 +177,7 @@ record_overlay_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	a := app.settings.appearance
 	choice := prefs_page.appearance_choice(a)
 	choice.glow = 1
-	ui.theme_show(&app.shared.theme, collections.array_alloc_slice(&app.themes_file.all), choice, &ro.theme_shown, render.blend_space(&app.shared.r))
+	ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &ro.theme_shown, render.blend_space(&app.shared.r))
 	bp.base = ui.Style{pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = a.font_size, text_pad = 6, cursor = .Arrow}
 }
 
@@ -237,13 +237,13 @@ record_bar_ready :: proc(app: ^App, em, side: f32) {
 				ui.dot("###record_dot", math.round(em * 0.7))   // (the button's words' colour)
 				ui.space(ui.ICON_GAP)
 				ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###record_label", fmt.value(i18n.tr("record button", "Record"))))
+				ui.label(fmt.temp("{}###record_label", i18n.tr("record button", "Record")))
 			}
 		}
 	}
 	if sig.clicked { ro.decision = .Start }
 	if ui.hovered_for(sig) {
-		if ui.tooltip() { ui.tooltip_text(keys != "" ? fmt.printf_alloc(context.temp_allocator, i18n.tr("Start recording (%s)"), fmt.value(keys)) : i18n.tr("Start recording")) }
+		if ui.tooltip() { ui.tooltip_text(keys != "" ? fmt.temp(i18n.tr("Start recording ({})"), keys) : i18n.tr("Start recording")) }
 	}
 	ui.space(ui.CONTROL_GAP)
 	labels := [2]string{"MP4", "GIF"}
@@ -271,9 +271,9 @@ record_bar_running :: proc(app: ^App, em, side: f32) {
 	ui.dot("###live_dot", math.round(em * 0.75), .Danger)
 	ui.space(ui.ICON_GAP)
 	ui.next({width = ui.px(math.round(em * 5.5)), height = ui.pct(1), text_pad = 0, font = ui.mono_font()})
-	ui.label(fmt.printf_alloc(context.temp_allocator, "%s###clock", fmt.value(text)))
+	ui.label(fmt.temp("{}###clock", text))
 	ui.spacer(ui.fill())
-	if record_icon("stop", lucide.SQUARE, keys != "" ? fmt.printf_alloc(context.temp_allocator, i18n.tr("Stop and save (%s)"), fmt.value(keys)) : i18n.tr("Stop and save"), side, can) { ro.decision = .Stop }
+	if record_icon("stop", lucide.SQUARE, keys != "" ? fmt.temp(i18n.tr("Stop and save ({})"), keys) : i18n.tr("Stop and save"), side, can) { ro.decision = .Stop }
 	if record_icon("discard", lucide.X, i18n.tr("Cancel: the recording is deleted"), side, can) { ro.decision = .Cancel }
 }
 

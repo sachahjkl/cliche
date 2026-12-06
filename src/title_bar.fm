@@ -27,7 +27,7 @@ window_title_bar :: proc(h: ^host.Host, title: string, em: f32) {
 		ui.space(ui.ICON_GAP)
 		// (a text that is not clickable moves the window too)
 		ui.next({width = ui.text_size(), height = ui.pct(1)})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###apptitle", fmt.value(title)))
+		ui.label(fmt.temp("{}###apptitle", title))
 		ui.spacer(ui.fill())
 		_, _ = ui.window_buttons()
 	}
@@ -39,7 +39,7 @@ window_title_bar :: proc(h: ^host.Host, title: string, em: f32) {
 app_title_follow :: proc(app: ^App) {
 	integrated := !app.settings.system_title
 	if app.history_window.opened { window_title_set(app.history_window.host.win, integrated) }
-	for ed in collections.array_alloc_slice(&app.editors) { window_title_set(ed.host.win, integrated) }
+	for ed in collections.to_slice(&app.editors) { window_title_set(ed.host.win, integrated) }
 }
 
 @(private = "file")

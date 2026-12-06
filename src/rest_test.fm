@@ -20,7 +20,7 @@ prefs_page :: #import "trame:prefs_page"
 
 @(private = "file")
 make_test_rgba :: proc(w, h: int, r0, g0, b0: u8) -> []u8 {
-	out := memory.allocator_make_slice(context.allocator, u8, w * h * 4)
+	out := (memory.make_slice(u8, w * h * 4, context.allocator) or_else nil)
 	for y in 0 ..< h {
 		for x in 0 ..< w {
 			i := (y * w + x) * 4
@@ -37,8 +37,8 @@ make_test_rgba :: proc(w, h: int, r0, g0, b0: u8) -> []u8 {
 gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 	if !render.REST_SUPPORTED { return }
 
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free(context.allocator, app)
+	app := (memory.new(App, context.allocator) or_else nil)
+	defer memory.free(app, context.allocator)
 	app.shared.rest_after = 30 * time.Millisecond
 	app.prefs = config.prefs_make()
 	prefs_register(&app.prefs)
@@ -57,9 +57,9 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 		settings_free(&app.settings)
 		ui.keymap_destroy(&app.keymap)
 		config.prefs_destroy(&app.prefs)
-		collections.array_alloc_destroy(&app.editors)
-		collections.array_alloc_destroy(&app.wakes)
-		collections.array_alloc_destroy(&app.standards)
+		collections.destroy(&app.editors)
+		collections.destroy(&app.wakes)
+		collections.destroy(&app.standards)
 		ui.chores_stop()
 		prefs_page.themes_file_destroy(&app.themes_file)
 		licence_destroy(app)
@@ -73,13 +73,13 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 	shot1 := Shot{rgba = make_test_rgba(96, 64, 180, 40, 30), size = {96, 64}, source = .Region, scale = 1}
 	if !testing.expect(t, editor_open_shot(ed, shot1), "editor opens shot") { return }
 	sticker := make_test_rgba(24, 24, 20, 190, 90)
-	defer memory.allocator_free_slice(context.allocator, sticker)
+	defer memory.free(sticker, context.allocator)
 	editor_image_add(ed, sticker, {24, 24}, {48, 32})
 
 	blur_style := ed.model.styles[.Blur]
 	blur_px := edit_blur_px(&ed.model.doc, blur_style)
 	edit_add(&ed.model, {kind = .Blur, a = {8, 8}, b = {40, 36}, style = blur_style})
-	collections.array_alloc_append(&ed.blurs, Edit_Blur{
+	collections.append(&ed.blurs, Edit_Blur{
 		radius = blur_px,
 		cell   = max(blur_px / EDIT_BLUR_DOWN, 1),
 		size   = {24, 16},
@@ -91,8 +91,8 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 	testing.expect(t, ed.tex.texture != 0, "editor picture texture created on draw")
 	testing.expect(t, ed.images.count == 1 && ed.images.data[0].tex != 0, "pasted image texture created on draw")
 	testing.expect(t, ed.blurs.count == 1 && ed.blurs.data[0].tex != 0, "blur texture created on draw")
-	before := slice.clone_or_nil(context.allocator, render.read_pixels(&app.shared.r, context.temp_allocator))
-	defer memory.allocator_free_slice(context.allocator, before)
+	before := (slice.clone(render.read_pixels(&app.shared.r, context.temp_allocator), context.allocator) or_else nil)
+	defer memory.free(before, context.allocator)
 
 	// 2. Direct rest and wake must reproduce the exact same frame across all three Kept_Textures.
 	testing.expect(t, host.rest(&app.shared), "host.rest releases device")
@@ -110,8 +110,8 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 	testing.expect_value(t, ed.tex.texture, render.Texture(0))
 	testing.expect_value(t, ed.images.count, 0)
 	testing.expect_value(t, ed.blurs.count, 0)
-	began := os.tick_now()
-	for !render.resting(&app.shared.r) && os.tick_since(began) < REST_TEST_BOUND {
+	began := time.monotonic_now()
+	for !render.resting(&app.shared.r) && time.monotonic_since(began) < REST_TEST_BOUND {
 		platform.wait_event(ed.host.win, 0)
 	}
 	testing.expect(t, render.resting(&app.shared.r), "hidden editor rests automatically after rest_after")
@@ -120,16 +120,16 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 	// 4. Opening a new picture while resting wakes the device and uploads cleanly on draw.
 	shot2 := Shot{rgba = make_test_rgba(96, 64, 30, 60, 180), size = {96, 64}, source = .Region, scale = 1}
 	if !testing.expect(t, editor_open_shot(ed, shot2), "editor opens second shot while resting") { return }
-	woke := os.tick_now()
-	for render.resting(&app.shared.r) && os.tick_since(woke) < REST_TEST_BOUND {
+	woke := time.monotonic_now()
+	for render.resting(&app.shared.r) && time.monotonic_since(woke) < REST_TEST_BOUND {
 		ed.host.settle = 1
 		host.host_frame(&ed.host)
 	}
 	for _ in 0 ..< 3 { ed.host.settle = 1; host.host_frame(&ed.host) }
 	testing.expect(t, render.has_device(&app.shared.r), "device active for second shot")
 	testing.expect(t, ed.tex.texture != 0, "second shot texture uploaded after rest")
-	shot2_pixels := slice.clone_or_nil(context.allocator, render.read_pixels(&app.shared.r, context.temp_allocator))
-	defer memory.allocator_free_slice(context.allocator, shot2_pixels)
+	shot2_pixels := (slice.clone(render.read_pixels(&app.shared.r, context.temp_allocator), context.allocator) or_else nil)
+	defer memory.free(shot2_pixels, context.allocator)
 	testing.expect(t, !slice.equal(shot2_pixels, before), "second shot draws its own picture")
 
 	// 5. Same-size pixel mutation (editor_picture_show) releases Kept_Texture and uploads new pixels.
@@ -143,7 +143,7 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 
 	// 6. Overlay desktop texture handles non-tight row stride, re-uploads after rest, and drops on hide.
 	stride := 80 // 16 * 4 = 64 bytes tight; 80 bytes tests row padding
-	ov_pixels := memory.allocator_make_slice(context.allocator, u8, 16 * stride)
+	ov_pixels := (memory.make_slice(u8, 16 * stride, context.allocator) or_else nil)
 	for y in 0 ..< 16 {
 		for x in 0 ..< 16 {
 			i := y * stride + x * 4

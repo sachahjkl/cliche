@@ -32,7 +32,7 @@ Saved :: struct {
 save_shot :: proc(j: ^Job_Save) -> (out: Saved) {
 	defer job_free_save(j)
 	file := png.encode(j.shot.rgba, j.shot.size.x, j.shot.size.y, .Small)
-	defer memory.allocator_free_slice(context.allocator, file)
+	defer memory.free(file, context.allocator)
 	if file == nil { out.error = .Empty; return }
 	pattern := j.pattern != "" ? j.pattern : DEFAULT_NAME_PATTERN
 	name := name_expand(pattern, stamp_now(), j.shot.source, context.temp_allocator)
@@ -42,13 +42,13 @@ save_shot :: proc(j: ^Job_Save) -> (out: Saved) {
 
 // `file` in the folder (empty: the default one) under `name`, or the first free "name (n)". path: owned.
 save_file :: proc(file: []u8, folder_pref, name: string) -> (path: string, err: Flow_Error) {
-	folder := folder_pref != "" ? strings.clone_or_empty(context.temp_allocator, folder_pref) : save_folder_default(context.temp_allocator)
+	folder := folder_pref != "" ? (strings.clone(folder_pref, context.temp_allocator) or_else "") : save_folder_default(context.temp_allocator)
 	if !os.make_directory_all(folder) && !folder_exists(folder) { return "", .Not_Saved }
 	for n in 1 ..= NAME_TRIES {
 		try := path_join(folder, name_numbered(name, n, context.temp_allocator))
-		if os.path_exists(try) { continue }
+		if os.exists(try) { continue }
 		if !fsx.write_atomic(try, file, {flush = true}) { return "", .Not_Saved }
-		return strings.clone_or_empty(context.allocator, try), .None
+		return (strings.clone(try, context.allocator) or_else ""), .None
 	}
 	return "", .Not_Saved
 }
@@ -94,12 +94,12 @@ save_as_format_named :: proc(name: string) -> Save_Format {
 // extension of no format offered keeps it, and gets the filter's format. Temp allocator.
 save_as_choice :: proc(path: string, filter: int) -> (out: string, format: Save_Format) {
 	format = SAVE_AS_FORMATS[clamp(filter, 0, len(SAVE_AS_FORMATS) - 1)]
-	ext := strings.to_lower_alloc(context.temp_allocator, file_extension(path))
+	ext, _ := strings.to_lower(file_extension(path), context.temp_allocator)
 	switch ext {
 	case ".png":           return path, .Png_Small
 	case ".jpg", ".jpeg":  return path, .Jpeg
 	case ".webp":          return path, .Webp
-	case "":               return (strings.concatenate(context.temp_allocator, []string{path, SAVE_FORMAT_EXTENSION[format]}) or_else ""), format
+	case "":               return (strings.concatenate([]string{path, SAVE_FORMAT_EXTENSION[format]}, context.temp_allocator) or_else ""), format
 	}
 	return path, format
 }
@@ -116,33 +116,32 @@ file_extension :: proc(path: string) -> string {
 
 // An editor's Save as: the file chosen in the system's dialog, written whole (the dialog asked before replacing one).
 save_as_shot :: proc(j: ^Job_Save_As) -> (out: Saved) {
-	defer { shot_free(&j.shot); memory.allocator_free_string(context.allocator, j.path) }
+	defer { shot_free(&j.shot); memory.free(j.path, context.allocator) }
 	file, problem := save_encode(j.shot, j.format, j.quality)
-	defer memory.allocator_free_slice(context.allocator, file)
-	if problem != "" { out.error = .Empty; out.problem = strings.clone_or_empty(context.allocator, problem); return }
+	defer memory.free(file, context.allocator)
+	if problem != "" { out.error = .Empty; out.problem = (strings.clone(problem, context.allocator) or_else ""); return }
 	// (the person's file, often written over: it keeps its mode and owner, and a link to it stays a link)
 	if !write_file(j.path, file, fsx.DOCUMENT) { out.error = .Not_Saved; return }
-	out.path = strings.clone_or_empty(context.allocator, j.path)
+	out.path = (strings.clone(j.path, context.allocator) or_else "")
 	return
 }
 
 @(private = "file")
 job_free_save :: proc(j: ^Job_Save) {
 	shot_free(&j.shot)
-	memory.allocator_free_string(context.allocator, j.folder)
-	memory.allocator_free_string(context.allocator, j.pattern)
+	memory.free(j.folder, context.allocator)
+	memory.free(j.pattern, context.allocator)
 }
 
 // The local date and time now.
 stamp_now :: proc() -> Stamp {
-	now := time.now()
-	local := time.time_from_unix_nanoseconds(time.time_to_unix_nano(now) + i64(timefmt.local_offset_minutes()) * 60 * time.NANOSECONDS_PER_SECOND)
-	year, month, day := time.time_date(local)
-	hour, minute, second, nano := time.precise_clock_from_time(local)
+	now := time.instant_now()
+	local := time.instant_add(now, time.Duration(timefmt.local_offset_minutes()) * time.Minute)
+	dt := time.plain_date_time_from_instant_utc(local)
 	return {
-		year = year, month = month, day = day,
-		hour = hour, minute = minute, second = second,
-		milli = nano / 1_000_000,
+		year = int(dt.date.year), month = int(dt.date.month), day = int(dt.date.day),
+		hour = int(dt.time.hour), minute = int(dt.time.minute), second = int(dt.time.second),
+		milli = int(dt.time.nanosecond) / 1_000_000,
 	}
 }
 
@@ -150,7 +149,7 @@ stamp_now :: proc() -> Stamp {
 // paths, and a folder the system or the person gave may hold either separator: on Windows "/" becomes "\".
 path_join :: proc(folder, name: string, allocator: Allocator = context.temp_allocator) -> string {
 	#if target.OS == .Windows {
-		clean_folder, _ := strings.replace_all(context.temp_allocator, folder, "/", "\\")
+		clean_folder, _ := strings.replace_all(folder, "/", "\\", context.temp_allocator)
 		return fsx.path_join(clean_folder, name, '\\', allocator)
 	} else {
 		return fsx.path_join(folder, name, '/', allocator)
@@ -160,12 +159,12 @@ path_join :: proc(folder, name: string, allocator: Allocator = context.temp_allo
 // A path kept from before (the history's file) in the system's form: on Windows its "/" become "\"; on Linux it
 // stays as it is ("\" is a letter of a name there). "" stays "".
 path_native :: proc(p: string, allocator: Allocator = context.allocator) -> string {
-	if p == "" { return strings.clone_or_empty(allocator, "") }
+	if p == "" { return (strings.clone("", allocator) or_else "") }
 	#if target.OS == .Windows {
-		out, _ := strings.replace_all(allocator, p, "/", "\\")
+		out, _ := strings.replace_all(p, "/", "\\", allocator)
 		return out
 	} else {
-		return strings.clone_or_empty(allocator, p)
+		return (strings.clone(p, allocator) or_else "")
 	}
 }
 

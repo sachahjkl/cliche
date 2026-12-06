@@ -56,7 +56,7 @@ app_record_chosen :: proc(app: ^App, r: Rect) {
 	app_record_start(app)
 	if !record_running(app.record) || !app.settings.record_notify { return }
 	keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif : .Record]
-	body := keys != "" ? fmt.printf_alloc(context.temp_allocator, i18n.tr("Press %s again, or click Cliche's icon, to stop it."), fmt.value(keys)) : i18n.tr("Click Cliche's icon in the notification area to stop it.")
+	body := keys != "" ? fmt.temp(i18n.tr("Press {} again, or click Cliche's icon, to stop it."), keys) : i18n.tr("Click Cliche's icon in the notification area to stop it.")
 	app_announce(app, .Info, i18n.tr("Recording"), body)
 }
 
@@ -67,7 +67,7 @@ app_record_start :: proc(app: ^App) {
 	job := Record_Job{
 		format = record_format(app.record), source = capture.Stream_Region{app.record_region}, kind = .Region,
 		fps = s.record_fps, gif_fps = s.gif_fps, gif_width = s.gif_width, cursor = s.record_cursor,
-		max_ms = i64(s.record_max_s) * 1000, folder = strings.clone_or_empty(context.allocator, s.folder), pattern = strings.clone_or_empty(context.allocator, s.name_pattern),
+		max_ms = i64(s.record_max_s) * 1000, folder = (strings.clone(s.folder, context.allocator) or_else ""), pattern = (strings.clone(s.name_pattern, context.allocator) or_else ""),
 	}
 	app_tray_icon(app, recording = true)
 	app_tray_menu(app)
@@ -123,7 +123,7 @@ app_record_messages :: proc(app: ^App) {
 			record_overlay_redraw(app)
 		case Record_Tick:
 			app_record_step(app, Record_Progress{v.elapsed_ms})
-			if app.tray != nil { platform.tray_set_tooltip(app.tray, fmt.printf_alloc(context.temp_allocator, i18n.tr("Cliche: recording, %s"), fmt.value(timefmt.stopwatch(f64(v.elapsed_ms), {padded = true})))) }
+			if app.tray != nil { platform.tray_set_tooltip(app.tray, fmt.temp(i18n.tr("Cliche: recording, {}"), timefmt.stopwatch(f64(v.elapsed_ms), {padded = true}))) }
 			record_overlay_redraw(app)
 		case Record_Ended:
 			_, discarding := app.record.(Record_Discarding)

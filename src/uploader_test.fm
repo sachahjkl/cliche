@@ -238,11 +238,11 @@ uploader_requests :: proc(t: ^testing.T) {
 	PREFIX :: "multipart/form-data; boundary="
 	testing.expect(t, strings.has_prefix(r.headers[1].value, PREFIX))
 	boundary := r.headers[1].value[len(PREFIX):]
-	expected := strings.concatenate(context.temp_allocator, []string{
+	expected := strings.concatenate([]string{
 		"--", boundary, "\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nshot 1.png\r\n",
 		"--", boundary, "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"shot 1.png\"\r\nContent-Type: image/png\r\n\r\n\x89PNG\r\n",
 		"--", boundary, "--\r\n",
-	}) or_else ""
+	}, context.temp_allocator) or_else ""
 	testing.expect_value(t, string(r.body), expected)
 
 	bucket, _ := uploader_parse(transmute([]u8)string(BINARY_SXCU), "", context.temp_allocator)

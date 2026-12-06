@@ -91,34 +91,34 @@ app_shortcuts_stop :: proc(app: ^App) {
 
 @(private = "file")
 bound_workflows_free :: proc(app: ^App) {
-	for b in collections.array_alloc_slice(&app.shortcuts_workflows) {
-		memory.allocator_free_string(context.allocator, b.keys)
-		memory.allocator_free_string(context.allocator, b.name)
+	for b in collections.to_slice(&app.shortcuts_workflows) {
+		memory.free(b.keys, context.allocator)
+		memory.free(b.name, context.allocator)
 	}
-	collections.array_alloc_destroy(&app.shortcuts_workflows)
+	collections.destroy(&app.shortcuts_workflows)
 	app.shortcuts_workflows = {}
 }
 
 // The whole set, again (after a change of keys): the fixed ones, then each workflow's.
 app_shortcuts_bind :: proc(app: ^App) {
 	flows := workflows_shortcuts(&app.workflows)
-	list := collections.array_alloc_make(context.temp_allocator, shortcuts.Shortcut, len(Shortcut_Action) + len(flows))
+	list := collections.array_make(shortcuts.Shortcut, len(Shortcut_Action) + len(flows), context.temp_allocator)
 	for a in Shortcut_Action {
 		hk, _ := platform.hotkey_parse(app.settings.shortcuts[a])   // ("": none asked)
-		collections.array_alloc_append(&list, shortcuts.Shortcut{id = SHORTCUT_IDS[a], description = i18n.tr(SHORTCUT_TEXT[a]), trigger = hk})
+		collections.append(&list, shortcuts.Shortcut{id = SHORTCUT_IDS[a], description = i18n.tr(SHORTCUT_TEXT[a]), trigger = hk})
 	}
 	for &k, a in app.shortcuts_bound {
-		memory.allocator_free_string(context.allocator, k)
-		k = strings.clone_or_empty(context.allocator, app.settings.shortcuts[a])
+		memory.free(k, context.allocator)
+		k = (strings.clone(app.settings.shortcuts[a], context.allocator) or_else "")
 	}
 	bound_workflows_free(app)
 	for f in flows {
 		hk, _ := platform.hotkey_parse(f.keys)
-		collections.array_alloc_append(&list, shortcuts.Shortcut{id = workflow_shortcut_id(f.workflow), description = fmt.printf_alloc(context.temp_allocator, i18n.tr("Run the workflow \"%s\""), fmt.value(f.name)), trigger = hk})
-		collections.array_alloc_append(&app.shortcuts_workflows, Bound_Workflow{f.workflow, strings.clone_or_empty(context.allocator, f.keys), strings.clone_or_empty(context.allocator, f.name)})
+		collections.append(&list, shortcuts.Shortcut{id = workflow_shortcut_id(f.workflow), description = fmt.temp(i18n.tr("Run the workflow \"{}\""), f.name), trigger = hk})
+		collections.append(&app.shortcuts_workflows, Bound_Workflow{f.workflow, (strings.clone(f.keys, context.allocator) or_else ""), (strings.clone(f.name, context.allocator) or_else "")})
 	}
 	app.shortcuts_workflows_version = app.workflows.version
-	shortcuts.bind(app.shortcuts, collections.array_alloc_slice(&list))
+	shortcuts.bind(app.shortcuts, collections.to_slice(&list))
 }
 
 // The keys pressed since the last turn of the loop, run. The workflows' keys are bound again first when they changed.

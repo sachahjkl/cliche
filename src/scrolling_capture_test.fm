@@ -30,7 +30,7 @@ Page :: struct {
 page_make :: proc(height, view, rows_per_notch: int) -> Page {
 	width := 8
 	p := Page{width = width, height = height, view = view, rows_per_notch = rows_per_notch, wheel_ok = true}
-	p.pixels = memory.allocator_make_slice(context.allocator, u8, width * height * 4)
+	p.pixels = (memory.make_slice(u8, width * height * 4, context.allocator) or_else nil)
 	for y in 0 ..< height {
 		for x in 0 ..< width {
 			i := (y * width + x) * 4
@@ -42,8 +42,8 @@ page_make :: proc(height, view, rows_per_notch: int) -> Page {
 
 @(private = "file")
 page_destroy :: proc(p: ^Page) {
-	memory.allocator_free_slice(context.allocator, p.pixels)
-	collections.array_alloc_destroy(&p.wheels)
+	memory.free(p.pixels, context.allocator)
+	collections.destroy(&p.wheels)
 }
 
 // The fake capture: the rows the window shows now.
@@ -57,7 +57,7 @@ page_grab :: proc(user: rawptr) -> (shot: Shot, error: Flow_Error) {
 		at = p.before
 	}
 	stride := p.width * 4
-	rgba, _ := slice.clone(context.allocator, p.pixels[at * stride:][:p.view * stride])
+	rgba, _ := slice.clone(p.pixels[at * stride:][:p.view * stride], context.allocator)
 	if p.thumb > 0 {
 		// The bar does not scroll with the page: its track is the same on every screen, its thumb moves down a step.
 		top := at * p.view / p.height
@@ -78,7 +78,7 @@ page_grab :: proc(user: rawptr) -> (shot: Shot, error: Flow_Error) {
 page_wheel :: proc(p: ^Page, notches: int) -> bool {
 	if !p.wheel_ok { return false }
 	if notches == 0 { return true }
-	collections.array_alloc_append(&p.wheels, notches)
+	collections.append(&p.wheels, notches)
 	p.before = p.offset
 	p.offset = clamp(p.offset + notches * p.rows_per_notch, 0, p.height - p.view)
 	p.stale = p.lag
@@ -110,7 +110,7 @@ drive :: proc(t: ^testing.T, p: ^Page, notches, max_frames: int, o: pic.Stitch_O
 	act, _ = scroll_step(&run, Scroll_Chosen{})
 	st := pic.stitch_begin(o)
 	last: []u8
-	defer memory.allocator_free_slice(context.allocator, last)
+	defer memory.free(last, context.allocator)
 	for {
 		switch act.kind {
 		case .Capture:
@@ -120,7 +120,7 @@ drive :: proc(t: ^testing.T, p: ^Page, notches, max_frames: int, o: pic.Stitch_O
 				continue
 			}
 			_, result := pic.stitch_add(&st, {pixels = shot.rgba, width = shot.size.x, height = shot.size.y})
-			memory.allocator_free_slice(context.allocator, last)
+			memory.free(last, context.allocator)
 			last = shot.rgba
 			act, _ = scroll_step(&run, Scroll_Frame{result = result})
 			if p.cancel_after > 0 && run.frames >= p.cancel_after {
@@ -154,7 +154,7 @@ scrolling_stops_at_the_end_of_the_page :: proc(t: ^testing.T) {
 	defer pic.destroy(&d.img)
 	testing.expect(t, d.kept && d.why == .Done)
 	testing.expect(t, page_top(&p, d.img, 600), "the picture is the page")
-	for n in collections.array_alloc_slice(&p.wheels) { testing.expect_value(t, n, 3) }
+	for n in collections.to_slice(&p.wheels) { testing.expect_value(t, n, 3) }
 }
 
 // The most screens: the run stops with that many, the page's top.
@@ -190,7 +190,7 @@ scrolling_retries_a_smaller_step_once :: proc(t: ^testing.T) {
 	testing.expect(t, d.kept && d.why == .Done)
 	testing.expect(t, page_top(&p, d.img, 600), "the picture is the page")
 	testing.expect(t, p.wheels.count > 2 && p.wheels.data[0] == 3 && p.wheels.data[1] == -2, "back by the difference to one notch")
-	for n in collections.array_alloc_slice(&p.wheels)[2:] { testing.expect_value(t, n, 1) }
+	for n in collections.to_slice(&p.wheels)[2:] { testing.expect_value(t, n, 1) }
 
 	// A smaller step that still moves more than a screen: no second retry; what was gathered is kept.
 	q := page_make(600, 100, 120)
@@ -199,7 +199,7 @@ scrolling_retries_a_smaller_step_once :: proc(t: ^testing.T) {
 	defer pic.destroy(&e.img)
 	testing.expect(t, e.kept && e.why == .Done)
 	testing.expect(t, page_top(&q, e.img, 100), "the first screen alone")
-	testing.expect(t, slice.equal(collections.array_alloc_slice(&q.wheels), []int{3, -2}), "one retry")
+	testing.expect(t, slice.equal(collections.to_slice(&q.wheels), []int{3, -2}), "one retry")
 
 	// A step of one notch has nothing smaller to try.
 	r := page_make(600, 100, 120)
@@ -207,7 +207,7 @@ scrolling_retries_a_smaller_step_once :: proc(t: ^testing.T) {
 	f := drive(t, &r, 1, 50)
 	defer pic.destroy(&f.img)
 	testing.expect(t, f.kept && page_top(&r, f.img, 100))
-	testing.expect(t, slice.equal(collections.array_alloc_slice(&r.wheels), []int{1}), "no retry")
+	testing.expect(t, slice.equal(collections.to_slice(&r.wheels), []int{1}), "no retry")
 }
 
 // Escape: the run drops what it gathered.
@@ -316,7 +316,7 @@ scrolling_leaves_the_scroll_bar_out :: proc(t: ^testing.T) {
 	defer pic.destroy(&e.img)
 	testing.expect(t, e.kept && e.why == .Done)
 	testing.expect(t, page_top_left(&q, e.img, 100, 2), "the first screen alone")
-	testing.expect(t, slice.equal(collections.array_alloc_slice(&q.wheels), []int{3, -2}), "No_Overlap, the smaller step, No_Overlap again")
+	testing.expect(t, slice.equal(collections.to_slice(&q.wheels), []int{3, -2}), "No_Overlap, the smaller step, No_Overlap again")
 }
 
 // The preference's logical pixels in the frame's pixels: rounded up, none for 0.

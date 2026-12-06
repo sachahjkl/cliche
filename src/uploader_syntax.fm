@@ -56,7 +56,7 @@ syntax_expand :: proc(text: string, s: Syntax, allocator: Allocator = context.te
 	e := Expander{syntax = s}
 	parsed, _ := expand_from(&e, text, false, 0)
 	if e.problem != "" { return "", e.problem }
-	return strings.clone_or_empty(allocator, parsed), ""
+	return (strings.clone(parsed, allocator) or_else ""), ""
 }
 
 @(private = "file")
@@ -69,7 +69,7 @@ Expander :: struct {
 // in_call: the text is a call's name, and a `:` starts its parameters.
 @(private = "file")
 expand_from :: proc(e: ^Expander, text: string, in_call: bool, start: int) -> (out: string, end: int) {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	escape := false
 	i := start
 	for ; i < len(text); i += 1 {
@@ -79,7 +79,7 @@ expand_from :: proc(e: ^Expander, text: string, in_call: bool, start: int) -> (o
 			case c == '{':
 				parsed: string
 				parsed, i = expand_from(e, text, true, i + 1)
-				strings.allocator_builder_append_string(&b, parsed)
+				strings.builder_write_string(&b, parsed)
 				continue
 			case c == '}' || c == '|':
 				return finish(e, &b, in_call, nil), i
@@ -87,25 +87,25 @@ expand_from :: proc(e: ^Expander, text: string, in_call: bool, start: int) -> (o
 				escape = true
 				continue
 			case in_call && c == ':':
-				params := collections.array_alloc_make(context.temp_allocator, string)
+				params := collections.array_make(string, 0, context.temp_allocator)
 				for {
 					p: string
 					p, i = expand_from(e, text, false, i + 1)
-					collections.array_alloc_append(&params, p)
+					collections.append(&params, p)
 					if i >= len(text) || text[i] != '|' { break }
 				}
-				return call(e, strings.allocator_builder_to_string(&b), collections.array_alloc_slice(&params)), i
+				return call(e, strings.to_string(&b), collections.to_slice(&params)), i
 			}
 		}
 		escape = false
-		strings.allocator_builder_append_byte(&b, c)
+		strings.builder_write_byte(&b, c)
 	}
 	return finish(e, &b, in_call, nil), i
 }
 
 @(private = "file")
-finish :: proc(e: ^Expander, b: ^strings.Allocator_Builder, in_call: bool, params: []string) -> string {
-	return in_call ? call(e, strings.allocator_builder_to_string(b), params) : strings.allocator_builder_to_string(b)
+finish :: proc(e: ^Expander, b: ^strings.Builder, in_call: bool, params: []string) -> string {
+	return in_call ? call(e, strings.to_string(b), params) : strings.to_string(b)
 }
 
 @(private = "file")
@@ -121,7 +121,7 @@ call :: proc(e: ^Expander, name: string, params: []string) -> string {
 	n := ascii.lower(name, context.temp_allocator)
 	answer_names := n == "response" || n == "responseurl" || n == "header" || n == "json" || n == "xml" || n == "regex"
 	if answer_names && s.answer == nil {
-		return fail(e, fmt.printf_alloc(context.temp_allocator, i18n.tr("{%s} reads the host's answer: it is only for the URLs read from it"), fmt.value(name)))
+		return fail(e, fmt.temp(i18n.tr("{{{}}} reads the host's answer: it is only for the URLs read from it"), name))
 	}
 	switch n {
 	case "filename":    return s.url_encode ? url_encode(s.file_name) : s.file_name
@@ -135,11 +135,9 @@ call :: proc(e: ^Expander, name: string, params: []string) -> string {
 	case "base64":
 		text := param(params, 0)
 		if text == "" { return "" }
-		src := transmute([]u8)text
-		buf := memory.allocator_make_slice(context.temp_allocator, u8, base.base64_encoded_len(len(src)))
-		written, err := base.base64_encode(buf, src)
+		written, err := base.base64_encode(transmute([]u8)text, allocator = context.temp_allocator)
 		if err != .None { return "" }
-		return string(written)
+		return written
 	case "response":    return s.answer.text
 	case "responseurl": return s.answer.url
 	case "header":
@@ -168,23 +166,23 @@ call :: proc(e: ^Expander, name: string, params: []string) -> string {
 		return text
 	}
 	if name == "" { return fail(e, i18n.tr("an empty {} in the uploader")) }
-	return fail(e, fmt.printf_alloc(context.temp_allocator, i18n.tr("the uploader uses {%s}, which Cliche does not know"), fmt.value(name)))
+	return fail(e, fmt.temp(i18n.tr("the uploader uses {{{}}}, which Cliche does not know"), name))
 }
 
 // Percent-encoding of everything but A-Z a-z 0-9 - _ . ~ (ShareX's URLHelpers.URLEncode).
 url_encode :: proc(s: string, allocator: Allocator = context.temp_allocator) -> string {
 	hex := "0123456789ABCDEF"
-	b := strings.allocator_builder_make(allocator, len(s))
+	b := strings.builder_make(len(s), allocator)
 	for c in transmute([]u8)s {
 		switch c {
-		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_', '.', '~': strings.allocator_builder_append_byte(&b, c)
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_', '.', '~': strings.builder_write_byte(&b, c)
 		case:
-			strings.allocator_builder_append_byte(&b, '%')
-			strings.allocator_builder_append_byte(&b, hex[c >> 4])
-			strings.allocator_builder_append_byte(&b, hex[c & 15])
+			strings.builder_write_byte(&b, '%')
+			strings.builder_write_byte(&b, hex[c >> 4])
+			strings.builder_write_byte(&b, hex[c & 15])
 		}
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 // JSON
@@ -192,7 +190,7 @@ url_encode :: proc(s: string, allocator: Allocator = context.temp_allocator) -> 
 // The value at `path` in the JSON `text`, as text (temp allocator): a string as it is, a number or a boolean as written,
 // null or nothing there "". An object or an array is a problem (ShareX refuses them too).
 json_select :: proc(text, path: string) -> (out: string, problem: string) {
-	value, err := json.parse_value(context.temp_allocator, transmute([]u8)text, allow_comments = true, allow_trailing_commas = true)
+	value, err := json.parse(text, {allow_comments = true, allow_trailing_commas = true}, context.temp_allocator)
 	if err.kind != .None { return "", i18n.tr("the host's answer is not JSON") }
 	p := path
 	if strings.has_prefix(p, "$") { p = p[1:] }
@@ -203,7 +201,7 @@ json_select :: proc(text, path: string) -> (out: string, problem: string) {
 			p = p[1:]
 		case '[':
 			close := strings.index_byte(p, ']')
-			if close < 0 { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the JSON path %q has a [ with no ]"), fmt.value(path)) }
+			if close < 0 { return "", fmt.temp(i18n.tr("the JSON path {:q} has a [ with no ]"), path) }
 			inner := strings.trim_space(p[1:close])
 			p = p[close + 1:]
 			if len(inner) >= 2 && (inner[0] == '\'' || inner[0] == '"') && inner[len(inner) - 1] == inner[0] {
@@ -214,7 +212,7 @@ json_select :: proc(text, path: string) -> (out: string, problem: string) {
 				v = next_v
 			} else {
 				index, ok := strconv.parse_int(inner, 10)
-				if !ok { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the JSON path %q has an index Cliche does not read: [%s]"), fmt.value(path), fmt.value(inner)) }
+				if !ok { return "", fmt.temp(i18n.tr("the JSON path {:q} has an index Cliche does not read: [{}]"), path, inner) }
 				arr, is_arr := v.(json.Array)
 				if !is_arr { return "", "" }
 				items := json.array_slice(&arr)
@@ -235,12 +233,12 @@ json_select :: proc(text, path: string) -> (out: string, problem: string) {
 	}
 	switch x in v {
 	case json.String:  return string(x), ""
-	case json.Integer: return fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(x)), ""
-	case json.Float:   return fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(x)), ""
+	case json.Integer: return fmt.temp("{}", x), ""
+	case json.Float:   return fmt.temp("{}", x), ""
 	case json.Boolean: return x ? "True" : "False", ""   // (as .NET writes them: ShareX's own)
 	case json.Null:    return "", ""
 	case json.Array, json.Object:
-		return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the JSON path %q is a list or an object, not a text"), fmt.value(path))
+		return "", fmt.temp(i18n.tr("the JSON path {:q} is a list or an object, not a text"), path)
 	}
 	return "", ""
 }
@@ -306,28 +304,28 @@ xml_parse_name :: proc(p: ^Xml_Parser) -> string {
 @(private = "file")
 xml_decode_entities :: proc(s: string) -> string {
 	if strings.index_byte(s, '&') < 0 { return s }
-	b := strings.allocator_builder_make(context.temp_allocator, len(s))
+	b := strings.builder_make(len(s), context.temp_allocator)
 	i := 0
 	for i < len(s) {
 		if s[i] != '&' {
-			strings.allocator_builder_append_byte(&b, s[i])
+			strings.builder_write_byte(&b, s[i])
 			i += 1
 			continue
 		}
 		semi := strings.index_byte(s[i + 1:], ';')
 		if semi < 0 {
-			strings.allocator_builder_append_byte(&b, '&')
+			strings.builder_write_byte(&b, '&')
 			i += 1
 			continue
 		}
 		ent := s[i + 1 : i + 1 + semi]
 		decoded := true
 		switch ent {
-		case "amp":  strings.allocator_builder_append_byte(&b, '&')
-		case "lt":   strings.allocator_builder_append_byte(&b, '<')
-		case "gt":   strings.allocator_builder_append_byte(&b, '>')
-		case "quot": strings.allocator_builder_append_byte(&b, '"')
-		case "apos": strings.allocator_builder_append_byte(&b, '\'')
+		case "amp":  strings.builder_write_byte(&b, '&')
+		case "lt":   strings.builder_write_byte(&b, '<')
+		case "gt":   strings.builder_write_byte(&b, '>')
+		case "quot": strings.builder_write_byte(&b, '"')
+		case "apos": strings.builder_write_byte(&b, '\'')
 		case:
 			if len(ent) >= 2 && ent[0] == '#' {
 				code: u64
@@ -338,7 +336,7 @@ xml_decode_entities :: proc(s: string) -> string {
 					code, ok = strconv.parse_u64(ent[1:], 10)
 				}
 				if ok && code <= u64(utf8.MAXIMUM_RUNE) && utf8.is_valid_rune(u32(code)) {
-					strings.allocator_builder_append_rune(&b, u32(code))
+					strings.builder_write_rune(&b, rune(code))
 				} else {
 					decoded = false
 				}
@@ -349,11 +347,11 @@ xml_decode_entities :: proc(s: string) -> string {
 		if decoded {
 			i += semi + 2
 		} else {
-			strings.allocator_builder_append_byte(&b, '&')
+			strings.builder_write_byte(&b, '&')
 			i += 1
 		}
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 // Skips `<?...?>`, `<!--...-->`, and `<!DOCTYPE ...>` / `<!...>` declarations.
@@ -404,10 +402,10 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 	if name == "" { return -1, false }
 
 	id = p.doc.elements.count
-	collections.array_alloc_append(&p.doc.elements, Xml_Element{
+	collections.append(&p.doc.elements, Xml_Element{
 		ident    = name,
-		attribs  = collections.array_alloc_make(context.temp_allocator, Xml_Attr),
-		children = collections.array_alloc_make(context.temp_allocator, Xml_Child),
+		attribs  = collections.array_make(Xml_Attr, 0, context.temp_allocator),
+		children = collections.array_make(Xml_Child, 0, context.temp_allocator),
 	})
 
 	// Parse attributes until `>` or `/>`.
@@ -438,7 +436,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 		if p.pos >= len(p.src) { return -1, false }
 		attr_val := xml_decode_entities(p.src[val_start:p.pos])
 		p.pos += 1
-		collections.array_alloc_append(&p.doc.elements.data[id].attribs, Xml_Attr{key = attr_key, val = attr_val})
+		collections.append(&p.doc.elements.data[id].attribs, Xml_Attr{key = attr_key, val = attr_val})
 	}
 	if self_closing { return id, true }
 
@@ -448,7 +446,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 			text_start := p.pos
 			for p.pos < len(p.src) && p.src[p.pos] != '<' { p.pos += 1 }
 			text := xml_decode_entities(p.src[text_start:p.pos])
-			collections.array_alloc_append(&p.doc.elements.data[id].children, Xml_Child(text))
+			collections.append(&p.doc.elements.data[id].children, Xml_Child(text))
 			continue
 		}
 		rest := p.src[p.pos:]
@@ -468,7 +466,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 			end := strings.index_string(rest[9:], "]]>")
 			if end < 0 { return -1, false }
 			cdata := rest[9 : 9 + end]
-			collections.array_alloc_append(&p.doc.elements.data[id].children, Xml_Child(cdata))
+			collections.append(&p.doc.elements.data[id].children, Xml_Child(cdata))
 			p.pos += 9 + end + 3
 		case strings.has_prefix(rest, "<?"):
 			end := strings.index_string(rest[2:], "?>")
@@ -477,7 +475,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 		case:
 			child_id, child_ok := xml_parse_element(p)
 			if !child_ok { return -1, false }
-			collections.array_alloc_append(&p.doc.elements.data[id].children, Xml_Child(child_id))
+			collections.append(&p.doc.elements.data[id].children, Xml_Child(child_id))
 		}
 	}
 	return -1, false
@@ -488,7 +486,7 @@ xml_parse_doc :: proc(src: string) -> (doc: Xml_Doc, ok: bool) {
 	s := strings.trim_prefix(src, "\xEF\xBB\xBF")
 	p := Xml_Parser{
 		src = s,
-		doc = Xml_Doc{elements = collections.array_alloc_make(context.temp_allocator, Xml_Element)},
+		doc = Xml_Doc{elements = collections.array_make(Xml_Element, 0, context.temp_allocator)},
 	}
 	if !xml_skip_misc(&p) { return {}, false }
 	if p.pos >= len(p.src) || p.src[p.pos] != '<' { return {}, false }
@@ -502,8 +500,8 @@ xml_parse_doc :: proc(src: string) -> (doc: Xml_Doc, ok: bool) {
 xml_select :: proc(text, xpath: string) -> (out: string, problem: string) {
 	doc, ok := xml_parse_doc(text)
 	if !ok { return "", i18n.tr("the host's answer is not XML") }
-	nodes := collections.array_alloc_make(context.temp_allocator, int)
-	collections.array_alloc_append(&nodes, XML_DOCUMENT)
+	nodes := collections.array_make(int, 0, context.temp_allocator)
+	collections.append(&nodes, XML_DOCUMENT)
 	rest := xpath
 	for len(rest) > 0 {
 		descendant := false
@@ -514,33 +512,33 @@ xml_select :: proc(text, xpath: string) -> (out: string, problem: string) {
 		end := strings.index_byte(rest, '/')
 		step := end < 0 ? rest : rest[:end]
 		rest = end < 0 ? "" : rest[end:]
-		if step == "" { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the XPath %q has an empty step"), fmt.value(xpath)) }
-		if descendant { nodes = xml_descendants(&doc, collections.array_alloc_slice(&nodes)) }
+		if step == "" { return "", fmt.temp(i18n.tr("the XPath {:q} has an empty step"), xpath) }
+		if descendant { nodes = xml_descendants(&doc, collections.to_slice(&nodes)) }
 		if step[0] == '@' || step == "text()" {
 			if rest != "" || nodes.count == 0 { return "", "" }
 			el := nodes.data[0]
 			if el == XML_DOCUMENT { return "", "" }
 			if step == "text()" { return xml_text(&doc, el, false), "" }
-			for a in collections.array_alloc_slice(&doc.elements.data[el].attribs) {
+			for a in collections.to_slice(&doc.elements.data[el].attribs) {
 				if a.key == step[1:] { return a.val, "" }
 			}
 			return "", ""
 		}
 		name, position := step, 0
 		if open := strings.index_byte(step, '['); open >= 0 {
-			if !strings.has_suffix(step, "]") { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the XPath %q has a [ with no ]"), fmt.value(xpath)) }
+			if !strings.has_suffix(step, "]") { return "", fmt.temp(i18n.tr("the XPath {:q} has a [ with no ]"), xpath) }
 			parse_ok: bool
 			position, parse_ok = strconv.parse_int(step[open + 1:len(step) - 1], 10)
-			if !parse_ok || position < 1 { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the XPath %q has a condition Cliche does not read: %s"), fmt.value(xpath), fmt.value(step[open:])) }
+			if !parse_ok || position < 1 { return "", fmt.temp(i18n.tr("the XPath {:q} has a condition Cliche does not read: {}"), xpath, step[open:]) }
 			name = step[:open]
 		}
-		next := collections.array_alloc_make(context.temp_allocator, int)
-		for parent in collections.array_alloc_slice(&nodes) {
+		next := collections.array_make(int, 0, context.temp_allocator)
+		for parent in collections.to_slice(&nodes) {
 			seen := 0
 			for child in xml_children(&doc, parent) {
 				if name != "*" && doc.elements.data[child].ident != name { continue }
 				seen += 1
-				if position == 0 || seen == position { collections.array_alloc_append(&next, child) }
+				if position == 0 || seen == position { collections.append(&next, child) }
 			}
 		}
 		nodes = next
@@ -551,43 +549,43 @@ xml_select :: proc(text, xpath: string) -> (out: string, problem: string) {
 
 @(private = "file")
 xml_children :: proc(doc: ^Xml_Doc, el: int) -> []int {
-	out := collections.array_alloc_make(context.temp_allocator, int)
+	out := collections.array_make(int, 0, context.temp_allocator)
 	if el == XML_DOCUMENT {
-		if doc.elements.count > 0 { collections.array_alloc_append(&out, 0) }
-		return collections.array_alloc_slice(&out)
+		if doc.elements.count > 0 { collections.append(&out, 0) }
+		return collections.to_slice(&out)
 	}
-	for v in collections.array_alloc_slice(&doc.elements.data[el].children) {
-		if child, is_child := v.(int); is_child { collections.array_alloc_append(&out, child) }
+	for v in collections.to_slice(&doc.elements.data[el].children) {
+		if child, is_child := v.(int); is_child { collections.append(&out, child) }
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // Each node and all below it, in document order: what `//` steps from.
 @(private = "file")
 xml_descendants :: proc(doc: ^Xml_Doc, nodes: []int) -> collections.Array(int) {
-	out := collections.array_alloc_make(context.temp_allocator, int)
+	out := collections.array_make(int, 0, context.temp_allocator)
 	for n in nodes { xml_walk(doc, n, &out) }
 	return out
 }
 
 @(private = "file")
 xml_walk :: proc(doc: ^Xml_Doc, el: int, into: ^collections.Array(int)) {
-	collections.array_alloc_append(into, el)
+	collections.append(into, el)
 	for child in xml_children(doc, el) { xml_walk(doc, child, into) }
 }
 
 @(private = "file")
 xml_text :: proc(doc: ^Xml_Doc, el: int, deep: bool) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	xml_write_text(doc, el, deep, &b)
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 @(private = "file")
-xml_write_text :: proc(doc: ^Xml_Doc, el: int, deep: bool, into: ^strings.Allocator_Builder) {
-	for v in collections.array_alloc_slice(&doc.elements.data[el].children) {
+xml_write_text :: proc(doc: ^Xml_Doc, el: int, deep: bool, into: ^strings.Builder) {
+	for v in collections.to_slice(&doc.elements.data[el].children) {
 		switch x in v {
-		case string: strings.allocator_builder_append_string(into, x)
+		case string: strings.builder_write_string(into, x)
 		case int:    if deep { xml_write_text(doc, x, deep, into) }
 		}
 	}
@@ -717,7 +715,7 @@ re_match_class :: proc(c: ^Re_Class, r: u32) -> bool {
 		if sh in c.shorthands && re_match_shorthand(sh, r) { hit = true; break }
 	}
 	if !hit {
-		for rng in collections.array_alloc_slice(&c.ranges) {
+		for rng in collections.to_slice(&c.ranges) {
 			if r >= rng.lo && r <= rng.hi { hit = true; break }
 		}
 	}
@@ -727,21 +725,21 @@ re_match_class :: proc(c: ^Re_Class, r: u32) -> bool {
 @(private = "file")
 re_add_node :: proc(p: ^Re_Parser, node: Re_Ast) -> int {
 	id := p.nodes.count
-	collections.array_alloc_append(&p.nodes, node)
+	collections.append(&p.nodes, node)
 	return id
 }
 
 @(private = "file")
 re_add_class :: proc(p: ^Re_Parser, c: Re_Class) -> int {
 	id := p.classes.count
-	collections.array_alloc_append(&p.classes, c)
+	collections.append(&p.classes, c)
 	return id
 }
 
 @(private = "file")
 re_next_rune :: proc(p: ^Re_Parser) -> (r: u32, ok: bool) {
 	if p.pos >= len(p.src) { return 0, false }
-	cp, w := strings.utf8_decode(p.src[p.pos:])
+	cp, w := utf8.decode_rune_string(p.src[p.pos:])
 	if w <= 0 { return 0, false }
 	p.pos += w
 	return cp, true
@@ -777,7 +775,7 @@ re_parse_escape_rune :: proc(p: ^Re_Parser) -> (r: u32, sh: Re_Shorthand, is_sh:
 
 @(private = "file")
 re_parse_class :: proc(p: ^Re_Parser) -> int {
-	c := Re_Class{ranges = collections.array_alloc_make(context.temp_allocator, Re_Range)}
+	c := Re_Class{ranges = collections.array_make(Re_Range, 0, context.temp_allocator)}
 	if p.pos < len(p.src) && p.src[p.pos] == '^' {
 		c.negated = true
 		p.pos += 1
@@ -819,9 +817,9 @@ re_parse_class :: proc(p: ^Re_Parser) -> int {
 				hi = r
 			}
 			if hi < lo { p.err = true; return -1 }
-			collections.array_alloc_append(&c.ranges, Re_Range{lo = lo, hi = hi})
+			collections.append(&c.ranges, Re_Range{lo = lo, hi = hi})
 		} else {
-			collections.array_alloc_append(&c.ranges, Re_Range{lo = lo, hi = lo})
+			collections.append(&c.ranges, Re_Range{lo = lo, hi = lo})
 		}
 	}
 	p.err = true
@@ -833,26 +831,26 @@ re_parse_expr :: proc(p: ^Re_Parser) -> int {
 	first := re_parse_branch(p)
 	if p.err { return -1 }
 	if p.pos >= len(p.src) || p.src[p.pos] != '|' { return first }
-	alts := collections.array_alloc_make(context.temp_allocator, int)
-	collections.array_alloc_append(&alts, first)
+	alts := collections.array_make(int, 0, context.temp_allocator)
+	collections.append(&alts, first)
 	for p.pos < len(p.src) && p.src[p.pos] == '|' {
 		p.pos += 1
 		next := re_parse_branch(p)
 		if p.err { return -1 }
-		collections.array_alloc_append(&alts, next)
+		collections.append(&alts, next)
 	}
 	return re_add_node(p, Re_Ast{kind = .Alt, items = alts})
 }
 
 @(private = "file")
 re_parse_branch :: proc(p: ^Re_Parser) -> int {
-	items := collections.array_alloc_make(context.temp_allocator, int)
+	items := collections.array_make(int, 0, context.temp_allocator)
 	for p.pos < len(p.src) {
 		ch := p.src[p.pos]
 		if ch == '|' || ch == ')' { break }
 		piece := re_parse_piece(p)
 		if p.err { return -1 }
-		collections.array_alloc_append(&items, piece)
+		collections.append(&items, piece)
 	}
 	if items.count == 0 { return re_add_node(p, Re_Ast{kind = .Empty}) }
 	if items.count == 1 { return items.data[0] }
@@ -967,7 +965,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 				if end <= 0 { p.err = true; return -1 }
 				p.group_count += 1
 				group_id = p.group_count
-				collections.map_alloc_set(&p.names, p.src[name_start : name_start + end], group_id)
+				collections.set(&p.names, p.src[name_start : name_start + end], group_id)
 				p.pos += end + 1
 			case strings.has_prefix(rest, "?<") && !strings.has_prefix(rest, "?<=") && !strings.has_prefix(rest, "?<!"):
 				p.pos += 2
@@ -976,7 +974,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 				if end <= 0 { p.err = true; return -1 }
 				p.group_count += 1
 				group_id = p.group_count
-				collections.map_alloc_set(&p.names, p.src[name_start : name_start + end], group_id)
+				collections.set(&p.names, p.src[name_start : name_start + end], group_id)
 				p.pos += end + 1
 			case strings.has_prefix(rest, "?'"):
 				p.pos += 2
@@ -985,7 +983,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 				if end <= 0 { p.err = true; return -1 }
 				p.group_count += 1
 				group_id = p.group_count
-				collections.map_alloc_set(&p.names, p.src[name_start : name_start + end], group_id)
+				collections.set(&p.names, p.src[name_start : name_start + end], group_id)
 				p.pos += end + 1
 			case:
 				// Reject lookahead (?= (?!, lookbehind (?<= (?<!, and any unsupported (?...) extension.
@@ -1025,7 +1023,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 @(private = "file")
 re_emit :: proc(prog: ^Re_Program, inst: Re_Inst) -> int {
 	pc := prog.code.count
-	collections.array_alloc_append(&prog.code, inst)
+	collections.append(&prog.code, inst)
 	return pc
 }
 
@@ -1051,23 +1049,23 @@ re_emit_ast :: proc(prog: ^Re_Program, nodes: []Re_Ast, id: int) {
 		re_emit_ast(prog, nodes, node.child)
 		re_emit(prog, Re_Inst{op = .Save, a = node.group_id * 2 + 1})
 	case .Seq:
-		for item in collections.array_alloc_slice(&node.items) {
+		for item in collections.to_slice(&node.items) {
 			re_emit_ast(prog, nodes, item)
 		}
 	case .Alt:
-		items := collections.array_alloc_slice(&node.items)
-		jmps := collections.array_alloc_make(context.temp_allocator, int, len(items))
+		items := collections.to_slice(&node.items)
+		jmps := collections.array_make(int, len(items), context.temp_allocator)
 		for i in 0 ..< len(items) - 1 {
 			split_pc := re_emit(prog, Re_Inst{op = .Split})
 			prog.code.data[split_pc].a = prog.code.count
 			re_emit_ast(prog, nodes, items[i])
 			jmp_pc := re_emit(prog, Re_Inst{op = .Jmp})
-			collections.array_alloc_append(&jmps, jmp_pc)
+			collections.append(&jmps, jmp_pc)
 			prog.code.data[split_pc].b = prog.code.count
 		}
 		re_emit_ast(prog, nodes, items[len(items) - 1])
 		end_pc := prog.code.count
-		for jmp_pc in collections.array_alloc_slice(&jmps) {
+		for jmp_pc in collections.to_slice(&jmps) {
 			prog.code.data[jmp_pc].a = end_pc
 		}
 	case .Repeat:
@@ -1112,14 +1110,14 @@ re_emit_ast :: proc(prog: ^Re_Program, nodes: []Re_Ast, id: int) {
 re_compile :: proc(pattern: string) -> (prog: Re_Program, ok: bool) {
 	p := Re_Parser{
 		src     = pattern,
-		nodes   = collections.array_alloc_make(context.temp_allocator, Re_Ast),
-		classes = collections.array_alloc_make(context.temp_allocator, Re_Class),
-		names   = collections.map_alloc_make(context.temp_allocator, string, int),
+		nodes   = collections.array_make(Re_Ast, 0, context.temp_allocator),
+		classes = collections.array_make(Re_Class, 0, context.temp_allocator),
+		names   = collections.map_make(string, int, 0, context.temp_allocator),
 	}
 	root := re_parse_expr(&p)
 	if p.err || p.pos != len(pattern) { return {}, false }
 	prog = Re_Program{
-		code        = collections.array_alloc_make(context.temp_allocator, Re_Inst),
+		code        = collections.array_make(Re_Inst, 0, context.temp_allocator),
 		classes     = p.classes,
 		group_count = p.group_count,
 		names       = p.names,
@@ -1129,7 +1127,7 @@ re_compile :: proc(pattern: string) -> (prog: Re_Program, ok: bool) {
 	re_emit(&prog, Re_Inst{op = .Any_Rune})
 	re_emit(&prog, Re_Inst{op = .Jmp, a = 0})
 	re_emit(&prog, Re_Inst{op = .Save, a = 0})
-	re_emit_ast(&prog, collections.array_alloc_slice(&p.nodes), root)
+	re_emit_ast(&prog, collections.to_slice(&p.nodes), root)
 	re_emit(&prog, Re_Inst{op = .Save, a = 1})
 	re_emit(&prog, Re_Inst{op = .Match})
 	return prog, true
@@ -1148,12 +1146,12 @@ re_is_word_boundary :: proc(text: string, sp: int) -> bool {
 		// Step back to start of previous UTF-8 rune.
 		i := sp - 1
 		for i > 0 && (text[i] & 0xC0) == 0x80 { i -= 1 }
-		r, _ := strings.utf8_decode(text[i:])
+		r, _ := utf8.decode_rune_string(text[i:])
 		before = re_is_word_rune(r)
 	}
 	after := false
 	if sp < len(text) {
-		r, _ := strings.utf8_decode(text[sp:])
+		r, _ := utf8.decode_rune_string(text[sp:])
 		after = re_is_word_rune(r)
 	}
 	return before != after
@@ -1171,7 +1169,7 @@ re_add_thread :: proc(prog: ^Re_Program, list: ^collections.Array(Re_Thread), pc
 		re_add_thread(prog, list, inst.a, saved, sp, text, visited, gen)
 		re_add_thread(prog, list, inst.b, saved, sp, text, visited, gen)
 	case .Save:
-		next_saved := memory.allocator_make_slice(context.temp_allocator, int, len(saved))
+		next_saved := (memory.make_slice(int, len(saved), context.temp_allocator) or_else nil)
 		copy(next_saved, saved)
 		if inst.a >= 0 && inst.a < len(next_saved) { next_saved[inst.a] = sp }
 		re_add_thread(prog, list, pc + 1, next_saved, sp, text, visited, gen)
@@ -1183,19 +1181,19 @@ re_add_thread :: proc(prog: ^Re_Program, list: ^collections.Array(Re_Thread), pc
 		want := inst.a == 0
 		if re_is_word_boundary(text, sp) == want { re_add_thread(prog, list, pc + 1, saved, sp, text, visited, gen) }
 	case .Char, .Dot, .Any_Rune, .Class, .Match:
-		collections.array_alloc_append(list, Re_Thread{pc = pc, saved = saved})
+		collections.append(list, Re_Thread{pc = pc, saved = saved})
 	}
 }
 
 @(private = "file")
 re_match :: proc(prog: ^Re_Program, text: string) -> (groups: []string, matched: bool) {
 	slots := (prog.group_count + 1) * 2
-	init_saved := memory.allocator_make_slice(context.temp_allocator, int, slots)
+	init_saved := (memory.make_slice(int, slots, context.temp_allocator) or_else nil)
 	for &v in init_saved { v = -1 }
 
-	visited := memory.allocator_make_slice(context.temp_allocator, int, prog.code.count)
-	clist := collections.array_alloc_make(context.temp_allocator, Re_Thread)
-	nlist := collections.array_alloc_make(context.temp_allocator, Re_Thread)
+	visited := (memory.make_slice(int, prog.code.count, context.temp_allocator) or_else nil)
+	clist := collections.array_make(Re_Thread, 0, context.temp_allocator)
+	nlist := collections.array_make(Re_Thread, 0, context.temp_allocator)
 	gen := 1
 	re_add_thread(prog, &clist, 0, init_saved, 0, text, visited, gen)
 
@@ -1206,13 +1204,13 @@ re_match :: proc(prog: ^Re_Program, text: string) -> (groups: []string, matched:
 		width := 0
 		at_eof := sp >= len(text)
 		if !at_eof {
-			ch, width = strings.utf8_decode(text[sp:])
+			ch, width = utf8.decode_rune_string(text[sp:])
 			if width <= 0 { width = 1 }
 		}
 		next_sp := sp + width
-		collections.array_alloc_clear(&nlist)
+		collections.clear(&nlist)
 		gen += 1
-		for th in collections.array_alloc_slice(&clist) {
+		for th in collections.to_slice(&clist) {
 			inst := prog.code.data[th.pc]
 			if inst.op == .Match {
 				best = th.saved
@@ -1236,7 +1234,7 @@ re_match :: proc(prog: ^Re_Program, text: string) -> (groups: []string, matched:
 		sp = next_sp
 	}
 	if !matched { return nil, false }
-	groups = memory.allocator_make_slice(context.temp_allocator, string, prog.group_count + 1)
+	groups = (memory.make_slice(string, prog.group_count + 1, context.temp_allocator) or_else nil)
 	for g in 0 ..= prog.group_count {
 		lo, hi := best[g * 2], best[g * 2 + 1]
 		if lo >= 0 && hi >= lo && hi <= len(text) {
@@ -1250,7 +1248,7 @@ re_match :: proc(prog: ^Re_Program, text: string) -> (groups: []string, matched:
 // (?<name>...), (?'name'...) or (?P<name>...)).
 regex_select :: proc(text, pattern, group: string) -> (out: string, problem: string) {
 	prog, ok := re_compile(pattern)
-	if !ok { return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("Cliche cannot read the regular expression %q (no lookahead or lookbehind here)"), fmt.value(pattern)) }
+	if !ok { return "", fmt.temp(i18n.tr("Cliche cannot read the regular expression {:q} (no lookahead or lookbehind here)"), pattern) }
 	groups, matched := re_match(&prog, text)
 	if !matched { return "", "" }
 	index := 0
@@ -1258,10 +1256,10 @@ regex_select :: proc(text, pattern, group: string) -> (out: string, problem: str
 		number, is_number := strconv.parse_int(group, 10)
 		if is_number {
 			index = number
-		} else if named_idx, found := collections.map_alloc_get(&prog.names, group); found {
+		} else if named_idx, found := collections.get(&prog.names, group); found {
 			index = named_idx
 		} else {
-			return "", fmt.printf_alloc(context.temp_allocator, i18n.tr("the regular expression %q has no group named %q"), fmt.value(pattern), fmt.value(group))
+			return "", fmt.temp(i18n.tr("the regular expression {:q} has no group named {:q}"), pattern, group)
 		}
 	}
 	if index < 0 || index >= len(groups) { return "", "" }

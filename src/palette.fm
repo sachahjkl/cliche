@@ -27,7 +27,7 @@ palette_choices_path :: proc(name: string, headless: bool, allocator: Allocator 
 // An item's id: an entry's or a workflow's number, as text (the usage memory's key: never a title).
 @(private = "file")
 palette_id :: proc(id: u64, allocator: Allocator = context.temp_allocator) -> string {
-	return fmt.printf_alloc(allocator, "%d", fmt.value(id))
+	return fmt.to_string("{}", id, allocator = allocator)
 }
 
 // The number an item's id holds (0: none).
@@ -58,10 +58,10 @@ captures_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 captures_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
 	h := &app.history_window.history
-	entries := collections.array_alloc_slice(&h.entries)
+	entries := collections.to_slice(&h.entries)
 	a: ui.Palette_Answer
 	al := ui.palette_answer_allocator(&a)
-	a.items = memory.allocator_make_slice(al, ui.Palette_Item, len(entries))
+	a.items = (memory.make_slice(ui.Palette_Item, len(entries), al) or_else nil)
 	for i in 0 ..< len(entries) {
 		e := entries[len(entries) - 1 - i]
 		detail := e.url != "" ? e.url : e.path
@@ -109,10 +109,10 @@ workflows_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 @(private = "file")
 workflows_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
-	list := collections.array_alloc_slice(&app.workflows.set.list)
+	list := collections.to_slice(&app.workflows.set.list)
 	a: ui.Palette_Answer
 	al := ui.palette_answer_allocator(&a)
-	a.items = memory.allocator_make_slice(al, ui.Palette_Item, len(list))
+	a.items = (memory.make_slice(ui.Palette_Item, len(list), al) or_else nil)
 	for &wf, i in list {
 		a.items[i] = ui.palette_item_clone({id = palette_id(wf.id), title = wf.name, detail = workflow_triggers_text(&wf), icon = lucide.GIT_FORK}, al)
 	}

@@ -67,19 +67,19 @@ job_node_free :: proc(j: ^Job_Node) {
 }
 
 node_defaults_free :: proc(d: ^Node_Defaults) {
-	memory.allocator_free_string(context.allocator, d.folder)
-	memory.allocator_free_string(context.allocator, d.pattern)
-	memory.allocator_free_string(context.allocator, d.uploader)
-	memory.allocator_free_string(context.allocator, d.languages)
+	memory.free(d.folder, context.allocator)
+	memory.free(d.pattern, context.allocator)
+	memory.free(d.uploader, context.allocator)
+	memory.free(d.languages, context.allocator)
 	d^ = {}
 }
 
 result_node_free :: proc(r: ^Result_Node) {
 	flowgraph.value_release(&r.input)
 	for &v in r.result.outputs { flowgraph.value_release(&v) }
-	memory.allocator_free_string(context.allocator, r.result.message)
-	memory.allocator_free_slice(context.allocator, r.thumbnail)
-	memory.allocator_free_slice(context.allocator, r.clipboard_png)
+	memory.free(r.result.message, context.allocator)
+	memory.free(r.thumbnail, context.allocator)
+	memory.free(r.clipboard_png, context.allocator)
 	r^ = {}
 }
 
@@ -115,8 +115,8 @@ node_work :: proc(j: ^Job_Node, fonts: ^host.Worker_Fonts) -> (out: Result_Node)
 		if u == nil { return node_failed(out, i18n.tr("no URL shortener is set up")) }
 		short, problem := shorten_url(u^, address)
 		if problem != "" {
-			message := strings.clone_or_empty(context.temp_allocator, problem)
-			memory.allocator_free_string(context.allocator, problem)
+			message := (strings.clone(problem, context.temp_allocator) or_else "")
+			memory.free(problem, context.allocator)
 			return node_failed(out, message)
 		}
 		out.result.outputs[0] = run_value(PORT_URL, {text = short, origin = .Shorten_Url})
@@ -127,12 +127,12 @@ node_work :: proc(j: ^Job_Node, fonts: ^host.Worker_Fonts) -> (out: Result_Node)
 		u, _ := uploader_find(list, flowgraph.param_text(&CATALOG, n, "service"), .Share)
 		if u == nil { return node_failed(out, i18n.tr("no URL sharing service is set up: put its .sxcu in the uploaders' folder")) }
 		if problem := share_url(u^, address); problem != "" {
-			message := strings.clone_or_empty(context.temp_allocator, problem)
-			memory.allocator_free_string(context.allocator, problem)
+			message := (strings.clone(problem, context.temp_allocator) or_else "")
+			memory.free(problem, context.allocator)
 			return node_failed(out, message)
 		}
 		// (the same address goes on: the service gives none back, and what follows may copy or open it)
-		out.result.outputs[0] = run_value(PORT_URL, {text = strings.clone_or_empty(context.allocator, address), origin = .Share_Url})
+		out.result.outputs[0] = run_value(PORT_URL, {text = (strings.clone(address, context.allocator) or_else ""), origin = .Share_Url})
 	case .Open:
 		target := strings.trim_space(in_text)
 		if target == "" { return node_failed(out, i18n.tr("nothing came in to open")) }
@@ -141,7 +141,7 @@ node_work :: proc(j: ^Job_Node, fonts: ^host.Worker_Fonts) -> (out: Result_Node)
 		if !opened { return node_failed(out, i18n.tr("the system cannot open it")) }
 	case .Delete_File:
 		if in_text == "" { return node_failed(out, i18n.tr("no file came in")) }
-		if os.remove(in_text) != .None && os.path_exists(in_text) { return node_failed(out, i18n.tr("the file cannot be deleted")) }
+		if os.remove(in_text) != .None && os.exists(in_text) { return node_failed(out, i18n.tr("the file cannot be deleted")) }
 	case .Make_Qr:
 		made, problem := qr_picture(n, in_text)
 		if problem != "" { return node_failed(out, problem) }
@@ -177,7 +177,7 @@ node_work :: proc(j: ^Job_Node, fonts: ^host.Worker_Fonts) -> (out: Result_Node)
 @(private = "file")
 node_failed :: proc(out: Result_Node, message: string) -> Result_Node {
 	out := out
-	out.result = {outcome = .Failed, message = strings.clone_or_empty(context.allocator, message)}
+	out.result = {outcome = .Failed, message = (strings.clone(message, context.allocator) or_else "")}
 	return out
 }
 
@@ -308,7 +308,7 @@ node_save :: proc(n: ^flowgraph.Node, shot: Shot, d: Node_Defaults) -> (path: st
 		if !pic.webp_available() { return "", {}, 0, i18n.tr("this build has no WebP encoder") }
 		file = pic.webp_encode(img, quality, format == .Webp_Lossless)
 	}
-	defer memory.allocator_free_slice(context.allocator, file)
+	defer memory.free(file, context.allocator)
 	if file == nil { return "", {}, 0, i18n.tr(FLOW_ERROR_TEXT[.Empty]) }
 	pattern := flowgraph.param_text(&CATALOG, n, "name")
 	if pattern == "" { pattern = d.pattern }
@@ -346,11 +346,11 @@ node_upload :: proc(n: ^flowgraph.Node, input: flowgraph.Value, d: Node_Defaults
 		file_name = data.text[strings.last_index_any(data.text, "/\\") + 1:]
 	case:
 		if data.text == "" { return "", i18n.tr("no text came in") }
-		file = memory.allocator_make_slice(context.allocator, u8, len(data.text))
+		file = (memory.make_slice(u8, len(data.text), context.allocator) or_else nil)
 		copy(file, transmute([]u8)data.text)
 		file_name = name_with_extension(name_expand(d.pattern != "" ? d.pattern : DEFAULT_NAME_PATTERN, stamp_now(), .Region, context.temp_allocator), ".txt")
 	}
-	defer memory.allocator_free_slice(context.allocator, file)
+	defer memory.free(file, context.allocator)
 	if len(file) == 0 { return "", i18n.tr(FLOW_ERROR_TEXT[.Empty]) }
 	list, _ := uploaders_load(context.temp_allocator)
 	name := flowgraph.param_text(&CATALOG, n, "uploader")
@@ -359,9 +359,9 @@ node_upload :: proc(n: ^flowgraph.Node, input: flowgraph.Value, d: Node_Defaults
 	if u == nil { return "", i18n.tr("no uploader is set up") }
 	url, problem = upload_shot(u^, file, file_name)
 	if problem != "" {
-		memory.allocator_free_string(context.allocator, url)
-		p := strings.clone_or_empty(context.temp_allocator, problem)
-		memory.allocator_free_string(context.allocator, problem)
+		memory.free(url, context.allocator)
+		p := (strings.clone(problem, context.temp_allocator) or_else "")
+		memory.free(problem, context.allocator)
 		return "", p
 	}
 	return url, ""
@@ -413,7 +413,7 @@ picture_decode :: proc(data: []u8) -> (rgba: []u8, size: [2]int, ok: bool) {
 	}
 	img, decoded := platform.clipboard_image_decode(mime, data)
 	if !decoded { return }
-	memory.allocator_free_slice(context.allocator, img.png)
+	memory.free(img.png, context.allocator)
 	return img.rgba, img.size, true
 }
 
@@ -439,18 +439,18 @@ Result_Run_Input :: struct {
 }
 
 job_run_input_free :: proc(j: ^Job_Run_Input) {
-	memory.allocator_free_slice(context.allocator, j.image)
-	memory.allocator_free_string(context.allocator, j.mime)
-	for p in j.paths { memory.allocator_free_string(context.allocator, p) }
-	memory.allocator_free_slice(context.allocator, j.paths)
-	memory.allocator_free_string(context.allocator, j.text)
+	memory.free(j.image, context.allocator)
+	memory.free(j.mime, context.allocator)
+	for p in j.paths { memory.free(p, context.allocator) }
+	memory.free(j.paths, context.allocator)
+	memory.free(j.text, context.allocator)
 	j^ = {}
 }
 
 result_run_input_free :: proc(r: ^Result_Run_Input) {
 	for &v in r.values { flowgraph.value_release(&v) }
-	memory.allocator_free_slice(context.allocator, r.values)
-	memory.allocator_free_string(context.allocator, r.problem)
+	memory.free(r.values, context.allocator)
+	memory.free(r.problem, context.allocator)
 	r^ = {}
 }
 
@@ -458,31 +458,31 @@ result_run_input_free :: proc(r: ^Result_Run_Input) {
 run_input_work :: proc(j: ^Job_Run_Input) -> (out: Result_Run_Input) {
 	defer job_run_input_free(j)
 	out = {workflow = j.workflow, origin = j.origin}
-	values := collections.array_alloc_make(context.temp_allocator, flowgraph.Value, max(len(j.paths), 1))
+	values := collections.array_make(flowgraph.Value, max(len(j.paths), 1), context.temp_allocator)
 	switch {
 	case j.image != nil:
 		img, ok := platform.clipboard_image_decode(j.mime, j.image)
 		if !ok || img.rgba == nil {
-			out.problem = strings.clone_or_empty(context.allocator, i18n.tr("the clipboard's picture cannot be read"))
+			out.problem = (strings.clone(i18n.tr("the clipboard's picture cannot be read"), context.allocator) or_else "")
 			break
 		}
-		memory.allocator_free_slice(context.allocator, img.png)
-		collections.array_alloc_append(&values, run_value(PORT_IMAGE, {shot = {rgba = img.rgba, size = img.size, source = .Region, scale = 1}, origin = .Capture}))
+		memory.free(img.png, context.allocator)
+		collections.append(&values, run_value(PORT_IMAGE, {shot = {rgba = img.rgba, size = img.size, source = .Region, scale = 1}, origin = .Capture}))
 	case len(j.paths) > 0:
 		for p in j.paths {
 			kind, size := fsx.stat_follow(p)
 			if kind == .Absent || kind == .Directory { continue }   // (a folder is no file to upload)
-			collections.array_alloc_append(&values, run_value(PORT_FILE, {text = strings.clone_or_empty(context.allocator, p), bytes = size, origin = .Capture}))
+			collections.append(&values, run_value(PORT_FILE, {text = (strings.clone(p, context.allocator) or_else ""), bytes = size, origin = .Capture}))
 		}
-		if values.count == 0 { out.problem = strings.clone_or_empty(context.allocator, i18n.tr("no file can be read")) }
+		if values.count == 0 { out.problem = (strings.clone(i18n.tr("no file can be read"), context.allocator) or_else "") }
 	case j.text != "":
-		collections.array_alloc_append(&values, run_value(PORT_TEXT, {text = strings.clone_or_empty(context.allocator, j.text), origin = .Capture}))
+		collections.append(&values, run_value(PORT_TEXT, {text = (strings.clone(j.text, context.allocator) or_else ""), origin = .Capture}))
 	case:
-		out.problem = strings.clone_or_empty(context.allocator, i18n.tr("the clipboard holds nothing to use"))
+		out.problem = (strings.clone(i18n.tr("the clipboard holds nothing to use"), context.allocator) or_else "")
 	}
 	if values.count > 0 {
-		out.values = memory.allocator_make_slice(context.allocator, flowgraph.Value, values.count)
-		copy(out.values, collections.array_alloc_slice(&values))
+		out.values = (memory.make_slice(flowgraph.Value, values.count, context.allocator) or_else nil)
+		copy(out.values, collections.to_slice(&values))
 	}
 	return
 }
@@ -509,49 +509,49 @@ Result_Combined :: struct {
 COMBINE_GAP :: 16
 
 job_combine_free :: proc(j: ^Job_Combine) {
-	for p in j.paths { memory.allocator_free_string(context.allocator, p) }
-	memory.allocator_free_slice(context.allocator, j.paths)
-	memory.allocator_free_string(context.allocator, j.folder)
-	memory.allocator_free_string(context.allocator, j.pattern)
+	for p in j.paths { memory.free(p, context.allocator) }
+	memory.free(j.paths, context.allocator)
+	memory.free(j.folder, context.allocator)
+	memory.free(j.pattern, context.allocator)
 	j^ = {}
 }
 
 result_combined_free :: proc(r: ^Result_Combined) {
-	memory.allocator_free_string(context.allocator, r.path)
-	memory.allocator_free_string(context.allocator, r.problem)
+	memory.free(r.path, context.allocator)
+	memory.free(r.problem, context.allocator)
 	r^ = {}
 }
 
 // On the worker: each file decoded, the pictures combined on a transparent ground, the PNG written.
 combine_work :: proc(j: ^Job_Combine) -> (out: Result_Combined) {
 	defer job_combine_free(j)
-	images := collections.array_alloc_make(context.temp_allocator, pic.Image, len(j.paths))
+	images := collections.array_make(pic.Image, len(j.paths), context.temp_allocator)
 	defer {
-		for &img in collections.array_alloc_slice(&images) { pic.destroy(&img) }
+		for &img in collections.to_slice(&images) { pic.destroy(&img) }
 	}
 	for p in j.paths {
 		data, read_ok := fsx.read_all(p, context.allocator)
 		if !read_ok { continue }
 		rgba, size, ok := picture_decode(data)
-		memory.allocator_free_slice(context.allocator, data)
-		if ok { collections.array_alloc_append(&images, pic.Image{pixels = rgba, width = size.x, height = size.y}) }
+		memory.free(data, context.allocator)
+		if ok { collections.append(&images, pic.Image{pixels = rgba, width = size.x, height = size.y}) }
 	}
 	if images.count < 2 {
-		out.problem = strings.clone_or_empty(context.allocator, i18n.tr("two pictures or more must be read to combine them"))
+		out.problem = (strings.clone(i18n.tr("two pictures or more must be read to combine them"), context.allocator) or_else "")
 		return
 	}
-	made := pic.combine(collections.array_alloc_slice(&images), vertical = j.vertical, gap = COMBINE_GAP)
+	made := pic.combine(collections.to_slice(&images), vertical = j.vertical, gap = COMBINE_GAP)
 	defer pic.destroy(&made)
 	file := png.encode(made.pixels, made.width, made.height, .Small)
-	defer memory.allocator_free_slice(context.allocator, file)
+	defer memory.free(file, context.allocator)
 	if file == nil {
-		out.problem = strings.clone_or_empty(context.allocator, i18n.tr(FLOW_ERROR_TEXT[.Empty]))
+		out.problem = (strings.clone(i18n.tr(FLOW_ERROR_TEXT[.Empty]), context.allocator) or_else "")
 		return
 	}
 	name := name_with_extension(name_expand(j.pattern != "" ? j.pattern : DEFAULT_NAME_PATTERN, stamp_now(), .Region, context.temp_allocator), ".png")
 	path, e := save_file(file, j.folder, name)
 	if e != .None {
-		out.problem = strings.clone_or_empty(context.allocator, i18n.tr(FLOW_ERROR_TEXT[e]))
+		out.problem = (strings.clone(i18n.tr(FLOW_ERROR_TEXT[e]), context.allocator) or_else "")
 		return
 	}
 	return {path = path, size = {made.width, made.height}, bytes = i64(len(file))}
@@ -572,7 +572,7 @@ thumbnail_of :: proc(shot: Shot) -> (rgba: []u8, size: [2]int) {
 picture_load :: proc(path: string, workflow: u64) -> Result_Picture {
 	data, read_ok := fsx.read_all(path, context.allocator)
 	if !read_ok { return {workflow = workflow} }
-	defer memory.allocator_free_slice(context.allocator, data)
+	defer memory.free(data, context.allocator)
 	rgba, size, ok := picture_decode(data)
 	if !ok { return {workflow = workflow} }
 	return {shot = {rgba = rgba, size = size, source = .Region, scale = 1}, workflow = workflow, ok = true}

@@ -4,14 +4,14 @@ language fr
 en Repository
 fr Dépôt
 
-en Capture in %d s
-fr Capture dans %d s
+en Capture in {} s
+fr Capture dans {} s
 
 en The colour cannot go to the clipboard
 fr La couleur ne peut pas aller dans le presse-papiers
 
-en Colour %s copied
-fr Couleur %s copiée
+en Colour {} copied
+fr Couleur {} copiée
 
 en No screenshot
 fr Aucune capture d'écran
@@ -76,8 +76,8 @@ fr Annuler l'enregistrement
 en Capture a region and edit
 fr Capturer une zone et la modifier
 
-en Auto capture every %d s
-fr Capture automatique toutes les %d s
+en Auto capture every {} s
+fr Capture automatique toutes les {} s
 
 en Scrolling capture
 fr Capture avec défilement
@@ -124,8 +124,8 @@ fr Capture automatique arrêtée
 en The auto capture cannot start
 fr La capture automatique ne peut pas démarrer
 
-en Auto capture: %s every %d s
-fr Capture automatique : %s toutes les %d s
+en Auto capture: {} every {} s
+fr Capture automatique : {} toutes les {} s
 
 en The tray's menu stops it.
 fr Le menu de l'icône l'arrête.
@@ -593,8 +593,8 @@ fr Numéro
 en Next
 fr Suivant
 
-en %g times larger
-fr %g fois plus grand
+en {} times larger
+fr {} fois plus grand
 
 en Lens shape
 fr Forme de la loupe
@@ -613,14 +613,14 @@ fr Une loupe ronde
 en A rectangular magnifier
 fr Une loupe rectangulaire
 
-en A blur of %d px
-fr Un flou de %d px
+en A blur of {} px
+fr Un flou de {} px
 
 en Pixel size
 fr Taille des pixels
 
-en Pixels of %d px
-fr Des pixels de %d px
+en Pixels of {} px
+fr Des pixels de {} px
 
 en Shadow
 fr Ombre
@@ -670,8 +670,8 @@ fr Ajouter les marges
 en Resize
 fr Redimensionner
 
-en %s (Enter)
-fr %s (Entrée)
+en {} (Enter)
+fr {} (Entrée)
 
 en The picture keeps its size
 fr L'image garde sa taille
@@ -922,8 +922,8 @@ fr Masquer l'aperçu
 en Workflows: what happens after a capture
 fr Scénarios : ce qui se passe après une capture
 
-en Press %s, or click Cliche's icon in the notification area: each capture comes here.
-fr Appuyez sur %s, ou cliquez sur l'icône de Cliche dans la zone de notification : chaque capture arrive ici.
+en Press {}, or click Cliche's icon in the notification area: each capture comes here.
+fr Appuyez sur {}, ou cliquez sur l'icône de Cliche dans la zone de notification : chaque capture arrive ici.
 
 en Click Cliche's icon in the notification area, or run cliche --region: each capture comes here.
 fr Cliquez sur l'icône de Cliche dans la zone de notification, ou lancez cliche --region : chaque capture arrive ici.
@@ -943,24 +943,24 @@ fr Aucune capture ne contient ces mots, ou n'est de ce type.
 en Clear the search
 fr Effacer la recherche
 
-en %d captures
-en+ %d captures
-fr %d capture
-fr+ %d captures
+en {} captures
+en+ {} captures
+fr {} capture
+fr+ {} captures
 
-en %d of %d captures
-en+ %d of %d captures
-fr %d capture sur %d
-fr+ %d captures sur %d
+en {} of {} captures
+en+ {} of {} captures
+fr {} capture sur {}
+fr+ {} captures sur {}
 
-en %s, %d selected
-fr %s, %d sélectionnées
+en {}, {} selected
+fr {}, {} sélectionnées
 
 en File missing
 fr Fichier manquant
 
-en %s (missing)
-fr %s (manquant)
+en {} (missing)
+fr {} (manquant)
 
 en Nothing selected
 fr Aucune sélection
@@ -977,14 +977,14 @@ fr Aucune image
 en The file is deleted
 fr Le fichier est supprimé
 
-en %d files are deleted
-fr %d fichiers sont supprimés
+en {} files are deleted
+fr {} fichiers sont supprimés
 
-en Delete %d files for good?
-fr Supprimer définitivement %d fichiers ?
+en Delete {} files for good?
+fr Supprimer définitivement {} fichiers ?
 
-en Delete %s for good?
-fr Supprimer définitivement %s ?
+en Delete {} for good?
+fr Supprimer définitivement {} ?
 
 en The files go from the disk, not to the trash. Their lines stay in the history, marked missing.
 fr Les fichiers quittent le disque, sans passer par la corbeille. Leurs lignes restent dans l'historique, marquées manquantes.
@@ -1016,8 +1016,8 @@ fr Combinaison des images…
 en Removed from the history
 fr Retirée de l'historique
 
-en %d removed from the history
-fr %d retirées de l'historique
+en {} removed from the history
+fr {} retirées de l'historique
 
 en The file stays.
 fr Le fichier reste.
@@ -1076,8 +1076,8 @@ fr l'enregistrement a été arrêté avant de commencer
 en the recording could not be saved
 fr l'enregistrement n'a pas pu être sauvegardé
 
-en Press %s again, or click Cliche's icon, to stop it.
-fr Appuyez de nouveau sur %s, ou cliquez sur l'icône de Cliche, pour l'arrêter.
+en Press {} again, or click Cliche's icon, to stop it.
+fr Appuyez de nouveau sur {}, ou cliquez sur l'icône de Cliche, pour l'arrêter.
 
 en Click Cliche's icon in the notification area to stop it.
 fr Cliquez sur l'icône de Cliche dans la zone de notification pour l'arrêter.
@@ -1085,8 +1085,8 @@ fr Cliquez sur l'icône de Cliche dans la zone de notification pour l'arrêter.
 en Recording
 fr Enregistrement
 
-en Cliche: recording, %s
-fr Cliche : enregistrement, %s
+en Cliche: recording, {}
+fr Cliche : enregistrement, {}
 
 en GIF saved
 fr GIF sauvegardé
@@ -1101,8 +1101,8 @@ ctx record button
 en Record
 fr Démarrer
 
-en Start recording (%s)
-fr Démarrer l'enregistrement (%s)
+en Start recording ({})
+fr Démarrer l'enregistrement ({})
 
 en A video (H.264)
 fr Une vidéo (H.264)
@@ -1122,8 +1122,8 @@ fr Sauvegarde…
 en Deleting…
 fr Suppression…
 
-en Stop and save (%s)
-fr Arrêter et sauvegarder (%s)
+en Stop and save ({})
+fr Arrêter et sauvegarder ({})
 
 en Stop and save
 fr Arrêter et sauvegarder
@@ -1431,11 +1431,11 @@ fr Grande
 en This desktop draws no title bar for Cliche's windows (GNOME): Cliche keeps its own.
 fr Ce bureau ne dessine pas de barre de titre pour les fenêtres de Cliche (GNOME) : Cliche garde la sienne.
 
-en For example: %s
-fr Par exemple : %s
+en For example: {}
+fr Par exemple : {}
 
-en Now: %s
-fr Actuellement : %s
+en Now: {}
+fr Actuellement : {}
 
 en Choose a folder…
 fr Choisir un dossier…
@@ -1488,8 +1488,8 @@ fr Lire le texte d'une zone
 en Read a QR code in a region
 fr Lire un code QR dans une zone
 
-en Run the workflow "%s"
-fr Exécuter le scénario « %s »
+en Run the workflow "{}"
+fr Exécuter le scénario « {} »
 
 en the file is not JSON
 fr le fichier n'est pas du JSON
@@ -1503,41 +1503,41 @@ fr le fichier est pour un ShareX antérieur à 12.4 : exportez-le de nouveau dep
 en the file has no RequestURL
 fr le fichier n'a pas de RequestURL
 
-en the RequestMethod %q is not one of ShareX's
-fr la RequestMethod %q n'est pas une de celles de ShareX
+en the RequestMethod {:q} is not one of ShareX's
+fr la RequestMethod {:q} n'est pas une de celles de ShareX
 
 en the RequestMethod is not one of ShareX's
 fr la RequestMethod n'est pas une de celles de ShareX
 
-en the Body %q is not one of ShareX's
-fr le Body %q n'est pas un de ceux de ShareX
+en the Body {:q} is not one of ShareX's
+fr le Body {:q} n'est pas un de ceux de ShareX
 
 en the Body is not one of ShareX's
 fr le Body n'est pas un de ceux de ShareX
 
-en the uploader's body is %s: it sends a file, not an address
-fr le corps de l'hébergeur est %s : il envoie un fichier, pas une adresse
+en the uploader's body is {}: it sends a file, not an address
+fr le corps de l'hébergeur est {} : il envoie un fichier, pas une adresse
 
 en the uploader has no FileFormName: the form field of the file
 fr l'hébergeur n'a pas de FileFormName : le champ de formulaire du fichier
 
-en the uploader's body is %s: Cliche sends a file as MultipartFormData or Binary
-fr le corps de l'hébergeur est %s : Cliche envoie un fichier en MultipartFormData ou en Binary
+en the uploader's body is {}: Cliche sends a file as MultipartFormData or Binary
+fr le corps de l'hébergeur est {} : Cliche envoie un fichier en MultipartFormData ou en Binary
 
-en %s gave no URL in its answer
-fr %s n'a donné aucune URL dans sa réponse
+en {} gave no URL in its answer
+fr {} n'a donné aucune URL dans sa réponse
 
-en %s answered: %s
-fr %s a répondu : %s
+en {} answered: {}
+fr {} a répondu : {}
 
-en %s answered with the status %d
-fr %s a répondu avec le statut %d
+en {} answered with the status {}
+fr {} a répondu avec le statut {}
 
-en %s answered with the status %d: %s
-fr %s a répondu avec le statut %d : %s
+en {} answered with the status {}: {}
+fr {} a répondu avec le statut {} : {}
 
-en %s: cannot be read
-fr %s : ne peut pas être lu
+en {}: cannot be read
+fr {} : ne peut pas être lu
 
 en the uploaders' folder cannot be made
 fr le dossier des hébergeurs ne peut pas être créé
@@ -1548,8 +1548,8 @@ fr le fichier ne peut pas être écrit dans le dossier des hébergeurs
 en the uploaders' folder has too many files of that name
 fr le dossier des hébergeurs a trop de fichiers de ce nom
 
-en {%s} reads the host's answer: it is only for the URLs read from it
-fr {%s} lit la réponse de l'hébergeur : il ne sert qu'aux URL lues dans celle-ci
+en {{{}}} reads the host's answer: it is only for the URLs read from it
+fr {{{}}} lit la réponse de l'hébergeur : il ne sert qu'aux URL lues dans celle-ci
 
 en {random} needs values: {random:a|b}
 fr {random} a besoin de valeurs : {random:a|b}
@@ -1557,38 +1557,38 @@ fr {random} a besoin de valeurs : {random:a|b}
 en an empty {} in the uploader
 fr un {} vide dans l'hébergeur
 
-en the uploader uses {%s}, which Cliche does not know
-fr l'hébergeur utilise {%s}, que Cliche ne connaît pas
+en the uploader uses {{{}}}, which Cliche does not know
+fr l'hébergeur utilise {{{}}}, que Cliche ne connaît pas
 
 en the host's answer is not JSON
 fr la réponse de l'hébergeur n'est pas du JSON
 
-en the JSON path %q has a [ with no ]
-fr le chemin JSON %q a un [ sans ]
+en the JSON path {:q} has a [ with no ]
+fr le chemin JSON {:q} a un [ sans ]
 
-en the JSON path %q has an index Cliche does not read: [%s]
-fr le chemin JSON %q a un index que Cliche ne lit pas : [%s]
+en the JSON path {:q} has an index Cliche does not read: [{}]
+fr le chemin JSON {:q} a un index que Cliche ne lit pas : [{}]
 
-en the JSON path %q is a list or an object, not a text
-fr le chemin JSON %q est une liste ou un objet, pas un texte
+en the JSON path {:q} is a list or an object, not a text
+fr le chemin JSON {:q} est une liste ou un objet, pas un texte
 
 en the host's answer is not XML
 fr la réponse de l'hébergeur n'est pas du XML
 
-en the XPath %q has an empty step
-fr le XPath %q a une étape vide
+en the XPath {:q} has an empty step
+fr le XPath {:q} a une étape vide
 
-en the XPath %q has a [ with no ]
-fr le XPath %q a un [ sans ]
+en the XPath {:q} has a [ with no ]
+fr le XPath {:q} a un [ sans ]
 
-en the XPath %q has a condition Cliche does not read: %s
-fr le XPath %q a une condition que Cliche ne lit pas : %s
+en the XPath {:q} has a condition Cliche does not read: {}
+fr le XPath {:q} a une condition que Cliche ne lit pas : {}
 
-en Cliche cannot read the regular expression %q (no lookahead or lookbehind here)
-fr Cliche ne peut pas lire l'expression régulière %q (pas de lookahead ni de lookbehind ici)
+en Cliche cannot read the regular expression {:q} (no lookahead or lookbehind here)
+fr Cliche ne peut pas lire l'expression régulière {:q} (pas de lookahead ni de lookbehind ici)
 
-en the regular expression %q has no group named %q
-fr l'expression régulière %q n'a pas de groupe nommé %q
+en the regular expression {:q} has no group named {:q}
+fr l'expression régulière {:q} n'a pas de groupe nommé {:q}
 
 en region
 fr zone
@@ -1701,20 +1701,20 @@ fr Dupliquer
 en Delete…
 fr Supprimer…
 
-en No workflow runs for: %s. Choose one in a workflow's triggers.
-fr Aucun scénario ne s'exécute pour : %s. Choisissez-en un dans les déclencheurs d'un scénario.
+en No workflow runs for: {}. Choose one in a workflow's triggers.
+fr Aucun scénario ne s'exécute pour : {}. Choisissez-en un dans les déclencheurs d'un scénario.
 
 en Double-click to rename
 fr Double-cliquer pour renommer
 
-en %s (copy)
-fr %s (copie)
+en {} (copy)
+fr {} (copie)
 
-en Last run: %s
-fr Dernière exécution : %s
+en Last run: {}
+fr Dernière exécution : {}
 
-en The default: %s
-fr Par défaut : %s
+en The default: {}
+fr Par défaut : {}
 
 en Reset
 fr Réinitialiser
@@ -1746,17 +1746,17 @@ fr Une notification à la fin de l'exécution : son titre, et ce qui arrive ou u
 en Keeps the file, the address or the text that comes in, in the history.
 fr Garde dans l'historique le fichier, l'adresse ou le texte qui arrive.
 
-en %s. Off in a preview. Linked to "when", it waits for that action: an editor's Done or Cancel, an answer, another step's end. Its "done" fires once it has acted.
-fr %s. Désactivée dans un aperçu. Reliée à « quand », elle attend cette action : Terminé ou Annuler d'un éditeur, une réponse, la fin d'une autre étape. Son « terminé » se déclenche une fois qu'elle a agi.
+en {}. Off in a preview. Linked to "when", it waits for that action: an editor's Done or Cancel, an answer, another step's end. Its "done" fires once it has acted.
+fr {}. Désactivée dans un aperçu. Reliée à « quand », elle attend cette action : Terminé ou Annuler d'un éditeur, une réponse, la fin d'une autre étape. Son « terminé » se déclenche une fois qu'elle a agi.
 
-en %s: makes a new picture; the others that read this one keep it as it is.
-fr %s : crée une nouvelle image ; les autres étapes qui lisent celle-ci la gardent telle quelle.
+en {}: makes a new picture; the others that read this one keep it as it is.
+fr {} : crée une nouvelle image ; les autres étapes qui lisent celle-ci la gardent telle quelle.
 
 en The captures that run this workflow. Each capture runs one workflow: one chosen here leaves the workflow that had it.
 fr Les captures qui exécutent ce scénario. Chaque capture exécute un seul scénario : une capture choisie ici quitte le scénario qui l'avait.
 
-en %s; runs "%s" now
-fr %s ; exécute « %s » actuellement
+en {}; runs "{}" now
+fr {} ; exécute « {} » actuellement
 
 en PNG (fast)
 fr PNG (rapide)
@@ -2145,62 +2145,62 @@ fr Supprimer le fichier
 en Add to history
 fr Ajouter à l'historique
 
-en with %s
-fr avec %s
+en with {}
+fr avec {}
 
-en to %s
-fr vers %s
+en to {}
+fr vers {}
 
 en to the first sharing service
 fr vers le premier service de partage
 
-en squares of %d px
-fr carrés de %d px
+en squares of {} px
+fr carrés de {} px
 
-en after %d s
-fr après %d s
+en after {} s
+fr après {} s
 
 en with the pointer
 fr avec le pointeur
 
-en at most %d × %d px
-fr au plus %d × %d px
+en at most {} × {} px
+fr au plus {} × {} px
 
-en at most %d px wide
-fr au plus %d px de large
+en at most {} px wide
+fr au plus {} px de large
 
-en at most %d px high
-fr au plus %d px de haut
+en at most {} px high
+fr au plus {} px de haut
 
 en no change
 fr aucun changement
 
-en %d px each side
-fr %d px de chaque côté
+en {} px each side
+fr {} px de chaque côté
 
 en , inside
 fr , à l'intérieur
 
-en blur %d px, %+d %+d
-fr flou %d px, %+d %+d
+en blur {} px, {:+} {:+}
+fr flou {} px, {:+} {:+}
 
-en %d px, %s to %s
-fr %d px, de %s à %s
+en {} px, {} to {}
+fr {} px, de {} à {}
 
 en no text
 fr aucun texte
 
-en %+d %%, contrast %+d %%
-fr %+d %%, contraste %+d %%
+en {:+} %, contrast {:+} %
+fr {:+} %, contraste {:+} %
 
-en level %d
-fr niveau %d
+en level {}
+fr niveau {}
 
-en cells of %d px
-fr cellules de %d px
+en cells of {} px
+fr cellules de {} px
 
-en the source is a %s
-fr source : %s
+en the source is a {}
+fr source : {}
 
 en width
 fr largeur
@@ -2211,11 +2211,11 @@ fr hauteur
 en width / height
 fr largeur / hauteur
 
-en %s to the default folder
-fr %s dans le dossier par défaut
+en {} to the default folder
+fr {} dans le dossier par défaut
 
-en %s to %s
-fr %s dans %s
+en {} to {}
+fr {} dans {}
 
 en to the default host
 fr vers l'hébergeur par défaut
@@ -2322,11 +2322,11 @@ fr Capture d'écran copiée dans le presse-papiers
 en A picture
 fr Une image
 
-en %s cannot be read: the default workflows are in its place.
-fr %s ne peut pas être lu : les scénarios par défaut sont à sa place.
+en {} cannot be read: the default workflows are in its place.
+fr {} ne peut pas être lu : les scénarios par défaut sont à sa place.
 
-en %s cannot be read (%s): it is kept as %s, and the default workflows are in its place.
-fr %s ne peut pas être lu (%s) : il est gardé sous le nom %s, et les scénarios par défaut sont à sa place.
+en {} cannot be read ({}): it is kept as {}, and the default workflows are in its place.
+fr {} ne peut pas être lu ({}) : il est gardé sous le nom {}, et les scénarios par défaut sont à sa place.
 
 en The workflow's new name.
 fr Le nouveau nom du scénario.
@@ -2382,5 +2382,5 @@ fr Ses étapes partent avec lui. Annuler ne peut pas le rétablir.
 en Its steps go with it, and the captures it runs will run nothing until another workflow takes them.
 fr Ses étapes partent avec lui, et les captures qu'il exécute n'exécuteront rien tant qu'un autre scénario ne les prend pas.
 
-en Delete the workflow %q?
-fr Supprimer le scénario « %s » ?
+en Delete the workflow {:q}?
+fr Supprimer le scénario « {} » ?

@@ -38,15 +38,15 @@ workflows_load :: proc() -> (ws: Workflows, problem: string) {
 workflows_load_from :: proc(path: string) -> (ws: Workflows, problem: string) {
 	data, ok := fsx.read_all(path, context.temp_allocator)
 	if !ok {
-		if os.path_exists(path) { return workflows_default(), fmt.printf_alloc(context.allocator, i18n.tr("%s cannot be read: the default workflows are in its place."), fmt.value(path)) }
+		if os.exists(path) { return workflows_default(), fmt.to_string(i18n.tr("{} cannot be read: the default workflows are in its place."), path, allocator = context.allocator) }
 		return workflows_default(), ""
 	}
 	list, why := workflows_parse(string(data))
 	if why == "" { return list, "" }
 	workflows_free(&list)
-	aside := strings.concatenate(context.temp_allocator, []string{path, ".broken"}) or_else ""
-	_ = os.rename_err(path, aside)
-	return workflows_default(), fmt.printf_alloc(context.allocator, i18n.tr("%s cannot be read (%s): it is kept as %s, and the default workflows are in its place."), fmt.value(path), fmt.value(why), fmt.value(aside))
+	aside := strings.concatenate([]string{path, ".broken"}, context.temp_allocator) or_else ""
+	_ = os.rename(path, aside)
+	return workflows_default(), fmt.to_string(i18n.tr("{} cannot be read ({}): it is kept as {}, and the default workflows are in its place."), path, why, aside, allocator = context.allocator)
 }
 
 // The file's text (owned).

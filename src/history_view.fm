@@ -270,8 +270,8 @@ history_kind_of :: proc(source: Source) -> History_Kind {
 history_note :: proc(app: ^App, e: History_Entry) -> u64 {
 	hw := &app.history_window
 	e := e
-	now := time.now()
-	if e.time_ms == 0 { e.time_ms = time.time_to_unix_nano(now) / 1_000_000 }
+	now := time.instant_now()
+	if e.time_ms == 0 { e.time_ms = i64(time.instant_to_unix_nanoseconds(now) / 1_000_000) }
 	e.id = history_new_id(&hw.history, e.time_ms)
 	if !history_add(&hw.history, e, app.settings.history_size) { return 0 }
 	worker_send(&app.worker, Job_History(History_Add{entry = history_entry_clone(e), cap = app.settings.history_size}))
@@ -304,13 +304,13 @@ tray_recent_items :: proc(app: ^App) -> []platform.Tray_Menu_Item {
 	h := &app.history_window.history
 	app.tray_recent_version = h.version + 1
 	app.tray_recent = {}
-	out := collections.array_alloc_make(context.temp_allocator, platform.Tray_Menu_Item, TRAY_RECENT_MAX)
+	out := collections.array_make(platform.Tray_Menu_Item, TRAY_RECENT_MAX, context.temp_allocator)
 	for i := h.entries.count - 1; i >= 0 && out.count < TRAY_RECENT_MAX; i -= 1 {
 		e := h.entries.data[i]
 		app.tray_recent[out.count] = e.id
-		collections.array_alloc_append(&out, platform.Tray_Menu_Item{id = TRAY_RECENT_ID + out.count, text = fmt.printf_alloc(context.temp_allocator, "%s (%s)", fmt.value(history_first_words(history_name(e), 48)), fmt.value(history_kind_text(e.kind)))})
+		collections.append(&out, platform.Tray_Menu_Item{id = TRAY_RECENT_ID + out.count, text = fmt.temp("{} ({})", history_first_words(history_name(e), 48), history_kind_text(e.kind))})
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // A recent entry chosen in the tray: its address opened, else its file, else it is shown in the history (a text).
@@ -354,7 +354,7 @@ history_window_show :: proc(app: ^App, select: u64 = 0) {
 	settings_leave(app)
 	workflow_mode_leave(app)
 	token := app_take_token(app)
-	defer memory.allocator_free_string(context.allocator, token)
+	defer memory.free(token, context.allocator)
 	if !hw.visible {
 		app_host_show(&hw.host, &hw.surface_state)
 		hw.visible = true
@@ -424,7 +424,7 @@ history_result :: proc(app: ^App, r: Result_History) {
 	switch &v in r {
 	case History_Loaded:
 		history_merge_loaded(&hw.history, v.entries, app.settings.history_size)
-		memory.allocator_free_slice(context.allocator, v.entries)
+		memory.free(v.entries, context.allocator)
 		v.entries = nil   // (the strings are the history's now)
 		history_set_missing(&hw.history, v.missing)
 		hw.offset_minutes = v.offset_minutes
@@ -433,10 +433,10 @@ history_result :: proc(app: ^App, r: Result_History) {
 		history_set_missing(&hw.history, v.missing)
 	case History_Thumb:
 		hw.thumbs_asked = max(hw.thumbs_asked - 1, 0)
-		t, found := collections.map_alloc_get_ptr(&hw.thumbs, v.id)
-		if !found { return }
+		t := collections.get_ptr(&hw.thumbs, v.id)
+		if t == nil { return }
 		if !hw.visible {
-			collections.map_alloc_delete_key(&hw.thumbs, v.id)   // (hidden meanwhile: asked again when shown)
+			collections.remove(&hw.thumbs, v.id)   // (hidden meanwhile: asked again when shown)
 			return
 		}
 		if !v.ok || v.size.x <= 0 || v.size.y <= 0 {
@@ -486,13 +486,13 @@ history_pixels :: proc(app: ^App, v: History_Pixels) {
 history_after_frame :: proc(app: ^App) {
 	hw := &app.history_window
 	// (the textures of the entries that left the view; a map as large as the view, not as the history)
-	gone := collections.array_alloc_make(context.temp_allocator, u64)
+	gone := collections.array_make(u64, 0, context.temp_allocator)
 	for entry in hw.thumbs.entries {
 		if entry.state != .Occupied { continue }
 		id, t := entry.key, entry.value
-		if t.state == .Ready && t.seen + HISTORY_THUMB_KEEP_FRAMES < hw.frame { collections.array_alloc_append(&gone, id) }
+		if t.state == .Ready && t.seen + HISTORY_THUMB_KEEP_FRAMES < hw.frame { collections.append(&gone, id) }
 	}
-	for id in collections.array_alloc_slice(&gone) { history_thumb_drop(app, id) }
+	for id in collections.to_slice(&gone) { history_thumb_drop(app, id) }
 	if !hw.hide_due { return }
 	hw.hide_due = false
 	// (what was asked in the window goes with it; the preview, a pane, stays for its next show)
@@ -501,7 +501,7 @@ history_after_frame :: proc(app: ^App) {
 	ui.shortcuts_sheet_close(&hw.sheet)
 	ui.palette_close(&hw.workflow_mode.add)
 	ui.view_close(vs, HISTORY_DELETE_VIEW)
-	collections.array_alloc_clear(&hw.delete_ids)
+	collections.clear(&hw.delete_ids)
 	ui.view_close(vs, WORKFLOW_DELETE_VIEW)
 	hw.about_open = false
 	ui.menu_close()
@@ -517,7 +517,7 @@ history_after_frame :: proc(app: ^App) {
 history_window_free :: proc(app: ^App) {
 	hw := &app.history_window
 	history_textures_drop(app)
-	collections.map_alloc_destroy(&hw.thumbs)
+	collections.destroy(&hw.thumbs)
 	ui.palette_destroy(&hw.palette)   // (its usage memory written)
 	// (the screenshots open the window again after this: its sources are added to the next palette)
 	hw.captures, hw.workflows_source, hw.palette_settings = {}, {}, {}
@@ -532,12 +532,12 @@ history_window_free :: proc(app: ^App) {
 	ui.table_data_destroy(&hw.table_data)
 	ui.vlist_destroy(&hw.grid)   // (the selection is the table's: table_destroy frees it)
 	history_destroy(&hw.history)
-	memory.allocator_free_string(context.allocator, hw.query)
-	collections.array_alloc_destroy(&hw.shown)
-	collections.array_alloc_destroy(&hw.shown_ids)
-	collections.array_alloc_destroy(&hw.grid_rows)
-	collections.array_alloc_destroy(&hw.delete_ids)
-	memory.allocator_free_string(context.allocator, hw.status)
+	memory.free(hw.query, context.allocator)
+	collections.destroy(&hw.shown)
+	collections.destroy(&hw.shown_ids)
+	collections.destroy(&hw.grid_rows)
+	collections.destroy(&hw.delete_ids)
+	memory.free(hw.status, context.allocator)
 	hw.status, hw.query = "", ""
 }
 
@@ -551,7 +551,7 @@ history_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	a := app.settings.appearance
 	choice := prefs_page.appearance_choice(a)
 	choice.glow = 1
-	if ui.theme_show(&app.shared.theme, collections.array_alloc_slice(&app.themes_file.all), choice, &hw.theme_shown, render.blend_space(&app.shared.r)) {
+	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &hw.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !hw.theme_shown.light)
 	}
 	bp.base = ui.Style{pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = a.font_size, text_pad = 6, cursor = .Arrow}
@@ -568,7 +568,7 @@ history_build :: proc(h: ^host.Host, size: host.Vec2) {
 		workflow_textures_drop(app)
 		hw.textures_gen = gen
 	}
-	now_ms := f64(time.time_to_unix_nano(time.now())) / 1e6
+	now_ms := f64(time.instant_to_unix_nanoseconds(time.instant_now())) / 1e6
 	hw.today = timefmt.local_day(now_ms, hw.offset_minutes)
 	em := ui.font_size()
 	history_refresh(app)
@@ -776,13 +776,13 @@ history_refresh :: proc(app: ^App) {
 	if !hw.shown_due && hw.shown_version == hw.history.version { return }
 	// (the cursor is an index: its entry, taken before the rows change, finds its place in the new ones)
 	if !hw.cursor_due { hw.cursor_id, hw.cursor_due = history_cursor(app), true }
-	memory.allocator_free_string(context.allocator, hw.query)
-	hw.query = strings.clone_or_empty(context.allocator, query)
-	collections.array_alloc_destroy(&hw.shown)
-	since := history_period_start(hw.period, time.time_to_unix_nano(time.now()) / 1_000_000, hw.offset_minutes)
+	memory.free(hw.query, context.allocator)
+	hw.query = (strings.clone(query, context.allocator) or_else "")
+	collections.destroy(&hw.shown)
+	since := history_period_start(hw.period, i64(time.instant_to_unix_nanoseconds(time.instant_now()) / 1_000_000), hw.offset_minutes)
 	hw.shown = history_shown(&hw.history, hw.query, hw.filter, hw.sort, hw.descending, since_ms = since)
-	collections.array_alloc_resize(&hw.shown_ids, hw.shown.count)
-	for p, i in collections.array_alloc_slice(&hw.shown) { hw.shown_ids.data[i] = hw.history.entries.data[p].id }
+	collections.resize(&hw.shown_ids, hw.shown.count)
+	for p, i in collections.to_slice(&hw.shown) { hw.shown_ids.data[i] = hw.history.entries.data[p].id }
 	hw.shown_version = hw.history.version
 	hw.shown_due = false
 	hw.table_due = true
@@ -796,8 +796,8 @@ history_selection :: proc(hw: ^History_Window) -> ^ui.Item_Selection { return &h
 // The rows the selection is over, in the view built: the list's table's ids (its order), else the entries shown.
 history_rows :: proc(app: ^App) -> ui.Item_Rows {
 	hw := &app.history_window
-	if hw.mode_built == .List && hw.table.ids.count == hw.shown_ids.count { return {count = hw.table.ids.count, ids = collections.array_alloc_slice(&hw.table.ids)} }
-	return {count = hw.shown_ids.count, ids = collections.array_alloc_slice(&hw.shown_ids)}
+	if hw.mode_built == .List && hw.table.ids.count == hw.shown_ids.count { return {count = hw.table.ids.count, ids = collections.to_slice(&hw.table.ids)} }
+	return {count = hw.shown_ids.count, ids = collections.to_slice(&hw.shown_ids)}
 }
 
 // The entry of the cursor (0: none): what the acts on one picture take (preview, edit, pin, copy the picture).
@@ -947,7 +947,7 @@ history_tools_groups :: proc(app: ^App, filters, sizes, views: []string, field_h
 		// (each tool of an action is given it: the bar states its act name, where the palette's Shift+Enter on it comes. The
 		// calendar opens the menu the Period action opens)
 		ui.toolbar_tool("period", {label = i18n.tr("Show by date…"), icon = lucide.CALENDAR, menu = HISTORY_PERIOD_MENU_ID,
-			tip = fmt.printf_alloc(context.temp_allocator, "%s: %s", fmt.value(i18n.tr("Date")), fmt.value(i18n.tr(HISTORY_PERIOD_TEXT[hw.period]))), command = HISTORY_ACTIONS[.Period]})
+			tip = fmt.temp("{}: {}", i18n.tr("Date"), i18n.tr(HISTORY_PERIOD_TEXT[hw.period])), command = HISTORY_ACTIONS[.Period]})
 		// (the keys in the tooltips as the keyboards of the language name them)
 		preview := ui.view_is_open(&app.views, PREVIEW_VIEW)
 		if ui.toolbar_tool("preview", {label = i18n.tr("Preview"), icon = lucide.EYE, on = preview, command = HISTORY_ACTIONS[.Preview],
@@ -972,7 +972,7 @@ history_main :: proc(app: ^App, em: f32) {
 	hw := &app.history_window
 	if hw.history.entries.count == 0 {
 		keys := shortcut_keys(app, .Region)
-		note := keys != "" ? fmt.printf_alloc(context.temp_allocator, i18n.tr("Press %s, or click Cliche's icon in the notification area: each capture comes here."), fmt.value(keys)) : i18n.tr("Click Cliche's icon in the notification area, or run cliche --region: each capture comes here.")
+		note := keys != "" ? fmt.temp(i18n.tr("Press {}, or click Cliche's icon in the notification area: each capture comes here."), keys) : i18n.tr("Click Cliche's icon in the notification area, or run cliche --region: each capture comes here.")
 		if !hw.loaded { note = i18n.tr("Reading the history…") }
 		if ui.empty_state("empty", {icon = lucide.HISTORY, title = i18n.tr("No capture yet"), note = note, actions = {{text = i18n.tr("Capture a region"), icon = lucide.SCISSORS, intent = .Primary}}}) == 0 {
 			history_action(app, .Capture_Region)
@@ -1007,14 +1007,14 @@ history_footer :: proc(app: ^App, em: f32) {
 		}
 		if ui.tags("weak") {
 			n := history_selection(hw).selected.count
-			count := hw.shown_ids.count == hw.history.entries.count ? fmt.printf_alloc(context.temp_allocator, i18n.tr(hw.history.entries.count, "%d captures", "%d captures"), fmt.value(hw.history.entries.count)) : fmt.printf_alloc(context.temp_allocator, i18n.tr(hw.shown_ids.count, "%d of %d captures", "%d of %d captures"), fmt.value(hw.shown_ids.count), fmt.value(hw.history.entries.count))
-			if n > 1 { count = fmt.printf_alloc(context.temp_allocator, i18n.tr("%s, %d selected"), fmt.value(count), fmt.value(n)) }
+			count := hw.shown_ids.count == hw.history.entries.count ? fmt.temp(i18n.tr(hw.history.entries.count, "{} captures", "{} captures"), hw.history.entries.count) : fmt.temp(i18n.tr(hw.shown_ids.count, "{} of {} captures", "{} of {} captures"), hw.shown_ids.count, hw.history.entries.count)
+			if n > 1 { count = fmt.temp(i18n.tr("{}, {} selected"), count, n) }
 			ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###count", fmt.value(count)))
+			ui.label(fmt.temp("{}###count", count))
 			ui.space(ui.ITEM_GAP)
 			// (content: a message, a link uploaded or an error said there, to copy)
 			ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, flags = {.Selectable}})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###status", fmt.value(ui.text_shown(hw.status))))
+			ui.label(fmt.temp("{}###status", ui.text_shown(hw.status)))
 		}
 	}
 }
@@ -1044,11 +1044,11 @@ history_grid :: proc(app: ^App, em: f32) {
 	}
 	n := hw.shown_ids.count
 	ui.next({width = ui.fill(), height = ui.fill()})
-	if rows, ok := ui.vlist("###grid", &hw.grid, collections.array_alloc_slice(&hw.grid_rows), ids_version = hw.grid_version); ok {
+	if rows, ok := ui.vlist("###grid", &hw.grid, collections.to_slice(&hw.grid_rows), ids_version = hw.grid_version); ok {
 		for r in rows.first ..< rows.last {
 			// (the id the virtual list measures a line by)
 			ui.next({width = ui.fill(), height = ui.px(line_h), axis = .X})
-			if ui.row(id = fmt.printf_alloc(context.temp_allocator, "###lrow_%d", fmt.value(r))) {
+			if ui.row(id = fmt.temp("###lrow_{}", r)) {
 				ui.space(ui.SPACE_3)
 				for c in 0 ..< columns {
 					i := r * columns + c
@@ -1067,7 +1067,7 @@ history_grid_lines :: proc(hw: ^History_Window, columns: int) {
 	hw.grid_columns = columns
 	n := hw.shown_ids.count
 	lines := (n + columns - 1) / columns
-	collections.array_alloc_resize(&hw.grid_rows, lines)
+	collections.resize(&hw.grid_rows, lines)
 	for r in 0 ..< lines { hw.grid_rows.data[r] = hw.shown_ids.data[r * columns] ~ (u64(columns) << 56) }
 	hw.grid_version += 1
 }
@@ -1085,17 +1085,17 @@ history_cell :: proc(app: ^App, i: int, cell, em: f32) {
 	flags := ui.Box_Flags{.Clickable, .Draw_Hot_Effects, .Hot_Within}
 	if selected { flags += {.Draw_Background} }
 	ui.push_tags(selected ? (focused ? "selected" : "weak_selected") : "list_row")
-	b := ui.build_box(flags, fmt.printf_alloc(context.temp_allocator, "###cell_%d", fmt.value(e.id)))
+	b := ui.build_box(flags, fmt.temp("###cell_{}", e.id))
 	ui.pop_tags()
 	sig := ui.signal(b)
 	if ui.parent(b) {
 		ui.space(ui.SPACE_1)
 		history_cell_picture(app, e, cell, em)
 		ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.5)), text_pad = em * ui.SPACE_1, text_align = .Center})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###name", fmt.value(ui.text_shown(history_name(e)))))
+		ui.label(fmt.temp("{}###name", ui.text_shown(history_name(e))))
 		if ui.tags(e.missing ? "bad" : "weak") {
 			ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.3)), text_pad = em * ui.SPACE_1, text_align = .Center, font_size = math.round(em * 0.85)})
-			ui.label(fmt.printf_alloc(context.temp_allocator, "%s###when", fmt.value(e.missing ? i18n.tr("File missing") : history_time_text(hw, e.time_ms))))
+			ui.label(fmt.temp("{}###when", e.missing ? i18n.tr("File missing") : history_time_text(hw, e.time_ms)))
 		}
 	}
 	// (the toolkit's rules: alone, Ctrl toggles, Shift the range from the anchor, Ctrl+Shift the range added)
@@ -1115,7 +1115,7 @@ history_cell_picture :: proc(app: ^App, e: History_Entry, cell, em: f32) {
 		ui.next({width = ui.px(cell), height = ui.px(cell), radius = em * 0.3, font_size = math.round(em * 0.85), text_pad = em * ui.SPACE_2})
 		if ui.tags("weak") {
 			// (content: a press picks the cell and a double click opens it, as before; a drag selects the words)
-			ui.build_box({.Draw_Text, .Text_Wrap, .Clip, .Selectable}, fmt.printf_alloc(context.temp_allocator, "%s###text", fmt.value(ui.text_shown(history_first_words(e.text, 160)))))
+			ui.build_box({.Draw_Text, .Text_Wrap, .Clip, .Selectable}, fmt.temp("{}###text", ui.text_shown(history_first_words(e.text, 160))))
 		}
 		return
 	}
@@ -1130,7 +1130,7 @@ history_cell_picture :: proc(app: ^App, e: History_Entry, cell, em: f32) {
 	glyph := e.kind == .Video || e.kind == .Gif ? lucide.FILM : lucide.IMAGE
 	if e.missing || e.kind == .File { glyph = lucide.FILE }
 	ui.next({width = ui.px(cell), height = ui.px(cell), font = hw.icons, font_size = math.round(em * 2.4), text_align = .Center, fg = ui.color("weak text")})
-	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###thumb", fmt.value(glyph)))
+	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###thumb", glyph))
 }
 
 // The picture fitted in its cell, in the middle.
@@ -1151,24 +1151,23 @@ history_thumb_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 @(private = "file")
 history_thumb :: proc(app: ^App, e: History_Entry) -> ^History_Texture {
 	hw := &app.history_window
-	if t, found := collections.map_alloc_get_ptr(&hw.thumbs, e.id); found {
+	if t := collections.get_ptr(&hw.thumbs, e.id); t != nil {
 		t.seen = hw.frame
 		return t
 	}
 	if e.path == "" || e.missing || hw.thumbs_asked >= HISTORY_THUMBS_IN_FLIGHT { return nil }
-	collections.map_alloc_set(&hw.thumbs, e.id, History_Texture{state = .Asked, seen = hw.frame})
+	collections.set(&hw.thumbs, e.id, History_Texture{state = .Asked, seen = hw.frame})
 	hw.thumbs_asked += 1
 	picture := history_kind_picture(e.kind)
-	worker_send(&app.worker, Job_History(History_Thumb_Ask{id = e.id, path = strings.clone_or_empty(context.allocator, e.path), size = HISTORY_THUMB_ASK, picture = picture}))
-	t, _ := collections.map_alloc_get_ptr(&hw.thumbs, e.id)
-	return t
+	worker_send(&app.worker, Job_History(History_Thumb_Ask{id = e.id, path = (strings.clone(e.path, context.allocator) or_else ""), size = HISTORY_THUMB_ASK, picture = picture}))
+	return collections.get_ptr(&hw.thumbs, e.id)
 }
 
 @(private = "file")
 history_thumb_drop :: proc(app: ^App, id: u64) {
 	hw := &app.history_window
-	if t, found := collections.map_alloc_get(&hw.thumbs, id); found && t.state == .Ready { render.destroy_texture(&app.shared.r, t.tex) }
-	collections.map_alloc_delete_key(&hw.thumbs, id)
+	if t, found := collections.get(&hw.thumbs, id); found && t.state == .Ready { render.destroy_texture(&app.shared.r, t.tex) }
+	collections.remove(&hw.thumbs, id)
 }
 
 @(private = "file")
@@ -1179,7 +1178,7 @@ history_textures_drop :: proc(app: ^App) {
 		if entry.value.state == .Ready { render.destroy_texture(&app.shared.r, entry.value.tex) }
 	}
 	// (the thumbnails asked stay counted until their results come: they are dropped then)
-	collections.map_alloc_clear(&hw.thumbs)
+	collections.clear(&hw.thumbs)
 	history_preview_drop(app)
 }
 
@@ -1196,11 +1195,11 @@ history_list :: proc(app: ^App, em: f32) {
 	if hw.table_due {
 		hw.table_due = false
 		ui.table_data_reset(&hw.table_data, len(History_Column))
-		for p in collections.array_alloc_slice(&hw.shown) {
+		for p in collections.to_slice(&hw.shown) {
 			e := hw.history.entries.data[p]
 			name := history_name(e)
 			ui.table_data_row(&hw.table_data, e.id, name, e.missing ? .Dim : .Normal)
-			ui.table_data_cell(&hw.table_data, e.missing ? fmt.printf_alloc(context.temp_allocator, i18n.tr("%s (missing)"), fmt.value(name)) : name)
+			ui.table_data_cell(&hw.table_data, e.missing ? fmt.temp(i18n.tr("{} (missing)"), name) : name)
 			ui.table_data_cell(&hw.table_data, history_kind_text(e.kind))
 			ui.table_data_cell(&hw.table_data, history_size_text(e), f64(e.bytes) + f64(e.size.x * e.size.y) * 1e-9)
 			ui.table_data_cell(&hw.table_data, history_time_text(hw, e.time_ms), f64(e.time_ms))
@@ -1260,7 +1259,7 @@ history_table_lead :: proc(t: ^ui.Table, row: int, size: f32) {
 	if e.missing { glyph = lucide.FILE }
 	// (no thumbnail, or not yet: the kind's icon where it will be, so the text does not move when it comes)
 	ui.next({width = ui.px(box.x), height = ui.px(box.y), font = hw.icons, font_size = math.round(min(size * 0.6, ui.font_size() * 1.5)), text_align = .Center, fg = e.missing ? ui.color("weak text") : nil})
-	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###thumb", fmt.value(glyph)))
+	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###thumb", glyph))
 }
 
 ////////////////////////////////
@@ -1285,7 +1284,7 @@ history_preview_view :: proc(v: ^ui.View, app: ^App) {
 		case picture && !e.missing:
 			if hw.preview_id != e.id && hw.preview_asked != e.id {
 				hw.preview_asked = e.id
-				worker_send(&app.worker, Job_History(History_Picture_Ask{id = e.id, path = strings.clone_or_empty(context.allocator, e.path), purpose = .Preview}))
+				worker_send(&app.worker, Job_History(History_Picture_Ask{id = e.id, path = (strings.clone(e.path, context.allocator) or_else ""), purpose = .Preview}))
 			}
 			if hw.preview_id == e.id {
 				ui.preview_image("###preview", &hw.preview, hw.preview_tex, {f32(hw.preview_size.x), f32(hw.preview_size.y)}, {buttons = true, radius = 6})
@@ -1295,11 +1294,11 @@ history_preview_view :: proc(v: ^ui.View, app: ^App) {
 		case e.kind == .Qr || e.kind == .Text:
 			if ui.scroll_y("###preview_text") {
 				ui.next({width = ui.fill(), text_pad = em * ui.SPACE_3})
-				ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###text", fmt.value(ui.text_shown(e.text))))
+				ui.paragraph(fmt.temp("{}###text", ui.text_shown(e.text)))
 			}
 		case:
 			// (a recording: its thumbnail when the system made one)
-			t, found := collections.map_alloc_get(&hw.thumbs, e.id)
+			t, found := collections.get(&hw.thumbs, e.id)
 			if found && t.state == .Ready {
 				ui.preview_image("###preview", &hw.preview, t.tex, {f32(t.size.x), f32(t.size.y)}, {radius = 6})
 			} else {
@@ -1314,22 +1313,22 @@ history_preview_view :: proc(v: ^ui.View, app: ^App) {
 @(private = "file")
 history_details :: proc(hw: ^History_Window, e: History_Entry, em: f32) {
 	ui.hline(ui.fill())
-	lines := collections.array_alloc_make(context.temp_allocator, string)
-	collections.array_alloc_append(&lines, history_name(e))
-	collections.array_alloc_append(&lines, fmt.printf_alloc(context.temp_allocator, "%s, %s", fmt.value(history_kind_text(e.kind)), fmt.value(history_time_text(hw, e.time_ms))))
-	if s := history_size_text(e); s != "" { collections.array_alloc_append(&lines, s) }
-	if e.path != "" { collections.array_alloc_append(&lines, e.missing ? fmt.printf_alloc(context.temp_allocator, i18n.tr("%s (missing)"), fmt.value(e.path)) : e.path) }
-	if e.url != "" { collections.array_alloc_append(&lines, e.url) }
+	lines := collections.array_make(string, 0, context.temp_allocator)
+	collections.append(&lines, history_name(e))
+	collections.append(&lines, fmt.temp("{}, {}", history_kind_text(e.kind), history_time_text(hw, e.time_ms)))
+	if s := history_size_text(e); s != "" { collections.append(&lines, s) }
+	if e.path != "" { collections.append(&lines, e.missing ? fmt.temp(i18n.tr("{} (missing)"), e.path) : e.path) }
+	if e.url != "" { collections.append(&lines, e.url) }
 	ui.space(ui.LINE_GAP)
-	for line, i in collections.array_alloc_slice(&lines) {
+	for line, i in collections.to_slice(&lines) {
 		if i == 0 {
 			ui.next({width = ui.fill(), text_pad = em * ui.SPACE_3})
-			ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###detail%d", fmt.value(ui.text_shown(line)), fmt.value(i)))
+			ui.paragraph(fmt.temp("{}###detail{}", ui.text_shown(line), i))
 			continue
 		}
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), text_pad = em * ui.SPACE_3, font_size = math.round(em * 0.86)})
-			ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###detail%d", fmt.value(ui.text_shown(line)), fmt.value(i)))
+			ui.paragraph(fmt.temp("{}###detail{}", ui.text_shown(line), i))
 		}
 	}
 	ui.space(ui.SPACE_2)
@@ -1446,7 +1445,7 @@ history_sheet_keep :: proc(app: ^App) -> bool {
 	h_cmds := slice.enumerated_array(&HISTORY_ACTIONS)
 	s_cmds := slice.enumerated_array(&SETTINGS_ACTIONS)
 	w_cmds := slice.enumerated_array(&WORKFLOW_ACTIONS)
-	all := memory.allocator_make_slice(a, ui.Command, len(h_cmds) + len(s_cmds) + len(w_cmds))
+	all := (memory.make_slice(ui.Command, len(h_cmds) + len(s_cmds) + len(w_cmds), a) or_else nil)
 	copy(all, h_cmds)
 	copy(all[len(h_cmds):], s_cmds)
 	copy(all[len(h_cmds) + len(s_cmds):], w_cmds)
@@ -1466,16 +1465,16 @@ history_dialogs :: proc(app: ^App) {
 	switch ui.confirm_answer(HISTORY_DELETE_VIEW) {
 	case .Confirmed:
 		// (the question may have floated beside the history while it changed: what is still there goes)
-		ids := collections.array_alloc_make(context.temp_allocator, u64, hw.delete_ids.count)
-		for id in collections.array_alloc_slice(&hw.delete_ids) {
-			if e := history_find(&hw.history, id); e != nil && e.path != "" && !e.missing { collections.array_alloc_append(&ids, id) }
+		ids := collections.array_make(u64, hw.delete_ids.count, context.temp_allocator)
+		for id in collections.to_slice(&hw.delete_ids) {
+			if e := history_find(&hw.history, id); e != nil && e.path != "" && !e.missing { collections.append(&ids, id) }
 		}
-		collections.array_alloc_clear(&hw.delete_ids)
+		collections.clear(&hw.delete_ids)
 		if ids.count == 0 { return }
-		worker_send(&app.worker, Job_History(History_Delete{ids = clone_ids(collections.array_alloc_slice(&ids))}))
-		app_announce(app, .Good, ids.count == 1 ? i18n.tr("The file is deleted") : fmt.printf_alloc(context.temp_allocator, i18n.tr("%d files are deleted"), fmt.value(ids.count)), "", history_window_of(app))
+		worker_send(&app.worker, Job_History(History_Delete{ids = clone_ids(collections.to_slice(&ids))}))
+		app_announce(app, .Good, ids.count == 1 ? i18n.tr("The file is deleted") : fmt.temp(i18n.tr("{} files are deleted"), ids.count), "", history_window_of(app))
 	case .Cancelled:
-		collections.array_alloc_clear(&hw.delete_ids)
+		collections.clear(&hw.delete_ids)
 	case .None:
 	}
 	about_modal(app)
@@ -1485,21 +1484,21 @@ history_dialogs :: proc(app: ^App) {
 @(private = "file")
 history_delete_ask :: proc(app: ^App, ids: []u64) {
 	hw := &app.history_window
-	collections.array_alloc_clear(&hw.delete_ids)
-	names := collections.array_alloc_make(context.temp_allocator, string)
+	collections.clear(&hw.delete_ids)
+	names := collections.array_make(string, 0, context.temp_allocator)
 	for id in ids {
 		if e := history_find(&hw.history, id); e != nil && e.path != "" && !e.missing {
-			collections.array_alloc_append(&hw.delete_ids, id)
-			collections.array_alloc_append(&names, e.path)
+			collections.append(&hw.delete_ids, id)
+			collections.append(&names, e.path)
 		}
 	}
 	if names.count == 0 { return }
-	title := fmt.printf_alloc(context.temp_allocator, i18n.tr("Delete %d files for good?"), fmt.value(names.count))
+	title := fmt.temp(i18n.tr("Delete {} files for good?"), names.count)
 	if names.count == 1 {
 		first := names.data[0]
-		title = fmt.printf_alloc(context.temp_allocator, i18n.tr("Delete %s for good?"), fmt.value(first[strings.last_index_any(first, "/\\") + 1:]))
+		title = fmt.temp(i18n.tr("Delete {} for good?"), first[strings.last_index_any(first, "/\\") + 1:])
 	}
-	ui.confirm_open(HISTORY_DELETE_VIEW, {title = title, note = i18n.tr("The files go from the disk, not to the trash. Their lines stay in the history, marked missing."), lines = collections.array_alloc_slice(&names), act = i18n.tr("Delete")})
+	ui.confirm_open(HISTORY_DELETE_VIEW, {title = title, note = i18n.tr("The files go from the disk, not to the trash. Their lines stay in the history, marked missing."), lines = collections.to_slice(&names), act = i18n.tr("Delete")})
 }
 
 // The entries the acts on entries take (open, copy the paths, upload, combine, delete, remove...): every one selected, in
@@ -1509,7 +1508,7 @@ history_selected :: proc(app: ^App) -> []u64 {
 	ids := ui.item_selection_ids(history_selection(hw), history_rows(app))
 	if len(ids) == 0 {
 		if cursor := history_cursor(app); cursor != 0 {
-			one := memory.allocator_make_slice(context.temp_allocator, u64, 1)
+			one := (memory.make_slice(u64, 1, context.temp_allocator) or_else nil)
 			one[0] = cursor
 			return one
 		}
@@ -1573,7 +1572,7 @@ history_action :: proc(app: ^App, a: History_Action) {
 		for id in ids {
 			e := history_find(&hw.history, id)
 			if e == nil || e.path == "" || e.missing { continue }
-			worker_send(&app.worker, Job_History(History_Open{path = strings.clone_or_empty(context.allocator, e.path)}))
+			worker_send(&app.worker, Job_History(History_Open{path = (strings.clone(e.path, context.allocator) or_else "")}))
 			opened += 1
 			if opened == HISTORY_OPEN_MAX { break }
 		}
@@ -1585,7 +1584,7 @@ history_action :: proc(app: ^App, a: History_Action) {
 			}
 		}
 	case .Copy_Picture:
-		worker_send(&app.worker, Job_History(History_Picture_Ask{id = focus.id, path = strings.clone_or_empty(context.allocator, focus.path), purpose = .Copy}))
+		worker_send(&app.worker, Job_History(History_Picture_Ask{id = focus.id, path = (strings.clone(focus.path, context.allocator) or_else ""), purpose = .Copy}))
 	case .Copy_Path:
 		history_copy_text(app, ids, proc(e: ^History_Entry) -> string { return e.path }, "\n", i18n.tr("The path is on the clipboard"), i18n.tr("The paths are on the clipboard"))
 	case .Copy_Url:
@@ -1609,17 +1608,17 @@ history_action :: proc(app: ^App, a: History_Action) {
 		for id in ids {
 			e := history_find(&hw.history, id)
 			if e == nil || e.path == "" || e.missing { continue }
-			worker_send(&app.worker, Job_History(History_Upload{id = e.id, path = strings.clone_or_empty(context.allocator, e.path), uploader = strings.clone_or_empty(context.allocator, app.settings.uploader)}))
+			worker_send(&app.worker, Job_History(History_Upload{id = e.id, path = (strings.clone(e.path, context.allocator) or_else ""), uploader = (strings.clone(app.settings.uploader, context.allocator) or_else "")}))
 		}
 		history_status(hw, i18n.tr("Uploading…"))
 	case .Combine_Side, .Combine_Stack:
 		// (in the order shown: the person sees which comes first)
-		paths := collections.array_alloc_make(context.allocator, string, len(ids))
+		paths := collections.array_make(string, len(ids), context.allocator)
 		for id in ids {
-			if e := history_find(&hw.history, id); e != nil && history_is_picture(e^) && !e.missing { collections.array_alloc_append(&paths, strings.clone_or_empty(context.allocator, e.path)) }
+			if e := history_find(&hw.history, id); e != nil && history_is_picture(e^) && !e.missing { collections.append(&paths, (strings.clone(e.path, context.allocator) or_else "")) }
 		}
-		collections.array_alloc_shrink(&paths)
-		worker_send(&app.worker, Job_Combine{paths = collections.array_alloc_slice(&paths), vertical = a == .Combine_Stack, folder = strings.clone_or_empty(context.allocator, app.settings.folder), pattern = strings.clone_or_empty(context.allocator, app.settings.name_pattern)})
+		collections.shrink(&paths)
+		worker_send(&app.worker, Job_Combine{paths = collections.to_slice(&paths), vertical = a == .Combine_Stack, folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
 		history_status(hw, i18n.tr("Combining the pictures…"))
 	case .Period:
 		ui.menu_open(HISTORY_PERIOD_MENU_ID, ui.mouse_pos())
@@ -1629,7 +1628,7 @@ history_action :: proc(app: ^App, a: History_Action) {
 		gone := clone_ids(ids)
 		history_remove(&hw.history, gone)
 		worker_send(&app.worker, Job_History(History_Remove{ids = gone}))
-		app_announce(app, .Good, len(gone) == 1 ? i18n.tr("Removed from the history") : fmt.printf_alloc(context.temp_allocator, i18n.tr("%d removed from the history"), fmt.value(len(gone))), len(gone) == 1 ? i18n.tr("The file stays.") : i18n.tr("The files stay."), history_window_of(app))
+		app_announce(app, .Good, len(gone) == 1 ? i18n.tr("Removed from the history") : fmt.temp(i18n.tr("{} removed from the history"), len(gone)), len(gone) == 1 ? i18n.tr("The file stays.") : i18n.tr("The files stay."), history_window_of(app))
 	case .Preview:
 		// (a pane the user may have floated or docked elsewhere: it comes back where it was)
 		if ui.view_is_open(&app.views, PREVIEW_VIEW) {
@@ -1651,7 +1650,7 @@ history_action :: proc(app: ^App, a: History_Action) {
 	case .List:
 		history_pref(app, "history.view", HISTORY_VIEW_NAMES[.List])
 	case .Open_Folder:
-		worker_send(&app.worker, Job_Open_Folder{folder = strings.clone_or_empty(context.allocator, app.settings.folder)})
+		worker_send(&app.worker, Job_Open_Folder{folder = (strings.clone(app.settings.folder, context.allocator) or_else "")})
 	case .Capture_Region:
 		hw.hide_due = true
 		app_trigger(app, .Region)
@@ -1676,12 +1675,12 @@ history_action :: proc(app: ^App, a: History_Action) {
 @(private = "file")
 history_copy_text :: proc(app: ^App, ids: []u64, field: proc(e: ^History_Entry) -> string, separator, one, several: string) {
 	hw := &app.history_window
-	parts := collections.array_alloc_make(context.temp_allocator, string)
+	parts := collections.array_make(string, 0, context.temp_allocator)
 	for id in ids {
-		if e := history_find(&hw.history, id); e != nil && field(e) != "" { collections.array_alloc_append(&parts, field(e)) }
+		if e := history_find(&hw.history, id); e != nil && field(e) != "" { collections.append(&parts, field(e)) }
 	}
 	if parts.count == 0 { return }
-	if platform.clipboard_set(app.anchor, {text = strings.join(context.temp_allocator, collections.array_alloc_slice(&parts), separator) or_else ""}) {
+	if platform.clipboard_set(app.anchor, {text = strings.join(collections.to_slice(&parts), separator, context.temp_allocator) or_else ""}) {
 		app_announce(app, .Good, parts.count == 1 ? one : several, "", history_window_of(app))
 	}
 }
@@ -1694,13 +1693,13 @@ history_pref :: proc(app: ^App, name, value: string) {
 
 @(private = "file")
 history_status :: proc(hw: ^History_Window, text: string) {
-	memory.allocator_free_string(context.allocator, hw.status)
-	hw.status = strings.clone_or_empty(context.allocator, text)
+	memory.free(hw.status, context.allocator)
+	hw.status = (strings.clone(text, context.allocator) or_else "")
 }
 
 @(private = "file")
 clone_ids :: proc(ids: []u64) -> []u64 {
-	out := memory.allocator_make_slice(context.allocator, u64, len(ids))
+	out := (memory.make_slice(u64, len(ids), context.allocator) or_else nil)
 	copy(out, ids)
 	return out
 }
@@ -1714,16 +1713,16 @@ history_time_text :: proc(hw: ^History_Window, time_ms: i64) -> string {
 	ms := f64(time_ms)
 	clock := timefmt.clock(ms, hw.offset_minutes)
 	if timefmt.local_day(ms, hw.offset_minutes) == hw.today { return clock }
-	return fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(timefmt.date(ms, hw.offset_minutes)), fmt.value(clock))
+	return fmt.temp("{} {}", timefmt.date(ms, hw.offset_minutes), clock)
 }
 
 // "1920 × 1080, 245 kB"; a recording's bytes and length; nothing for a text.
 history_size_text :: proc(e: History_Entry) -> string {
-	parts := collections.array_alloc_make(context.temp_allocator, string)
-	if e.size.x > 0 && e.size.y > 0 { collections.array_alloc_append(&parts, fmt.printf_alloc(context.temp_allocator, "%d × %d", fmt.value(e.size.x), fmt.value(e.size.y))) }
-	if e.bytes > 0 { collections.array_alloc_append(&parts, timefmt.size(e.bytes, {decimal = true})) }
-	if e.length_ms > 0 { collections.array_alloc_append(&parts, timefmt.stopwatch(f64(e.length_ms))) }
-	return strings.join(context.temp_allocator, collections.array_alloc_slice(&parts), ", ") or_else ""
+	parts := collections.array_make(string, 0, context.temp_allocator)
+	if e.size.x > 0 && e.size.y > 0 { collections.append(&parts, fmt.temp("{} × {}", e.size.x, e.size.y)) }
+	if e.bytes > 0 { collections.append(&parts, timefmt.size(e.bytes, {decimal = true})) }
+	if e.length_ms > 0 { collections.append(&parts, timefmt.stopwatch(f64(e.length_ms))) }
+	return strings.join(collections.to_slice(&parts), ", ", context.temp_allocator) or_else ""
 }
 
 // The main window, for a toast where the system shows no notification: while it is shown.

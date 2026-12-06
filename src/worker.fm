@@ -6,11 +6,13 @@
 // wakes the interface's loop (Worker.wake) after each result. Its thread is a trame:tasks pool of one thread that never
 // grows: a capture session belongs to the thread that opened it, and each job sees the ones before it done.
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "std:sync"
+time :: #import "std:temporal"
 thread :: #import "std:threads"
 capture :: #import "trame:capture"
 flowgraph :: #import "trame:flowgraph"
@@ -130,24 +132,24 @@ worker_start :: proc(w: ^Worker, wake: proc(user: rawptr), wake_user: rawptr) {
 // Ends the thread once the job it runs is done; the jobs left are dropped here, where their pictures may be let go.
 worker_stop :: proc(w: ^Worker) {
 	if !w.started { return }
-	sync.atomic_store(&w.stopping, true)
+	intrinsics.atomic_store(&w.stopping, true)
 	// (last in the queue: the session closes on the thread that opened it, after every job left is handed back)
 	_ = tasks.add(&w.pool, worker_close, w)
 	tasks.stop(&w.pool)
-	for &j in collections.array_alloc_slice(&w.left) { job_free(&j) }
-	collections.array_alloc_destroy(&w.left)
-	for &r in collections.array_alloc_slice(&w.results) { result_free(&r) }
-	collections.array_alloc_destroy(&w.results)
+	for &j in collections.to_slice(&w.left) { job_free(&j) }
+	collections.destroy(&w.left)
+	for &r in collections.to_slice(&w.results) { result_free(&r) }
+	collections.destroy(&w.results)
 }
 
 worker_send :: proc(w: ^Worker, j: Job) {
 	heap := os.heap_allocator()
-	it := memory.allocator_new(heap, Worker_Item)
+	it := (memory.new(Worker_Item, heap) or_else nil)
 	it^ = {w, j}
 	// (a pool not started runs its work on the caller's thread: an app of clichetool shots has no worker, nothing runs)
 	if !w.started || !tasks.add(&w.pool, worker_item_run, it) {
 		job_free(&it.job)
-		memory.allocator_free(heap, it)
+		memory.free(it, heap)
 	}
 }
 
@@ -155,16 +157,16 @@ worker_send :: proc(w: ^Worker, j: Job) {
 worker_take :: proc(w: ^Worker) -> []Result {
 	sync.mutex_lock(&w.mutex)
 	defer sync.mutex_unlock(&w.mutex)
-	out := memory.allocator_make_slice(context.temp_allocator, Result, w.results.count)
-	copy(out, collections.array_alloc_slice(&w.results))
-	collections.array_alloc_clear(&w.results)
+	out := (memory.make_slice(Result, w.results.count, context.temp_allocator) or_else nil)
+	copy(out, collections.to_slice(&w.results))
+	collections.clear(&w.results)
 	return out
 }
 
 @(private = "file")
 worker_post :: proc(w: ^Worker, r: Result) {
 	sync.mutex_lock(&w.mutex)
-	collections.array_alloc_append(&w.results, r)
+	collections.append(&w.results, r)
 	sync.mutex_unlock(&w.mutex)
 	w.wake(w.wake_user)
 }
@@ -173,14 +175,14 @@ worker_post :: proc(w: ^Worker, r: Result) {
 worker_item_run :: proc(data: rawptr) {
 	it := (^Worker_Item)(data)
 	w := it.w
-	if sync.atomic_load(&w.stopping) {
+	if intrinsics.atomic_load(&w.stopping) {
 		sync.mutex_lock(&w.mutex)
-		collections.array_alloc_append(&w.left, it.job)
+		collections.append(&w.left, it.job)
 		sync.mutex_unlock(&w.mutex)
 	} else {
 		worker_do(w, it.job)
 	}
-	memory.allocator_free(os.heap_allocator(), it)
+	memory.free(it, os.heap_allocator())
 }
 
 @(private = "file")
@@ -243,7 +245,7 @@ worker_do :: proc(w: ^Worker, j: Job) {
 		worker_post(w, Result_Copy_Encoded{editor = v.editor, shot = v.shot, png = png.encode(v.shot.rgba, v.shot.size.x, v.shot.size.y, .Fast)})
 	case Job_Write:
 		ok := write_file(v.path, transmute([]u8)v.text)
-		memory.allocator_free_string(context.allocator, v.text)
+		memory.free(v.text, context.allocator)
 		worker_post(w, Result_Written{ok, v.path})
 	case Job_Node:
 		job := v
@@ -259,29 +261,29 @@ worker_do :: proc(w: ^Worker, j: Job) {
 		worker_post(w, Result_Workflows{list, problem})
 	case Job_Picture_Load:
 		worker_post(w, picture_load(v.path, v.workflow))
-		memory.allocator_free_string(context.allocator, v.path)
+		memory.free(v.path, context.allocator)
 	case Job_Open_Folder:
 		folder := v.folder != "" ? v.folder : save_folder_default(context.temp_allocator)
 		_ = os.make_directory_all(folder)
 		_ = platform.open_path(folder)
-		memory.allocator_free_string(context.allocator, v.folder)
+		memory.free(v.folder, context.allocator)
 	case Job_History:
 		if r, has := history_job_run(&w.history, v); has { worker_post(w, r) }
 	case Job_Uploaders:
 		worker_post(w, uploaders_result("", ""))
 	case Job_Import_Uploader:
 		name, problem := uploader_import(v.path, context.temp_allocator)
-		memory.allocator_free_string(context.allocator, v.path)
+		memory.free(v.path, context.allocator)
 		worker_post(w, uploaders_result(name, problem))
 	case Job_Integrate:
 		problem := integration_apply(v.menu, v.autostart)
-		worker_post(w, Result_Integrated{problem != "" ? strings.clone_or_empty(context.allocator, problem) : ""})
+		worker_post(w, Result_Integrated{problem != "" ? (strings.clone(problem, context.allocator) or_else "") : ""})
 	case Job_Setup_Facts:
 		worker_post(w, Result_Setup_Facts{installed = setup.facts(setup_options()).running_it})
 	case Job_Setup_Updated:
 		ok, why := setup.updated(setup_options(), v.version)
-		memory.allocator_free_string(context.allocator, v.version)
-		worker_post(w, Result_Integrated{ok ? "" : (strings.concatenate(context.allocator, []string{"the update is in place, but ", why}) or_else "")})
+		memory.free(v.version, context.allocator)
+		worker_post(w, Result_Integrated{ok ? "" : (strings.concatenate([]string{"the update is in place, but ", why}, context.allocator) or_else "")})
 	}
 }
 
@@ -290,7 +292,7 @@ worker_do :: proc(w: ^Worker, j: Job) {
 worker_countdown :: proc(w: ^Worker, delay_ms: int) {
 	for step in countdown_plan(delay_ms) {
 		worker_post(w, Result_Countdown{step.say})
-		if step.wait_ms > 0 { thread.sleep_milliseconds(i64(step.wait_ms)) }
+		if step.wait_ms > 0 { thread.sleep(time.Duration(step.wait_ms) * time.Millisecond) }
 	}
 }
 
@@ -306,19 +308,19 @@ Countdown_Step :: struct { say, wait_ms: int }
 countdown_plan :: proc(delay_ms: int) -> []Countdown_Step {
 	if delay_ms <= 0 { return nil }
 	seconds := (delay_ms + 999) / 1000
-	out := collections.array_alloc_make(context.temp_allocator, Countdown_Step, seconds + 1)
+	out := collections.array_make(Countdown_Step, seconds + 1, context.temp_allocator)
 	first := delay_ms - (seconds - 1) * 1000
 	for s := seconds; s >= 1; s -= 1 {
 		wait := s == seconds ? first : 1000
 		if s > 1 {
-			collections.array_alloc_append(&out, Countdown_Step{s, wait})
+			collections.append(&out, Countdown_Step{s, wait})
 			continue
 		}
 		clear_ms := min(COUNTDOWN_CLEAR_MS, wait)
-		collections.array_alloc_append(&out, Countdown_Step{s, wait - clear_ms})
-		collections.array_alloc_append(&out, Countdown_Step{0, clear_ms})
+		collections.append(&out, Countdown_Step{s, wait - clear_ms})
+		collections.append(&out, Countdown_Step{0, clear_ms})
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // The session, opened at the first need. False: none can open here (session_error says why).
@@ -339,18 +341,18 @@ job_free :: proc(j: ^Job) {
 		flowgraph.value_release(&v.input)
 	case Job_Save:
 		shot_free(&v.shot)
-		memory.allocator_free_string(context.allocator, v.folder)
-		memory.allocator_free_string(context.allocator, v.pattern)
+		memory.free(v.folder, context.allocator)
+		memory.free(v.pattern, context.allocator)
 	case Job_Save_As:
 		shot_free(&v.shot)
-		memory.allocator_free_string(context.allocator, v.path)
+		memory.free(v.path, context.allocator)
 	case Job_Upload:
 		shot_free(&v.shot)
-		memory.allocator_free_string(context.allocator, v.uploader)
-		memory.allocator_free_string(context.allocator, v.pattern)
+		memory.free(v.uploader, context.allocator)
+		memory.free(v.pattern, context.allocator)
 	case Job_Write:
-		memory.allocator_free_string(context.allocator, v.path)
-		memory.allocator_free_string(context.allocator, v.text)
+		memory.free(v.path, context.allocator)
+		memory.free(v.text, context.allocator)
 	case Job_Node:
 		job_node_free(&v)
 	case Job_Run_Input:
@@ -358,15 +360,15 @@ job_free :: proc(j: ^Job) {
 	case Job_Combine:
 		job_combine_free(&v)
 	case Job_Picture_Load:
-		memory.allocator_free_string(context.allocator, v.path)
+		memory.free(v.path, context.allocator)
 	case Job_Import_Uploader:
-		memory.allocator_free_string(context.allocator, v.path)
+		memory.free(v.path, context.allocator)
 	case Job_Open_Folder:
-		memory.allocator_free_string(context.allocator, v.folder)
+		memory.free(v.folder, context.allocator)
 	case Job_History:
 		history_job_free(&v)
 	case Job_Setup_Updated:
-		memory.allocator_free_string(context.allocator, v.version)
+		memory.free(v.version, context.allocator)
 	}
 }
 
@@ -375,48 +377,48 @@ result_free :: proc(r: ^Result) {
 	case Result_Desktop: desktop_free(&v)
 	case Result_Shot:    shot_free(&v.shot)
 	case Result_Scroll_Done: shot_free(&v.shot)
-	case Result_Saved:   memory.allocator_free_string(context.allocator, v.path); memory.allocator_free_string(context.allocator, v.problem)
-	case Result_Uploaded: memory.allocator_free_string(context.allocator, v.url); memory.allocator_free_string(context.allocator, v.problem)
-	case Result_Copy_Encoded: shot_free(&v.shot); memory.allocator_free_slice(context.allocator, v.png)
-	case Result_Thumbnail: memory.allocator_free_slice(context.allocator, v.thumbnail)
+	case Result_Saved:   memory.free(v.path, context.allocator); memory.free(v.problem, context.allocator)
+	case Result_Uploaded: memory.free(v.url, context.allocator); memory.free(v.problem, context.allocator)
+	case Result_Copy_Encoded: shot_free(&v.shot); memory.free(v.png, context.allocator)
+	case Result_Thumbnail: memory.free(v.thumbnail, context.allocator)
 	case Result_Node:    result_node_free(&v)
 	case Result_Run_Input: result_run_input_free(&v)
 	case Result_Combined: result_combined_free(&v)
-	case Result_Workflows: workflows_free(&v.workflows); memory.allocator_free_string(context.allocator, v.problem)
+	case Result_Workflows: workflows_free(&v.workflows); memory.free(v.problem, context.allocator)
 	case Result_Picture: shot_free(&v.shot)
 	case Result_Uploaders: uploaders_result_free(&v)
 	case Result_History: history_result_free(&v)
-	case Result_Written: memory.allocator_free_string(context.allocator, v.path)
-	case Result_Opened:  memory.allocator_free_string(context.allocator, v.default_folder)
-	case Result_Integrated: memory.allocator_free_string(context.allocator, v.problem)
+	case Result_Written: memory.free(v.path, context.allocator)
+	case Result_Opened:  memory.free(v.default_folder, context.allocator)
+	case Result_Integrated: memory.free(v.problem, context.allocator)
 	}
 }
 
 desktop_free :: proc(d: ^Result_Desktop) {
 	capture.frame_destroy(&d.frame)
-	for o in d.outputs { memory.allocator_free_string(context.allocator, o.name) }
-	memory.allocator_free_slice(context.allocator, d.outputs)
-	for wi in d.windows { memory.allocator_free_string(context.allocator, wi.title); memory.allocator_free_string(context.allocator, wi.app_id) }
-	memory.allocator_free_slice(context.allocator, d.windows)
+	for o in d.outputs { memory.free(o.name, context.allocator) }
+	memory.free(d.outputs, context.allocator)
+	for wi in d.windows { memory.free(wi.title, context.allocator); memory.free(wi.app_id, context.allocator) }
+	memory.free(d.windows, context.allocator)
 	d^ = {}
 }
 
 // Copies of the session's lists (they are valid only until its next read).
 outputs_clone :: proc(outs: []capture.Output) -> []capture.Output {
-	out := memory.allocator_make_slice(context.allocator, capture.Output, len(outs))
+	out := (memory.make_slice(capture.Output, len(outs), context.allocator) or_else nil)
 	for o, i in outs {
 		out[i] = o
-		out[i].name = strings.clone_or_empty(context.allocator, o.name)
+		out[i].name = (strings.clone(o.name, context.allocator) or_else "")
 	}
 	return out
 }
 
 windows_clone :: proc(wins: []capture.Window) -> []capture.Window {
-	out := memory.allocator_make_slice(context.allocator, capture.Window, len(wins))
+	out := (memory.make_slice(capture.Window, len(wins), context.allocator) or_else nil)
 	for wi, i in wins {
 		out[i] = wi
-		out[i].title = strings.clone_or_empty(context.allocator, wi.title)
-		out[i].app_id = strings.clone_or_empty(context.allocator, wi.app_id)
+		out[i].title = (strings.clone(wi.title, context.allocator) or_else "")
+		out[i].app_id = (strings.clone(wi.app_id, context.allocator) or_else "")
 	}
 	return out
 }
@@ -425,23 +427,23 @@ windows_clone :: proc(wins: []capture.Window) -> []capture.Window {
 @(private = "file")
 uploaders_result :: proc(imported, import_problem: string) -> Result_Uploaders {
 	list, problems := uploaders_load(context.temp_allocator)
-	r := Result_Uploaders{names = uploaders_names(list, .Upload), shorteners = uploaders_names(list, .Shorten), sharers = uploaders_names(list, .Share), problems = memory.allocator_make_slice(context.allocator, string, len(problems))}
-	for p, i in problems { r.problems[i] = strings.clone_or_empty(context.allocator, p) }
-	r.imported = strings.clone_or_empty(context.allocator, imported)
-	r.import_problem = strings.clone_or_empty(context.allocator, import_problem)
+	r := Result_Uploaders{names = uploaders_names(list, .Upload), shorteners = uploaders_names(list, .Shorten), sharers = uploaders_names(list, .Share), problems = (memory.make_slice(string, len(problems), context.allocator) or_else nil)}
+	for p, i in problems { r.problems[i] = (strings.clone(p, context.allocator) or_else "") }
+	r.imported = (strings.clone(imported, context.allocator) or_else "")
+	r.import_problem = (strings.clone(import_problem, context.allocator) or_else "")
 	return r
 }
 
 uploaders_result_free :: proc(r: ^Result_Uploaders) {
-	for n in r.names { memory.allocator_free_string(context.allocator, n) }
-	memory.allocator_free_slice(context.allocator, r.names)
-	for n in r.shorteners { memory.allocator_free_string(context.allocator, n) }
-	memory.allocator_free_slice(context.allocator, r.shorteners)
-	for n in r.sharers { memory.allocator_free_string(context.allocator, n) }
-	memory.allocator_free_slice(context.allocator, r.sharers)
-	for p in r.problems { memory.allocator_free_string(context.allocator, p) }
-	memory.allocator_free_slice(context.allocator, r.problems)
-	memory.allocator_free_string(context.allocator, r.imported)
-	memory.allocator_free_string(context.allocator, r.import_problem)
+	for n in r.names { memory.free(n, context.allocator) }
+	memory.free(r.names, context.allocator)
+	for n in r.shorteners { memory.free(n, context.allocator) }
+	memory.free(r.shorteners, context.allocator)
+	for n in r.sharers { memory.free(n, context.allocator) }
+	memory.free(r.sharers, context.allocator)
+	for p in r.problems { memory.free(p, context.allocator) }
+	memory.free(r.problems, context.allocator)
+	memory.free(r.imported, context.allocator)
+	memory.free(r.import_problem, context.allocator)
 	r^ = {}
 }

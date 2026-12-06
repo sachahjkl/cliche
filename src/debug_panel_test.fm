@@ -1,6 +1,5 @@
 #module cliche
 
-fmt :: #import "std:format"
 #import "std:memory"
 #import "std:strings"
 #import "std:testing"
@@ -11,19 +10,19 @@ fmt :: #import "std:format"
 // On a State with no window: a machine with no renderer (the release's runner) runs it too.
 @(test)
 the_debug_panel_shows_the_state_and_sets_a_setting :: proc(t: ^testing.T) {
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free(context.allocator, app)
+	app := (memory.new(App, context.allocator) or_else nil)
+	defer memory.free(app, context.allocator)
 	app.settings.magnifier = true
 	state: ui.State
 	ui.init(&state, nil, nil)
 	defer ui.destroy(&state)
 	debug.panel(&state, DEBUG_PANEL, debug_panel_build_for_test, app)
-	sb := strings.allocator_builder_make(context.temp_allocator)
+	sb := strings.builder_make(0, context.temp_allocator)
 	debug.list(&state, &sb)
-	listed := strings.allocator_builder_to_string(&sb)
+	listed := strings.to_string(&sb)
 	paths := [5]string{"Cliche/Capture/flow", "Cliche/Overlay/mode", "Cliche/Recording/state", "Cliche/Region/magnifier", "Cliche/Region"}
 	for path in paths {
-		testing.expectf(t, strings.contains(listed, path), "%s is not listed", fmt.value(path))
+		testing.expectf(t, strings.contains(listed, path), "{} is not listed", path)
 	}
 	testing.expect_value(t, debug.set(&state, "Cliche/Region/magnifier", "false"), "")
 	testing.expect(t, !app.settings.magnifier)

@@ -45,20 +45,20 @@ capture_backend_name :: proc(b: capture.Backend) -> string {
 
 // Non-blocking diagnostics lines from state already held by App (no driver or system probes here).
 about_diagnostics :: proc(app: ^App, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.allocator_builder_make(allocator)
+	b := strings.builder_make(0, allocator)
 	info := render.adapter_info(&app.shared.r)
 	if info.name != "" {
 		if info.api != "" {
-			fmt.printf_builder(&b, "Renderer: %s (%s)", fmt.value(info.name), fmt.value(info.api))
+			fmt.write(&b, "Renderer: {} ({})", info.name, info.api)
 		} else {
-			fmt.printf_builder(&b, "Renderer: %s", fmt.value(info.name))
+			fmt.write(&b, "Renderer: {}", info.name)
 		}
 	}
 	if app.backend != .None {
-		if strings.allocator_builder_len(b) > 0 { _ = strings.allocator_builder_append_byte(&b, '\n') }
-		fmt.printf_builder(&b, "Capture: %s", fmt.value(capture_backend_name(app.backend)))
+		if strings.builder_len(&b) > 0 { _ = strings.builder_write_byte(&b, '\n') }
+		fmt.write(&b, "Capture: {}", capture_backend_name(app.backend))
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 // Metadata for ui.about_modal; `links` lives on the caller's stack for the build.

@@ -8,7 +8,6 @@
 // notification area. A copy from the Nix store is left to Nix.
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:log"
 #import "std:strings"
 host :: #import "trame:host"
@@ -61,7 +60,7 @@ updates_follow :: proc(app: ^App) {
 		// (the history's footer shows the phase with its badge: a toast says only what the badge cannot, once)
 		if words, bad := update.notice(st); words != "" { app_announce(app, bad ? .Bad : .Good, words) }
 		// (the installed copy: its manifest and Settings > Apps say the new version)
-		if st.phase == .Installed { worker_send(&app.worker, Job_Setup_Updated{version = strings.clone_or_empty(context.allocator, st.version)}) }
+		if st.phase == .Installed { worker_send(&app.worker, Job_Setup_Updated{version = (strings.clone(st.version, context.allocator) or_else "")}) }
 	}
 	if st.phase == .Installed && !app.quit && updates_idle(app) { app_restart(app) }
 }
@@ -70,7 +69,7 @@ updates_follow :: proc(app: ^App) {
 @(private = "file")
 updates_idle :: proc(app: ^App) -> bool {
 	if app.overlay.visible || app.history_window.visible || app.record_overlay.visible || app.runs.count > 0 { return false }
-	for ed in collections.array_alloc_slice(&app.editors) { if ed.visible { return false } }
+	for ed in collections.to_slice(&app.editors) { if ed.visible { return false } }
 	if _, idle := app.flow.(Flow_Idle); !idle { return false }
 	if _, idle := app.record.(Record_Idle); !idle { return false }
 	return true
@@ -88,7 +87,7 @@ updates_launch :: proc(app: ^App) {
 	if !app.updates.restart { return }
 	exe := process.executable_path()
 	if !setup.launch(exe, app.updates.settings ? []string{"--settings"} : nil) {
-		log.error(fmt.printf_alloc(context.temp_allocator, "%s does not start", fmt.value(exe)))
+		log.errorf("{} does not start", exe)
 	}
 }
 

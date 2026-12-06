@@ -1,6 +1,5 @@
 #module cliche
 
-fmt :: #import "std:format"
 #import "std:testing"
 
 STAMP :: Stamp{year = 2026, month = 3, day = 7, hour = 9, minute = 5, second = 4, milli = 42}
@@ -19,7 +18,7 @@ name_fields :: proc(t: ^testing.T) {
 	}
 	for c in cases {
 		got := name_expand(c[0], STAMP, .Region, context.temp_allocator)
-		testing.expectf(t, got == c[1], "%q: %q, not %q", fmt.value(c[0]), fmt.value(got), fmt.value(c[1]))
+		testing.expectf(t, got == c[1], "{:q}: {:q}, not {:q}", c[0], got, c[1])
 	}
 }
 

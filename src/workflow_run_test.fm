@@ -10,7 +10,7 @@ flowgraph :: #import "trame:flowgraph"
 // A picture of `w` × `h` pixels, grey (owned).
 @(private = "file")
 picture :: proc(w, h: int) -> Shot {
-	rgba := memory.allocator_make_slice(context.allocator, u8, w * h * 4)
+	rgba := (memory.make_slice(u8, w * h * 4, context.allocator) or_else nil)
 	for &b in rgba { b = 128 }
 	return {rgba = rgba, size = {w, h}, source = .Region, scale = 1}
 }
@@ -26,7 +26,7 @@ graph :: proc(kinds: []Node_Kind, links: [][2]int) -> (g: flowgraph.Graph) {
 
 @(private = "file")
 ids :: proc(tasks: []flowgraph.Task) -> []u64 {
-	out := memory.allocator_make_slice(context.temp_allocator, u64, len(tasks))
+	out := (memory.make_slice(u64, len(tasks), context.temp_allocator) or_else nil)
 	for t, i in tasks { out[i] = t.id }
 	return out
 }
@@ -55,7 +55,7 @@ done_with_picture :: proc(run: ^Run, node: int, w, h: int) -> bool {
 @(private = "file")
 done_with_text :: proc(run: ^Run, node: int, kind: flowgraph.Port_Kind, text: string, origin: Node_Kind) -> bool {
 	r: flowgraph.Result
-	r.outputs[0] = run_value(kind, {text = strings.clone_or_empty(context.allocator, text), origin = origin})
+	r.outputs[0] = run_value(kind, {text = (strings.clone(text, context.allocator) or_else ""), origin = origin})
 	return flowgraph.run_finish(&run.flow, node, r)
 }
 
@@ -173,7 +173,7 @@ the_capture_node_says_its_shortcut_delay_and_pointer :: proc(t: ^testing.T) {
 	testing.expect_value(t, o, Capture_Options{source = .Region})
 	// set on its node: what it captures, keys of its own, a delay, the pointer
 	capture_shortcut_set(shot, "Ctrl+Alt+E")
-	for &n in collections.array_alloc_slice(&shot.graph.nodes) {
+	for &n in collections.to_slice(&shot.graph.nodes) {
 		if Node_Kind(n.kind) != .Capture { continue }
 		flowgraph.param(&CATALOG, &n, "source").number = f64(Source.All_Screens)
 		flowgraph.param(&CATALOG, &n, "delay").number = 3
@@ -190,11 +190,11 @@ the_capture_node_says_its_shortcut_delay_and_pointer :: proc(t: ^testing.T) {
 // The keys of `wf`'s Capture node.
 @(private = "file")
 capture_shortcut_set :: proc(wf: ^flowgraph.Graph_Entry, keys: string) {
-	for &n in collections.array_alloc_slice(&wf.graph.nodes) {
+	for &n in collections.to_slice(&wf.graph.nodes) {
 		if Node_Kind(n.kind) != .Capture { continue }
 		p := flowgraph.param(&CATALOG, &n, "shortcut")
-		memory.allocator_free_string(context.allocator, p.text)
-		p.text = strings.clone_or_empty(context.allocator, keys)
+		memory.free(p.text, context.allocator)
+		p.text = (strings.clone(keys, context.allocator) or_else "")
 	}
 }
 
@@ -212,7 +212,7 @@ a_default_region_is_kept_only_when_edited :: proc(t: ^testing.T) {
 	}
 	if wf == nil { return }
 	annotate := -1
-	for n, i in collections.array_alloc_slice(&wf.graph.nodes) { if Node_Kind(n.kind) == .Annotate { annotate = i } }
+	for n, i in collections.to_slice(&wf.graph.nodes) { if Node_Kind(n.kind) == .Annotate { annotate = i } }
 	testing.expect(t, annotate >= 0, "it opens the editor")
 	run: Run
 	run_start(&run, wf.graph, picture(2, 2), {id = 1})
@@ -482,11 +482,11 @@ a_run_starts_from_a_file_or_a_text :: proc(t: ^testing.T) {
 	testing.expect(t, wf != nil && wf == workflows_for(&ws, .Upload_File), "the clipboard and the files run one workflow")
 	if wf == nil { return }
 	upload := -1
-	for n, i in collections.array_alloc_slice(&wf.graph.nodes) { if Node_Kind(n.kind) == .Upload { upload = i } }
+	for n, i in collections.to_slice(&wf.graph.nodes) { if Node_Kind(n.kind) == .Upload { upload = i } }
 	testing.expect(t, upload >= 0, "it uploads")
 	values := [3]flowgraph.Value{
-		run_value(PORT_FILE, {text = strings.clone_or_empty(context.allocator, "/tmp/a.zip"), bytes = 3}),
-		run_value(PORT_TEXT, {text = strings.clone_or_empty(context.allocator, "hello")}),
+		run_value(PORT_FILE, {text = (strings.clone("/tmp/a.zip", context.allocator) or_else ""), bytes = 3}),
+		run_value(PORT_TEXT, {text = (strings.clone("hello", context.allocator) or_else "")}),
 		run_value(PORT_IMAGE, {shot = picture(2, 2)}),
 	}
 	for v, i in values {

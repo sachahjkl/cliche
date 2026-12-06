@@ -39,8 +39,8 @@ SHOTS_CAPTURE_FRAMES :: 20
 SHOTS_MOSAIC_WAIT    :: 10 * time.Second
 
 shots_run :: proc(folder: string, which: string) -> cli.Exit {
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free(context.allocator, app)
+	app := (memory.new(App, context.allocator) or_else nil)
+	defer memory.free(app, context.allocator)
 	app.prefs = config.prefs_make()
 	prefs_register(&app.prefs)
 	app.settings = prefs_read(&app.prefs)
@@ -59,9 +59,9 @@ shots_run :: proc(folder: string, which: string) -> cli.Exit {
 		settings_free(&app.settings)
 		ui.keymap_destroy(&app.keymap)
 		config.prefs_destroy(&app.prefs)
-		collections.array_alloc_destroy(&app.editors)
-		collections.array_alloc_destroy(&app.wakes)
-		collections.array_alloc_destroy(&app.standards)
+		collections.destroy(&app.editors)
+		collections.destroy(&app.wakes)
+		collections.destroy(&app.standards)
 		ui.chores_stop()   // (a task may still hold the licence's store)
 		prefs_page.themes_file_destroy(&app.themes_file)
 		licence_destroy(app)
@@ -76,7 +76,7 @@ shots_run :: proc(folder: string, which: string) -> cli.Exit {
 	case "record":       ok = shots_record(app, folder)
 	case "motion":       ok = shots_motion(app, folder)
 	case:
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "shots: no window %q (settings, editor, history, workflows, record, motion)\n", fmt.value(which)))
+		fmt.eprintln("shots: no window {:q} (settings, editor, history, workflows, record, motion)", which)
 		return .Usage
 	}
 	return ok ? .Done : .Failed
@@ -108,16 +108,16 @@ shots_settings :: proc(app: ^App, folder: string) -> bool {
 	page := &hw.settings_mode.page
 	failed := false
 	for pg in SETTINGS_PAGES {
-		memory.allocator_free_string(context.allocator, page.current)
-		page.current = strings.clone_or_empty(context.allocator, pg.category)
+		memory.free(page.current, context.allocator)
+		page.current = (strings.clone(pg.category, context.allocator) or_else "")
 		// (the heap: each frame frees the temporary allocator)
-		name := fmt.printf_alloc(context.allocator, "settings-%s", fmt.value(pg.category))
+		name := fmt.to_string("settings-{}", pg.category, allocator = context.allocator)
 		failed |= !shots_write(app, &hw.host, folder, name)
-		memory.allocator_free_string(context.allocator, name)
+		memory.free(name, context.allocator)
 	}
 	// the command palette, open on the first page
-	memory.allocator_free_string(context.allocator, page.current)
-	page.current = strings.clone_or_empty(context.allocator, SETTINGS_PAGES[0].category)
+	memory.free(page.current, context.allocator)
+	page.current = (strings.clone(SETTINGS_PAGES[0].category, context.allocator) or_else "")
 	history_palette_show(app)
 	failed |= !shots_write(app, &hw.host, folder, "settings-palette")
 	return !failed
@@ -138,19 +138,19 @@ shots_editor :: proc(app: ^App, folder: string) -> bool {
 	st := EDIT_STYLE_DEFAULT
 	edit_add(m, {kind = .Arrow, a = {990, 640}, b = {810, 345}, style = st})
 	edit_add(m, {kind = .Rectangle, a = {140, 165}, b = {420, 430}, style = st})
-	edit_add(m, {kind = .Text, a = {450, 190}, text = strings.clone_or_empty(context.allocator, "The best colours"), style = st})
+	edit_add(m, {kind = .Text, a = {450, 190}, text = (strings.clone("The best colours", context.allocator) or_else ""), style = st})
 	edit_add(m, {kind = .Step, a = {140, 165}, b = {140, 165}, number = 1, style = st})
 	edit_add(m, {kind = .Step, a = {790, 320}, b = {790, 320}, number = 2, style = st})
 	edit_add(m, {kind = .Pixelate, a = {1010, 395}, b = {1190, 432}, style = m.styles[.Pixelate]})
 	edit_select(m, 0)   // (the arrow: its properties in the bar)
 	// (the mosaic is made by a task: frames until it is there, bounded, or the pixelated box is a grey block)
-	deadline := time.tick_add(os.tick_now(), SHOTS_MOSAIC_WAIT)
+	deadline := time.monotonic_advance(time.monotonic_now(), SHOTS_MOSAIC_WAIT)
 	for editor_filters_pending(ed) {
-		if time.tick_diff(os.tick_now(), deadline) <= 0 { _ = os.write_standard_error("shots: the editor's mosaic did not come\n"); return false }
+		if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 { fmt.eprintln("shots: the editor's mosaic did not come"); return false }
 		ed.host.settle = 1
 		host.host_frame(&ed.host)
 		editor_after_frame(ed)   // (what the program's loop does after a frame: it takes the task's mosaic)
-		thread.sleep_milliseconds(10)
+		thread.sleep(10 * time.Millisecond)
 	}
 	if !shots_write(app, &ed.host, folder, "editor") { return false }
 	// (a narrow window: the bars wrap onto more lines, nothing is hidden: src/md/features/editor-bars.md)
@@ -163,7 +163,7 @@ shots_history :: proc(app: ^App, folder: string) -> bool {
 	if !history_window_open(app, headless = true) { return false }
 	hw := &app.history_window
 	defer { prefs_page.install_end(&app.install); history_window_free(app); app_host_close(app, &hw.host) }
-	now := time.time_to_unix_nano(time.now()) / 1_000_000
+	now := i64(time.instant_to_unix_nanoseconds(time.instant_now()) / 1_000_000)
 	Made :: struct { kind: History_Kind, name, url, text: string, size: [2]int, bytes, length_ms: i64 }
 	made := [8]Made{
 		{.Region, "cliche-20261112-101502.png", "", "", {1240, 680}, 184_320, 0},
@@ -176,7 +176,7 @@ shots_history :: proc(app: ^App, folder: string) -> bool {
 		{.Region, "cliche-20261111-170201.png", "", "", {420, 260}, 61_204, 0},
 	}
 	for e, i in made {
-		path := e.name != "" ? fmt.printf_alloc(context.temp_allocator, "/home/ada/Pictures/Screenshots/%s", fmt.value(e.name)) : ""
+		path := e.name != "" ? fmt.temp("/home/ada/Pictures/Screenshots/{}", e.name) : ""
 		history_add(&hw.history, {id = u64(i + 1), time_ms = now - i64(len(made) - i) * 1_800_000, kind = e.kind, path = path, url = e.url, text = e.text, size = e.size, bytes = e.bytes, length_ms = e.length_ms}, 1000)
 	}
 	failed := !shots_write(app, &hw.host, folder, "history-grid")
@@ -202,9 +202,9 @@ shots_workflows :: proc(app: ^App, folder: string) -> bool {
 	m := &hw.workflow_mode
 	wf := workflows_find(&app.workflows, m.shown)
 	if wf == nil { return false }
-	for n in collections.array_alloc_slice(&wf.graph.nodes) {
-		collections.map_alloc_set(&m.last, n.id, Node_Last{state = .Done})
-		if Node_Kind(n.kind) == .Save_File { collections.array_alloc_append(&m.selection, n.id) }
+	for n in collections.to_slice(&wf.graph.nodes) {
+		collections.set(&m.last, n.id, Node_Last{state = .Done})
+		if Node_Kind(n.kind) == .Save_File { collections.append(&m.selection, n.id) }
 	}
 	m.last_version += 1
 	return shots_write(app, &hw.host, folder, "workflows", frames = 10)   // (the graph is fitted once laid out)
@@ -219,12 +219,12 @@ shots_motion :: proc(app: ^App, folder: string) -> bool {
 	app.workflows = workflows_default()
 	defer { prefs_page.install_end(&app.install); history_window_free(app); app_host_close(app, &hw.host); workflows_free(&app.workflows) }
 	workflow_mode_enter(app)
-	for _ in 0 ..< 10 { hw.host.settle = 1; host.host_frame(&hw.host); thread.sleep_milliseconds(16) }
+	for _ in 0 ..< 10 { hw.host.settle = 1; host.host_frame(&hw.host); thread.sleep(16 * time.Millisecond) }
 	frames :: proc(app: ^App, folder, step: string, n: int) -> bool {
 		hw := &app.history_window
 		for i in 0 ..< n {
-			if !shots_write(app, &hw.host, folder, fmt.printf_alloc(context.temp_allocator, "motion-%s-%02d", fmt.value(step), fmt.value(i)), frames = 0) { return false }
-			thread.sleep_milliseconds(16)
+			if !shots_write(app, &hw.host, folder, fmt.temp("motion-{}-{:02}", step, i), frames = 0) { return false }
+			thread.sleep(16 * time.Millisecond)
 		}
 		return true
 	}
@@ -239,9 +239,9 @@ shots_motion :: proc(app: ^App, folder: string) -> bool {
 // A few frames of `h`, then the next one captured and written as <folder>/<name>.png.
 @(private = "file")
 shots_write :: proc(app: ^App, h: ^host.Host, folder, name: string, frames: int = SHOTS_SETTLE_FRAMES) -> bool {
-	path := fmt.printf_alloc(context.allocator, "%s/%s.png", fmt.value(folder), fmt.value(name))   // (the heap: each frame frees the temporary allocator)
-	defer memory.allocator_free_string(context.allocator, path)
-	for _ in 0 ..< frames { h.settle = 1; host.host_frame(h); thread.sleep_milliseconds(10) }
+	path := fmt.to_string("{}/{}.png", folder, name, allocator = context.allocator)   // (the heap: each frame frees the temporary allocator)
+	defer memory.free(path, context.allocator)
+	for _ in 0 ..< frames { h.settle = 1; host.host_frame(h); thread.sleep(10 * time.Millisecond) }
 	if !render.capture_request(&app.shared.r) { return false }
 	for _ in 0 ..< SHOTS_CAPTURE_FRAMES {
 		h.settle = 1
@@ -249,14 +249,14 @@ shots_write :: proc(app: ^App, h: ^host.Host, folder, name: string, frames: int 
 		pixels, size, status := render.capture_poll(&app.shared.r)
 		#partial switch status {
 		case .Ready:
-			defer memory.allocator_free_slice(context.allocator, pixels)
+			defer memory.free(pixels, context.allocator)
 			file := png.encode(pixels, size.x, size.y, .Small)
-			defer memory.allocator_free_slice(context.allocator, file)
-			if !os.write_entire_file(path, file) {
-				_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "shots: %s cannot be written\n", fmt.value(path)))
+			defer memory.free(file, context.allocator)
+			if os.write_entire_file(path, file) != .None {
+				fmt.eprintln("shots: {} cannot be written", path)
 				return false
 			}
-			_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "wrote %s\n", fmt.value(path)))
+			fmt.println("wrote {}", path)
 			return true
 		case .Failed, .None:
 			return false

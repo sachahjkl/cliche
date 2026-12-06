@@ -15,7 +15,7 @@ Shot :: struct {
 }
 
 shot_free :: proc(s: ^Shot) {
-	memory.allocator_free_slice(context.allocator, s.rgba)
+	memory.free(s.rgba, context.allocator)
 	s^ = {}
 }
 
@@ -26,5 +26,5 @@ notice_text :: proc(text: string) -> string {
 	if len(text) <= NOTICE_TEXT_MAX { return text }
 	end := NOTICE_TEXT_MAX
 	for end > 0 && text[end] & 0xC0 == 0x80 { end -= 1 }   // (not inside a UTF-8 sequence)
-	return strings.concatenate(context.temp_allocator, []string{text[:end], "…"}) or_else text[:end]
+	return strings.concatenate([]string{text[:end], "…"}, context.temp_allocator) or_else text[:end]
 }

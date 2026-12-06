@@ -121,10 +121,10 @@ overlay_show :: proc(app: ^App, mode: Overlay_Mode) -> bool {
 	at := overlay_pointer_output(app)
 	selection_reset(&o.sel, overlay_bounds_at(app, {at.x, at.y}))
 	token := app_take_token(app)
-	defer memory.allocator_free_string(context.allocator, token)
+	defer memory.free(token, context.allocator)
 	// (the pointer's window last: where the system gives the keyboard to the last shown, it is there)
 	for last in ([2]bool{false, true}) {
-		for w in collections.array_alloc_slice(&o.windows) {
+		for w in collections.to_slice(&o.windows) {
 			if (w.out == at) != last { continue }
 			if !o.placed { platform.set_fullscreen(w.host.win, true) }
 			if !w.visible {
@@ -148,34 +148,34 @@ overlay_windows_match :: proc(app: ^App) -> bool {
 	outs := app.desktop.outputs
 	if len(outs) == 0 { return false }
 	if o.windows.count > 0 && !o.placed { return true }   // (one fullscreen window: on the compositor's output)
-	wanted := collections.array_alloc_make(context.temp_allocator, Rect, len(outs))
+	wanted := collections.array_make(Rect, len(outs), context.temp_allocator)
 	for out in outs {
 		has := false
-		for w in collections.array_alloc_slice(&o.windows) { if w.out == out.rect { has = true } }
-		for x in collections.array_alloc_slice(&wanted) { if x == out.rect { has = true } }   // (two outputs that mirror each other: one window)
-		if !has { collections.array_alloc_append(&wanted, out.rect) }
+		for w in collections.to_slice(&o.windows) { if w.out == out.rect { has = true } }
+		for x in collections.to_slice(&wanted) { if x == out.rect { has = true } }   // (two outputs that mirror each other: one window)
+		if !has { collections.append(&wanted, out.rect) }
 	}
-	spare := collections.array_alloc_make(context.temp_allocator, ^Overlay_Window, o.windows.count)
-	for w in collections.array_alloc_slice(&o.windows) {
+	spare := collections.array_make(^Overlay_Window, o.windows.count, context.temp_allocator)
+	for w in collections.to_slice(&o.windows) {
 		on := false
 		for out in outs { if out.rect == w.out { on = true } }
-		if !on { collections.array_alloc_append(&spare, w) }
+		if !on { collections.append(&spare, w) }
 	}
-	for out in collections.array_alloc_slice(&wanted) {
+	for out in collections.to_slice(&wanted) {
 		if spare.count > 0 && platform.overlay_move(spare.data[spare.count - 1].host.win, overlay_area(out)) {
-			moved := collections.array_alloc_pop_or_zero(&spare)
+			moved, _ := collections.pop(&spare)
 			moved.out = out
 			continue
 		}
-		w := memory.allocator_new(context.allocator, Overlay_Window)
+		w := (memory.new(Overlay_Window, context.allocator) or_else nil)
 		if !overlay_open(app, w, out) {
-			memory.allocator_free_ptr(context.allocator, w)
+			memory.free(w, context.allocator)
 			continue
 		}
-		collections.array_alloc_append(&o.windows, w)
+		collections.append(&o.windows, w)
 		if !o.placed { break }   // (one fullscreen window covers what the compositor chooses)
 	}
-	for w in collections.array_alloc_slice(&spare) { overlay_window_close(app, w) }
+	for w in collections.to_slice(&spare) { overlay_window_close(app, w) }
 	return o.windows.count > 0
 }
 
@@ -215,17 +215,17 @@ overlay_window_close :: proc(app: ^App, w: ^Overlay_Window) {
 	o := &app.overlay
 	app_wake_remove(app, w.host.win)
 	app_host_close(app, &w.host)
-	for x, i in collections.array_alloc_slice(&o.windows) {
-		if x == w { collections.array_alloc_ordered_remove(&o.windows, i); break }
+	for x, i in collections.to_slice(&o.windows) {
+		if x == w { collections.ordered_remove(&o.windows, i); break }
 	}
-	memory.allocator_free_ptr(context.allocator, w)
+	memory.free(w, context.allocator)
 }
 
 // Hides every overlay window currently mapped by the OS, including newly opened Windows overlays if show aborts.
 @(private = "file")
 overlay_hide_windows :: proc(app: ^App) {
 	o := &app.overlay
-	for w in collections.array_alloc_slice(&o.windows) {
+	for w in collections.to_slice(&o.windows) {
 		if w.visible || (w.host.win != nil && platform.is_window_visible(w.host.win)) {
 			app_host_hide(&w.host, &w.surface_state)
 		}
@@ -282,8 +282,8 @@ overlay_destroy :: proc(app: ^App) {
 // After the shutdown closed the windows' hosts (app_windows_close: the renderer's own last): the windows freed.
 overlay_free :: proc(app: ^App) {
 	o := &app.overlay
-	for w in collections.array_alloc_slice(&o.windows) { memory.allocator_free_ptr(context.allocator, w) }
-	collections.array_alloc_destroy(&o.windows)
+	for w in collections.to_slice(&o.windows) { memory.free(w, context.allocator) }
+	collections.destroy(&o.windows)
 	o.windows = {}
 }
 
@@ -444,7 +444,7 @@ overlay_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Eve
 	}
 	// (what this window changed shows on the others too: the selection, the magnifier gone to another output)
 	if len(events) > 0 {
-		for x in collections.array_alloc_slice(&o.windows) { if x != w && x.visible { x.host.settle = max(x.host.settle, 2) } }
+		for x in collections.to_slice(&o.windows) { if x != w && x.visible { x.host.settle = max(x.host.settle, 2) } }
 	}
 	return nil   // (the overlay's interface is its picture: nothing goes to widgets)
 }
@@ -588,13 +588,13 @@ overlay_build :: proc(h: ^host.Host, size: ui.Vec2) {
 		if o.has_pointer {
 			if c, ok := frame_pixel(app.desktop.frame, o.pointer); ok {
 				d.swatch, d.has_swatch = c, true
-				d.label = fmt.printf_alloc(context.temp_allocator, "%s   %d, %d", fmt.value(color_pick_text(c, false)), fmt.value(o.pointer.x), fmt.value(o.pointer.y))
+				d.label = fmt.temp("{}   {}, {}", color_pick_text(c, false), o.pointer.x, o.pointer.y)
 			}
 		}
 	case .Ruler:
 		// (no shade: what is measured is seen as it is; the magnifier as region.magnifier says, for the line's ends)
 		d.dim = 0
-		if o.has_pointer { d.label = fmt.printf_alloc(context.temp_allocator, "%d, %d", fmt.value(o.pointer.x), fmt.value(o.pointer.y)) }
+		if o.has_pointer { d.label = fmt.temp("{}, {}", o.pointer.x, o.pointer.y) }
 		if o.ruler.has_line {
 			d.line, d.line_from, d.line_to = true, o.ruler.from, o.ruler.to
 			d.measure = ruler_label(o.ruler.from, o.ruler.to)
@@ -608,9 +608,9 @@ overlay_build :: proc(h: ^host.Host, size: ui.Vec2) {
 		// (no squares while a new rectangle is drawn: its corner follows the pointer)
 		d.handles = o.sel.has_rect && !(o.sel.dragging && o.sel.grip == .None)
 		if d.has_lit {
-			d.label = fmt.printf_alloc(context.temp_allocator, "%d x %d", fmt.value(d.lit.w), fmt.value(d.lit.h))
+			d.label = fmt.temp("{} x {}", d.lit.w, d.lit.h)
 		} else if o.has_pointer {
-			d.label = fmt.printf_alloc(context.temp_allocator, "%d, %d", fmt.value(o.pointer.x), fmt.value(o.pointer.y))
+			d.label = fmt.temp("{}, {}", o.pointer.x, o.pointer.y)
 		}
 	}
 	ui.next({fixed_x = 0, fixed_y = 0, width = ui.px(size.x), height = ui.px(size.y)})

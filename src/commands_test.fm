@@ -1,7 +1,6 @@
 #module cliche
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:slice"
 #import "std:strings"
 #import "std:testing"
@@ -18,40 +17,40 @@ the_keys_that_type_text :: proc(t: ^testing.T) {
 		"Speech balloon: Q", "Highlighter: H", "Pixelate: B", "Blur: G", "Smart eraser: X", "Magnifier: M",
 		"Step number: N", "Crop: C", "Cut out a band: K", "Delete the selection: Backspace",
 	}
-	testing.expectf(t, slice.equal(editor, expected_editor[:]), "the editor's: %s", fmt.value(strings.join(context.temp_allocator, editor, ", ") or_else ""))
+	testing.expectf(t, slice.equal(editor, expected_editor[:]), "the editor's: {}", strings.join(editor, ", ", context.temp_allocator) or_else "")
 	history := ui.command_typing_keys(slice.enumerated_array(&HISTORY_ACTIONS))
 	expected_history := [1]string{"Preview: Space"}
-	testing.expectf(t, slice.equal(history, expected_history[:]), "the history's: %s", fmt.value(strings.join(context.temp_allocator, history, ", ") or_else ""))
+	testing.expectf(t, slice.equal(history, expected_history[:]), "the history's: {}", strings.join(history, ", ", context.temp_allocator) or_else "")
 	workflow := ui.command_typing_keys(slice.enumerated_array(&WORKFLOW_ACTIONS))
 	expected_workflow := [2]string{"Add a step…: Shift+A", "Show the whole workflow: F"}
-	testing.expectf(t, slice.equal(workflow, expected_workflow[:]), "the workflows': %s", fmt.value(strings.join(context.temp_allocator, workflow, ", ") or_else ""))
+	testing.expectf(t, slice.equal(workflow, expected_workflow[:]), "the workflows': {}", strings.join(workflow, ", ", context.temp_allocator) or_else "")
 	settings := ui.command_typing_keys(slice.enumerated_array(&SETTINGS_ACTIONS))
-	testing.expectf(t, len(settings) == 0, "the settings': %s", fmt.value(strings.join(context.temp_allocator, settings, ", ") or_else ""))
+	testing.expectf(t, len(settings) == 0, "the settings': {}", strings.join(settings, ", ", context.temp_allocator) or_else "")
 }
 
 // Every command has an id (the person's keys and aliases, and the palette's memory, are stored by it). The main window's
 // palette lists the history's, the settings' and the workflows' commands together: one table there.
 @(test)
 every_command_has_an_id :: proc(t: ^testing.T) {
-	main_window := collections.array_alloc_make(context.temp_allocator, ui.Command, len(History_Action) + len(Settings_Action) + len(Workflow_Action))
-	collections.array_alloc_append_slice(&main_window, slice.enumerated_array(&HISTORY_ACTIONS))
-	collections.array_alloc_append_slice(&main_window, slice.enumerated_array(&SETTINGS_ACTIONS))
-	collections.array_alloc_append_slice(&main_window, slice.enumerated_array(&WORKFLOW_ACTIONS))
-	wrong := ui.command_ids_check(collections.array_alloc_slice(&main_window), slice.enumerated_array(&EDITOR_ACTIONS))
-	testing.expectf(t, len(wrong) == 0, "%s", fmt.value(strings.join(context.temp_allocator, wrong, ", ") or_else ""))
+	main_window := collections.array_make(ui.Command, len(History_Action) + len(Settings_Action) + len(Workflow_Action), context.temp_allocator)
+	collections.append_slice(&main_window, slice.enumerated_array(&HISTORY_ACTIONS))
+	collections.append_slice(&main_window, slice.enumerated_array(&SETTINGS_ACTIONS))
+	collections.append_slice(&main_window, slice.enumerated_array(&WORKFLOW_ACTIONS))
+	wrong := ui.command_ids_check(collections.to_slice(&main_window), slice.enumerated_array(&EDITOR_ACTIONS))
+	testing.expectf(t, len(wrong) == 0, "{}", strings.join(wrong, ", ", context.temp_allocator) or_else "")
 }
 
 // One id in two tables is one command for the person's keys: the editor shares an id with the main window only for the
 // same act. A new shared id fails here until it is listed on purpose.
 @(test)
 the_ids_the_editor_shares :: proc(t: ^testing.T) {
-	shared := collections.array_alloc_make(context.temp_allocator, string, 0)
+	shared := collections.array_make(string, 0, context.temp_allocator)
 	for e in EDITOR_ACTIONS {
-		for h in HISTORY_ACTIONS { if h.id == e.id { collections.array_alloc_append(&shared, e.id) } }
-		for w in WORKFLOW_ACTIONS { if w.id == e.id { collections.array_alloc_append(&shared, e.id) } }
-		for s in SETTINGS_ACTIONS { if s.id == e.id { collections.array_alloc_append(&shared, e.id) } }
+		for h in HISTORY_ACTIONS { if h.id == e.id { collections.append(&shared, e.id) } }
+		for w in WORKFLOW_ACTIONS { if w.id == e.id { collections.append(&shared, e.id) } }
+		for s in SETTINGS_ACTIONS { if s.id == e.id { collections.append(&shared, e.id) } }
 	}
-	shared_slice := collections.array_alloc_slice(&shared)
+	shared_slice := collections.to_slice(&shared)
 	expected := [8]string{"undo", "redo", "select_all", "copy", "upload", "pin", "close", "shortcuts"}
-	testing.expectf(t, slice.equal(shared_slice, expected[:]), "%s", fmt.value(strings.join(context.temp_allocator, shared_slice, ", ") or_else ""))
+	testing.expectf(t, slice.equal(shared_slice, expected[:]), "{}", strings.join(shared_slice, ", ", context.temp_allocator) or_else "")
 }

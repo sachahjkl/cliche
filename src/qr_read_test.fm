@@ -19,7 +19,7 @@ qr_read_a_shot :: proc(t: ^testing.T) {
 	code, _ := qr.encode(text)
 	defer qr.destroy(&code)
 	scale, side := 3, (code.size + 2 * qr.QUIET_ZONE) * 3
-	rgba := memory.allocator_make_slice(context.temp_allocator, u8, side * side * 4)
+	rgba := (memory.make_slice(u8, side * side * 4, context.temp_allocator) or_else nil)
 	for y in 0 ..< side {
 		for x in 0 ..< side {
 			dark := qr.module(code, x / scale - qr.QUIET_ZONE, y / scale - qr.QUIET_ZONE)
@@ -30,7 +30,7 @@ qr_read_a_shot :: proc(t: ^testing.T) {
 	got, ok := qr_read(Shot{rgba = rgba, size = {side, side}}, context.temp_allocator)
 	testing.expect(t, ok)
 	testing.expect_value(t, got, text)
-	blank := memory.allocator_make_slice(context.temp_allocator, u8, 64 * 64 * 4)
+	blank := (memory.make_slice(u8, 64 * 64 * 4, context.temp_allocator) or_else nil)
 	_, found := qr_read(Shot{rgba = blank, size = {64, 64}}, context.temp_allocator)
 	testing.expect(t, !found)
 }
@@ -38,7 +38,7 @@ qr_read_a_shot :: proc(t: ^testing.T) {
 @(test)
 notice_text_cut_on_a_character :: proc(t: ^testing.T) {
 	testing.expect_value(t, notice_text("short"), "short")
-	long := memory.allocator_make_slice(context.temp_allocator, u8, NOTICE_TEXT_MAX + 10)
+	long := (memory.make_slice(u8, NOTICE_TEXT_MAX + 10, context.temp_allocator) or_else nil)
 	for &c in long { c = 'a' }
 	long[NOTICE_TEXT_MAX - 1], long[NOTICE_TEXT_MAX] = 0xC3, 0xA7   // ("ç" across the limit)
 	got := notice_text(string(long))

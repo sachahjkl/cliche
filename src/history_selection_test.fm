@@ -24,13 +24,13 @@ the_grid_moves_by_columns :: proc(t: ^testing.T) {
 
 @(test)
 the_acts_take_every_entry_selected :: proc(t: ^testing.T) {
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free(context.allocator, app)
+	app := (memory.new(App, context.allocator) or_else nil)
+	defer memory.free(app, context.allocator)
 	hw := &app.history_window
 	defer {
 		history_destroy(&hw.history)
-		collections.array_alloc_destroy(&hw.shown)
-		collections.array_alloc_destroy(&hw.shown_ids)
+		collections.destroy(&hw.shown)
+		collections.destroy(&hw.shown_ids)
 		ui.table_destroy(&hw.table)
 	}
 	hw.table.vl.multi = true
@@ -38,8 +38,8 @@ the_acts_take_every_entry_selected :: proc(t: ^testing.T) {
 	for i in 0 ..< 5 {
 		id := u64(10 + i)
 		history_add(&hw.history, {id = id, time_ms = i64(1000 * (i + 1)), kind = .Region, path = i == 4 ? "" : "/p/a.png"}, 100)
-		collections.array_alloc_append(&hw.shown, i)
-		collections.array_alloc_append(&hw.shown_ids, id)
+		collections.append(&hw.shown, i)
+		collections.append(&hw.shown_ids, id)
 	}
 	sel := history_selection(hw)
 	rows := history_rows(app)
@@ -67,9 +67,9 @@ the_acts_take_every_entry_selected :: proc(t: ^testing.T) {
 
 	// a filter hides some: they leave the selection, the cursor finds its entry again
 	ui.item_selection_all(sel, rows)
-	collections.array_alloc_resize(&hw.shown_ids, 2)
+	collections.resize(&hw.shown_ids, 2)
 	hw.shown_ids.data[0], hw.shown_ids.data[1] = 12, 14
-	collections.array_alloc_resize(&hw.shown, 2)
+	collections.resize(&hw.shown, 2)
 	hw.shown.data[0], hw.shown.data[1] = 2, 4
 	hw.rows_due, hw.cursor_due, hw.cursor_id = true, true, 14
 	history_rows_settle(app)
