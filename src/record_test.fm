@@ -1,7 +1,11 @@
 #module cliche
 
+#import "std:memory"
+#import "std:os"
 #import "std:testing"
 time :: #import "std:temporal"
+#import "trame:fsx"
+#import "trame:testkit"
 
 @(private = "file")
 step :: proc(t: ^testing.T, r: Record_Flow, e: Record_Event, want: Record_Flow, loc := #caller_location) -> Record_Flow {
@@ -189,4 +193,28 @@ record_texts :: proc(t: ^testing.T) {
 	testing.expect_value(t, record_notice_body("/p/a.mp4", 2_000_000, 65_000), "/p/a.mp4\n2.0 MB, 1:05")
 	testing.expect_value(t, record_notice_body("/p/a.gif", 340_000, 7_400), "/p/a.gif\n340 kB, 0:07")
 	testing.expect_value(t, record_notice_body("/p/b.mp4", 12_600_000, 3_723_000), "/p/b.mp4\n13 MB, 1:02:03")
+}
+
+@(test)
+record_rename_numbers_collisions :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t)
+
+	part1 := path_join(dir, "clip.mp4.part")
+	testing.expect(t, os.write_entire_file(part1, transmute([]u8)string("first")) == .None)
+	got1 := record_rename(part1, dir, "clip.mp4")
+	defer memory.free(got1, context.allocator)
+	testing.expect_value(t, got1, path_join(dir, "clip.mp4"))
+	testing.expect(t, !os.exists(part1))
+
+	part2 := path_join(dir, "clip.mp4.part")
+	testing.expect(t, os.write_entire_file(part2, transmute([]u8)string("second")) == .None)
+	got2 := record_rename(part2, dir, "clip.mp4")
+	defer memory.free(got2, context.allocator)
+	testing.expect_value(t, got2, path_join(dir, "clip (2).mp4"))
+	testing.expect(t, !os.exists(part2))
+
+	data1, ok1 := fsx.read_all(got1, context.temp_allocator)
+	testing.expect(t, ok1 && string(data1) == "first")
+	data2, ok2 := fsx.read_all(got2, context.temp_allocator)
+	testing.expect(t, ok2 && string(data2) == "second")
 }

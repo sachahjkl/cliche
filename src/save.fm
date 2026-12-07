@@ -1,9 +1,8 @@
 #module cliche
 
-// A picture written as a file, on the worker: whole (a reader never sees half a file), under a name of the pattern
-// that no file has yet. A workflow's Save node (workflow_ops.fm) and the editor's Ctrl+S (Job_Save) write with it;
-// the editor's Save as (Job_Save_As) writes the path chosen in the system's dialog, in the format chosen there
-// (save_encode, every format of Save_Format).
+// A picture written as a file, on the worker, under a name of the pattern that no file has yet. A workflow's Save node
+// (workflow_ops.fm) and the editor's Ctrl+S (Job_Save) write with it; the editor's Save as (Job_Save_As) writes whole
+// to the path chosen in the system's dialog, in the format chosen there (save_encode, every format of Save_Format).
 
 #import "base:target"
 #import "std:math"
@@ -16,9 +15,6 @@ i18n :: #import "trame:i18n"
 pic :: #import "trame:image"
 png :: #import "trame:png"
 timefmt :: #import "trame:timefmt"
-
-// Names tried before saving gives up (a pattern with no time in it fills a folder fast).
-NAME_TRIES :: 1000
 
 // The outcome of a Job_Save (the editor's Ctrl+S) or a Job_Save_As: the file written (owned, "" when not done), and
 // what went wrong in words when the flow's errors do not say it (owned, "" none: a WebP with no libwebp).
@@ -42,15 +38,11 @@ save_shot :: proc(j: ^Job_Save) -> (out: Saved) {
 
 // `file` in the folder (empty: the default one) under `name`, or the first free "name (n)". path: owned.
 save_file :: proc(file: []u8, folder_pref, name: string) -> (path: string, err: Flow_Error) {
-	folder := folder_pref != "" ? (strings.clone(folder_pref, context.temp_allocator) or_else "") : save_folder_default(context.temp_allocator)
+	folder := folder_pref != "" ? path_native(folder_pref, context.temp_allocator) : save_folder_default(context.temp_allocator)
 	if os.make_directory_all(folder) != .None && !folder_exists(folder) { return "", .Not_Saved }
-	for n in 1 ..= NAME_TRIES {
-		try := path_join(folder, name_numbered(name, n, context.temp_allocator))
-		if os.exists(try) { continue }
-		if !fsx.write_atomic(try, file, {flush = true}) { return "", .Not_Saved }
-		return (strings.clone(try, context.allocator) or_else ""), .None
-	}
-	return "", .Not_Saved
+	out, ok := fsx.write_unique(folder, name, file, flush = true)
+	if !ok { return "", .Not_Saved }
+	return out, .None
 }
 
 // The file of `shot` in `format` (`quality`, 0 to 1: JPEG and lossy WebP). file: owned; problem "" when made, else

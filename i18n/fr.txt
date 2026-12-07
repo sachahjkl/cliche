@@ -1545,9 +1545,6 @@ fr le dossier des hébergeurs ne peut pas être créé
 en the file cannot be written in the uploaders' folder
 fr le fichier ne peut pas être écrit dans le dossier des hébergeurs
 
-en the uploaders' folder has too many files of that name
-fr le dossier des hébergeurs a trop de fichiers de ce nom
-
 en {{{}}} reads the host's answer: it is only for the URLs read from it
 fr {{{}}} lit la réponse de l'hébergeur : il ne sert qu'aux URL lues dans celle-ci
 

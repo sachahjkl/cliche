@@ -22,15 +22,6 @@ name_fields :: proc(t: ^testing.T) {
 	}
 }
 
-@(test)
-name_numbers :: proc(t: ^testing.T) {
-	testing.expect_value(t, name_numbered("a.png", 1, context.temp_allocator), "a.png")
-	testing.expect_value(t, name_numbered("a.png", 2, context.temp_allocator), "a (2).png")
-	testing.expect_value(t, name_numbered("a.b.png", 3, context.temp_allocator), "a.b (3).png")
-	testing.expect_value(t, name_numbered("noext", 2, context.temp_allocator), "noext (2)")
-	testing.expect_value(t, name_numbered(".png", 2, context.temp_allocator), ".png (2)")
-}
-
 // A name made for PNG files takes the extension of the format it is saved in.
 @(test)
 a_name_takes_its_format_extension :: proc(t: ^testing.T) {

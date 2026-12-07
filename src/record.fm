@@ -27,6 +27,7 @@ fmt :: #import "std:format"
 time :: #import "std:temporal"
 thread :: #import "std:threads"
 capture :: #import "trame:capture"
+#import "trame:fsx"
 gif :: #import "trame:gif"
 h264 :: #import "trame:h264"
 i18n :: #import "trame:i18n"
@@ -424,9 +425,10 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 	}
 	started := time.monotonic_now()
 
-	final, part, named := record_paths(job)
+	folder, name, part, named := record_paths(job)
 	if !named { return {error = .Not_Saved} }
-	defer memory.free(final, context.allocator)
+	defer memory.free(folder, context.allocator)
+	defer memory.free(name, context.allocator)
 	defer memory.free(part, context.allocator)
 	k: Record_Sink
 	failed := sink_open(&k, job, int(first.width), int(first.height), fps, part)
@@ -467,7 +469,7 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 		_ = os.remove(part)
 		return {error = failed}
 	}
-	path := record_rename(part, final)
+	path := record_rename(part, folder, name)
 	if path == "" {
 		_ = os.remove(part)
 		return {error = .Not_Saved}
@@ -477,36 +479,37 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 	return {path = path, bytes = bytes, length_ms = end / i64(time.Millisecond)}
 }
 
-// The file's name, free in the folder (neither it nor its ".part" there), and the ".part" written meanwhile (owned).
+// Prepares the folder, the target file name, and a uniquely reserved ".part" file (all owned).
 @(private = "file")
-record_paths :: proc(job: ^Record_Job) -> (final, part: string, ok: bool) {
-	folder := job.folder != "" ? job.folder : save_folder_default(context.temp_allocator)
-	if os.make_directory_all(folder) != .None && !folder_exists(folder) { return }
-	name := record_name(job.pattern, stamp_now(), job.kind, job.format, context.temp_allocator)
-	for n in 1 ..= NAME_TRIES {
-		try := path_join(folder, name_numbered(name, n, context.temp_allocator))
-		try_part := strings.concatenate([]string{try, ".part"}, context.temp_allocator) or_else ""
-		if os.exists(try) || os.exists(try_part) { continue }
-		return (strings.clone(try, context.allocator) or_else ""), (strings.clone(try_part, context.allocator) or_else ""), true
+record_paths :: proc(job: ^Record_Job) -> (folder, name, part: string, ok: bool) {
+	folder = job.folder != "" ? path_native(job.folder, context.allocator) : save_folder_default(context.allocator)
+	if os.make_directory_all(folder) != .None && !folder_exists(folder) {
+		memory.free(folder, context.allocator)
+		return "", "", "", false
 	}
-	return
+	name = record_name(job.pattern, stamp_now(), job.kind, job.format, context.allocator)
+	part_name := strings.concatenate([]string{name, ".part"}, context.temp_allocator) or_else ""
+	f, created, made := fsx.create_unique(folder, part_name)
+	if !made {
+		memory.free(folder, context.allocator)
+		memory.free(name, context.allocator)
+		return "", "", "", false
+	}
+	_ = os.close(f)
+	return folder, name, created, true
 }
 
-// `part` renamed to `final`, or to the next free name when a file took `final` meanwhile. The path (owned); "": not
-// renamed.
-@(private = "file")
-record_rename :: proc(part, final: string) -> string {
-	dot := strings.last_index_byte(final, '.')
-	for n in 1 ..= NAME_TRIES {
-		try := final
-		if n > 1 {
-			try = dot > 0 ? fmt.temp("{} ({}){}", final[:dot], n, final[dot:]) : fmt.temp("{} ({})", final, n)
-		}
-		if os.exists(try) { continue }
-		if os.rename(part, try) != .None { return "" }
-		return (strings.clone(try, context.allocator) or_else "")
+// `part` moved into `folder` under `name`, or the next free "name (n)". The path (owned); "": not renamed.
+record_rename :: proc(part, folder, name: string) -> string {
+	f, try, ok := fsx.create_unique(folder, name)
+	if !ok { return "" }
+	_ = os.close(f)
+	if !fsx.replace(part, try, false) {
+		_ = fsx.delete_file(try)
+		memory.free(try, context.allocator)
+		return ""
 	}
-	return ""
+	return try
 }
 
 // Where the frames go: an H.264 encoder and an MP4 muxer, or a GIF encoder and its file.

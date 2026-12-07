@@ -1,0 +1,48 @@
+#module cliche
+
+#import "std:memory"
+#import "std:testing"
+#import "trame:fsx"
+#import "trame:testkit"
+
+// save_file creates missing folders and numbers collisions without overwriting existing files.
+@(test)
+save_file_numbers_collisions :: proc(t: ^testing.T) {
+	root := testkit.temp_folder(t)
+	dir := path_join(root, "nested/shots")
+
+	cases := [6][2]string{
+		{"a.png", "a.png"},
+		{"a.png", "a (2).png"},
+		{"a.png", "a (3).png"},
+		{"a.b.png", "a.b.png"},
+		{"noext", "noext"},
+		{".png", ".png"},
+	}
+	for c, i in cases {
+		body := [1]u8{u8('A' + i)}
+		got, err := save_file(body[:], dir, c[0])
+		defer memory.free(got, context.allocator)
+		testing.expect_value(t, err, Flow_Error.None)
+		testing.expect_value(t, got, path_join(dir, c[1]))
+	}
+
+	// Second collisions on multi-dot, extensionless, and leading-dot names.
+	more := [3][2]string{
+		{"a.b.png", "a.b (2).png"},
+		{"noext", "noext (2)"},
+		{".png", ".png (2)"},
+	}
+	for c, i in more {
+		body := [1]u8{u8('x' + i)}
+		got, err := save_file(body[:], dir, c[0])
+		defer memory.free(got, context.allocator)
+		testing.expect_value(t, err, Flow_Error.None)
+		testing.expect_value(t, got, path_join(dir, c[1]))
+	}
+
+	first, ok := fsx.read_all(path_join(dir, "a.png"), context.temp_allocator)
+	testing.expect(t, ok && string(first) == "A", "original file must keep its content")
+	second, ok2 := fsx.read_all(path_join(dir, "a (2).png"), context.temp_allocator)
+	testing.expect(t, ok2 && string(second) == "B", "numbered file must keep its content")
+}

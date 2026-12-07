@@ -1,7 +1,7 @@
 #module cliche
 
 // The name of a saved picture, from the save.name pattern. Pure: the worker gives it the local time (stamp_now in
-// save.fm reads the time zone) and checks the disk for a name already taken (name_numbered).
+// save.fm reads the time zone).
 
 fmt :: #import "std:format"
 #import "std:strings"
@@ -48,14 +48,6 @@ name_write_byte :: proc(b: ^strings.Builder, c: u8) {
 	case '/', '\\', ':', '*', '?', '"', '<', '>', '|', 0 ..< 32, 127: strings.builder_write_byte(b, '-')
 	case: strings.builder_write_byte(b, c)
 	}
-}
-
-// The name with " (n)" before its extension: the n-th try when the name is taken. n <= 1: the name itself.
-name_numbered :: proc(name: string, n: int, allocator: Allocator = context.allocator) -> string {
-	if n <= 1 { return (strings.clone(name, allocator) or_else "") }
-	dot := strings.last_index_byte(name, '.')
-	if dot <= 0 { return fmt.to_string("{} ({})", name, n, allocator = allocator) }
-	return fmt.to_string("{} ({}){}", name[:dot], n, name[dot:], allocator = allocator)
 }
 
 // `name` with the extension of its format: a picture's extension it ends with (.png, .jpg, .jpeg, .webp) replaced, else
