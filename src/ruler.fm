@@ -1,9 +1,9 @@
 #module cliche
 
-// The ruler: the overlay (overlay.fm) shows the frozen desktop with its magnifier, and a drag draws a line with its
+// The ruler: the overlay shows the frozen desktop with its magnifier, and a drag draws a line with its
 // length in pixels and its angle, said beside the line. A new drag replaces the line; Shift holds it to a multiple of
 // 45°. Escape (or a right click, or a close) ends it, and nothing is captured or copied: the flow goes back to Idle by
-// Flow_Cancelled, its only way out. What is here is pure, tested without a window (ruler_test.fm).
+// Flow_Cancelled, its only way out. What is here is pure, tested without a window.
 //
 // The points are the desktop's logical pixels, as the region's size label is: a length on a scaled output reads as the
 // region overlay would frame it, not in the picture's physical pixels.

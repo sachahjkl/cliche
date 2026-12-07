@@ -1,6 +1,6 @@
 #module cliche
 
-// Updates: gui_toolkit's Updater (trame:update, its docs/update.md) checks cliche's latest release a while after the start
+// Updates: trame's Updater (trame:update, its docs/update.md) checks cliche's latest release a while after the start
 // and then every day, downloads the program it names, checks it against its signed manifest (src/update: cliche's product
 // and key) and puts it in place of this one, as in every program of the toolkit. Only the installed copy does it by itself
 // (update.auto): a build, or a copy run where it was unpacked, is updated when the settings' Check now asks. Once a new

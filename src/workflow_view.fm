@@ -1,12 +1,12 @@
 #module cliche
 
-// The Workflows mode of the main window: a third mode beside the history and the settings (history_view.fm). Its
+// The Workflows mode of the main window: a third mode beside the history and the settings. Its
 // toolbar button and Ctrl+Shift+W open it; the back bar and Escape go back.
 //
 //   left     the workflows (add, duplicate, rename, delete), each with the captures that run it
 //   centre   the graph of the workflow chosen (ui.node_graph): the program owns the model (a flowgraph.Graph), the widget
 //            draws it and says what the user did (Graph_Event); each change is one step of undo (a trame:undo stack)
-//   right    the inspector of the node selected (workflow_inspector.fm), or the workflow's triggers
+// right the inspector of the node selected, or the workflow's triggers
 //
 // The graph's nodes are made from the model when it changes (its version), not at each frame (ui.flow_nodes_make). Each
 // node shows what the last run of its workflow did: its state, its message, a thumbnail of its picture (from the
@@ -71,7 +71,7 @@ Workflow_Mode :: struct {
 	rename_focus: bool,               // its field takes the keyboard at its next build
 	delete_id:  u64,                  // the workflow the question WORKFLOW_DELETE_VIEW asks about
 
-	inspector:  ui.Node_Inspector,    // the node selected's parameters (workflow_inspector.fm)
+	inspector:  ui.Node_Inspector,    // the node selected's parameters
 	typing:     bool,                 // a field of the mode had the keyboard last frame: its keys are the field's
 	save_key:   ui.Key,
 	status:     string,               // owned
@@ -105,7 +105,7 @@ GROUP_INKS := [8]struct { group: string, ink: Graph_Ink }{
 // The mode's commands (the palette of the window, the sheet of keys).
 Workflow_Action :: enum u8 { Back, Add_Node, Add_Workflow, Undo, Redo, Fit, Preview, Rename }
 
-// What Rename takes in the palette: the workflow's new name, typed in its form (gui_toolkit's commands with arguments).
+// What Rename takes in the palette: the workflow's new name, typed in its form (trame's commands with arguments).
 // The list's Rename button and a double click type it in the list instead: the same command, its value from the field.
 WORKFLOW_RENAME_ARGUMENTS := [1]config.Def{
 	{name = "name", title = i18n.later("Name"), description = i18n.later("The workflow's new name."), kind = .String, default = {s = ""}},

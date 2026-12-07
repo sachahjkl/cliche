@@ -24,7 +24,7 @@
 // The colour picker (Overlay_Mode.Picker) is the same windows, undimmed, with no rectangle: a click takes the colour
 // under the pointer (Shift: as rgb()), Enter the one under the pointer, the arrows move that point a pixel (ten with
 // Ctrl), Escape gives it up.
-// The ruler (Overlay_Mode.Ruler, ruler.fm) is the same windows, undimmed, with no rectangle: a drag draws a line, its
+// The ruler (Overlay_Mode.Ruler) is the same windows, undimmed, with no rectangle: a drag draws a line, its
 // length and angle beside it (Shift: a multiple of 45°); Escape or a right click ends it. It takes nothing.
 // The decision is acted on after the frames (overlay_after_frame): no window is hidden from inside its own frame.
 

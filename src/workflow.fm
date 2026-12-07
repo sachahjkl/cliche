@@ -1,14 +1,14 @@
 #module cliche
 
-// Workflows: what happens after a capture, as a graph the user edits (workflow_view.fm). A workflow is a trame:flowgraph
-// graph against cliche's catalog (workflow_nodes.fm): nodes linked port to port, what flows on a link of a kind (a
+// Workflows: what happens after a capture, as a graph the user edits. A workflow is a trame:flowgraph
+// graph against cliche's catalog: nodes linked port to port, what flows on a link of a kind (a
 // picture, a text, an address, a file, an action). The start node, Capture, gives the picture taken; each capture's
 // trigger (a shortcut, a command, the tray) runs exactly one workflow.
 //
 // The list is a flowgraph.Graph_Set: each entry a workflow, its labels the names of the triggers that run it. The edits of
 // a graph are flowgraph's (they keep it valid: no cycle, the kinds of a link agree, one Capture: its max_count and
-// min_count); this file binds the triggers and gives the default workflows. A run is workflow_run.fm, the file
-// workflow_store.fm.
+// min_count); this file binds the triggers and gives the default workflows. A run is workflow run module, the file
+// workflow store module.
 
 #import "std:collections"
 fmt :: #import "std:format"
@@ -23,7 +23,7 @@ i18n :: #import "trame:i18n"
 // capture source and the workflow it runs; Edit, Qr and Ocr take a region. A workflow may also have a shortcut of its
 // own, on its Capture node (Capture_Options): its keys capture that node's source and run that workflow. Two triggers
 // capture nothing: Clipboard runs its workflow on what the clipboard holds, Upload_File on files chosen in the system's
-// dialog (workflow_app.fm); their Capture node gives a picture, a file or a text.
+// dialog; their Capture node gives a picture, a file or a text.
 Trigger :: enum u8 { Region, Screen, Window, Edit, Qr, Ocr, All_Screens, Last_Region, Clipboard, Upload_File }
 
 Trigger_Set :: bit_set[Trigger; u16]
@@ -67,7 +67,7 @@ Capture_Target :: struct {
 	workflow: u64,
 }
 
-// What a workflow's Capture node says of its captures (its parameters, workflow_nodes.fm): the source and the keys
+// What a workflow's Capture node says of its captures (its parameters): the source and the keys
 // of its own shortcut, and for every capture that runs it, a delay and the pointer.
 Capture_Options :: struct {
 	source:   Source,   // what its own shortcut captures (one of the first five)

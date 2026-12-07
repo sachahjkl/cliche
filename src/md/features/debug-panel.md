@@ -1,6 +1,6 @@
 # The debug panel
 
-cliche's own state in the toolkit's debug window (gui_toolkit's `trame:debug`, its docs/debug.md): Ctrl+Alt+Shift+D in a
+cliche's own state in the toolkit's debug window (trame's `trame:debug`, its docs/debug.md): Ctrl+Alt+Shift+D in a
 build with the devtools (a debug build, a test). A release has none of it: every call is empty there.
 
 ## What it shows

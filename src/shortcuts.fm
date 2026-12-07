@@ -1,14 +1,14 @@
 #module cliche
 
 // Global shortcuts (trame:shortcuts): one per kind of capture, and one per workflow that has keys of its own (its Capture
-// node's "shortcut": workflow.fm's Capture_Options), wherever the keyboard is. On Linux the desktop portal binds them
+// node's "shortcut": workflow module's Capture_Options), wherever the keyboard is. On Linux the desktop portal binds them
 // (the system may ask the user first, and may give other keys than the ones asked: the settings say which); on Windows
 // RegisterHotKey. Where the system gives none, the compositor binds keys to cliche's commands (`cliche --region`),
-// which reach the running cliche as messages (commands.fm): the settings' Shortcuts page lists them.
+// which reach the running cliche as messages: the settings' Shortcuts page lists them.
 //
 // The settings' lines of the fixed shortcuts (the keys recorded, what the system said, what went wrong) are
 // trame:prefs_page's: it is given the service and SHORTCUT_PAGE_PREFS. A workflow's keys are recorded in its Capture node
-// (the Workflows mode); the Shortcuts page lists them under the fixed ones (settings_view.fm).
+// (the Workflows mode); the Shortcuts page lists them under the fixed ones.
 
 #import "std:collections"
 fmt :: #import "std:format"

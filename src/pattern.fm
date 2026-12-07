@@ -1,7 +1,7 @@
 #module cliche
 
 // The name of a saved picture, from the save.name pattern. Pure: the worker gives it the local time (stamp_now in
-// save.fm reads the time zone).
+// save module reads the time zone).
 
 fmt :: #import "std:format"
 #import "std:strings"

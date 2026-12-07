@@ -35,13 +35,13 @@ Job_Save_As   :: struct { editor: u64, shot: Shot, path: string, format: Save_Fo
 // `pattern`; owned by the job.
 Job_Upload    :: struct { editor: u64, shot: Shot, uploader, pattern: string }
 Job_Write     :: struct { path, text: string }                // a file written whole (the preferences, the workflows); owned
-Job_Workflows_Load :: struct {}                               // the workflows' file, read at the start (workflow_store.fm)
+Job_Workflows_Load :: struct {}                               // the workflows' file, read at the start
 Job_Picture_Load :: struct { path: string, workflow: u64 }    // a PNG of the history decoded, for a preview run of `workflow`; owned
 Job_Uploaders :: struct {}                                    // the uploaders found, for the settings
 Job_Import_Uploader :: struct { path: string }                // a .sxcu file chosen in the system's dialog, copied in; owned
 Job_Open_Folder :: struct { folder: string }                  // the save folder in the file manager ("": the default); owned
-Job_Integrate :: struct { menu, autostart: bool }             // cliche's launcher and its start with the session (integration.fm)
-Job_Setup_Facts :: struct {}                                  // whether this cliche is the installed copy (updates.fm)
+Job_Integrate :: struct { menu, autostart: bool }             // cliche's launcher and its start with the session
+Job_Setup_Facts :: struct {}                                  // whether this cliche is the installed copy
 Job_Setup_Updated :: struct { version: string }               // an update in place: the install's manifest and record say it (owned)
 
 Job :: union { Job_History, Job_Open, Job_Grab, Job_Crop, Job_Save, Job_Save_As, Job_Upload, Job_Copy_Encode, Job_Write, Job_Node, Job_Thumbnail, Job_Workflows_Load, Job_Picture_Load, Job_Open_Folder, Job_Integrate, Job_Uploaders, Job_Import_Uploader, Job_Setup_Facts, Job_Setup_Updated, Job_Run_Input, Job_Combine, Job_Scroll_Frame, Job_Scroll_End }
@@ -66,14 +66,14 @@ Result_Shot :: struct { error: Flow_Error, shot: Shot }
 // An editor's Ctrl+C (`editor`: its Editor.id): the picture and its PNG, which the interface's thread puts on the clipboard (owned).
 Result_Copy_Encoded :: struct { editor: u64, shot: Shot, png: []u8 }
 
-// An editor's Ctrl+S or Save as is written (`editor`: its Editor.id; save.fm's Saved, its strings owned).
+// An editor's Ctrl+S or Save as is written (`editor`: its Editor.id; save module's Saved, its strings owned).
 Result_Saved :: struct { editor: u64, using saved: Saved }
 
 // An editor's Upload is done (`editor`: its Editor.id): the address (owned, "" when it failed), why not (owned), the
 // picture's size and its source (the history's entry).
 Result_Uploaded :: struct { editor: u64, url, problem: string, size: [2]int, source: Source }
 
-// The workflows read (workflow_store.fm): the list (owned), and why the file could not be used ("" none; owned).
+// The workflows read: the list (owned), and why the file could not be used ("" none; owned).
 Result_Workflows :: struct { workflows: Workflows, problem: string }
 
 // A picture of the history decoded for a preview run of `workflow` (owned; ok false: it cannot be read).
@@ -108,9 +108,9 @@ Worker :: struct {
 	pointer:   proc() -> (Point, bool),   // where the pointer is on the desktop, when the system says (pointer_*.fm)
 
 	// the worker's thread only
-	history:   History_Disk,       // the history's copy and its file (history.fm)
-	fonts:     host.Worker_Fonts,       // a watermark's text (workflow_ops.fm)
-	scroll:    Scroll_Stitch,           // the scrolling capture's stitch (scrolling_capture.fm)
+	history:   History_Disk,       // the history's copy and its file
+	fonts:     host.Worker_Fonts,       // a watermark's text
+	scroll:    Scroll_Stitch,           // the scrolling capture's stitch
 	session:   ^capture.Session,
 	session_error: capture.Error,
 }

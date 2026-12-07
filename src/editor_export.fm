@@ -1,6 +1,6 @@
 #module cliche
 
-// The editor's picture, drawn: on the screen (editor.fm, at the view's zoom) and flattened for the after-capture chain
+// The editor's picture, drawn: on the screen (at the view's zoom) and flattened for the after-capture chain
 // (here, at the picture's own size). One procedure paints both, so the file looks as the canvas did.
 //
 // Flattening draws the composition into offscreen targets (trame:draw's offscreen_begin, at most EDIT_TILE pixels a side:
@@ -11,7 +11,7 @@
 // Pixelate draws a mosaic: the picture's mean colour by cells of its pixel size, on one grid for the whole picture. Blur
 // draws a blurred copy of the picture: a mosaic of cells a quarter of its radius, blurred, which the GPU stretches back
 // (a blur hides the detail a smaller copy loses anyway; the copy is small and quick to make). A task of the chores
-// makes each mosaic and each blurred copy once per picture and size (they go through every pixel; editor.fm).
+// makes each mosaic and each blurred copy once per picture and size (they go through every pixel).
 
 #import "base:intrinsics"
 #import "std:collections"

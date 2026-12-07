@@ -16,5 +16,5 @@ type: Fixed
 - A change that no user can see has no fragment.
 
 `clichetool changelog new <type> <text> [-subject:<subject>]` writes one; `clichetool check` refuses a malformed one;
-`clichetool changelog preview` prints what the next version brings. gui_toolkit's `gt:changelog` reads and assembles
+`clichetool changelog preview` prints what the next version brings. trame's `trame:changelog` reads and assembles
 them (its docs/changelog.md).

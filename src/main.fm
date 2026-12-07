@@ -1,6 +1,6 @@
-// cliche: screenshots for Linux (Wayland first) and Windows, on gui_toolkit.
+// cliche: screenshots for Linux (Wayland first) and Windows, on trame.
 //
-// One process for the session lives in the notification area (app.fm). A start of `cliche --region` when it runs hands
+// One process for the session lives in the notification area. A start of `cliche --region` when it runs hands
 // it the command and ends at once: on Wayland the compositor binds a key to that command.
 #module cliche
 

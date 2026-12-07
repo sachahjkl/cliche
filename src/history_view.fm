@@ -1,14 +1,14 @@
 #module cliche
 
-// cliche's main window, the history: the captures kept (history.fm), in a grid of thumbnails or in a list, with a
+// cliche's main window, the history: the captures kept, in a grid of thumbnails or in a list, with a
 // search, a filter by kind and one by date, a preview of the picture selected (Space) and the usual actions: open, open
 // the address, show in its folder, copy, edit, upload again, combine pictures into one, delete the file, forget the
 // entry. The tray's Recent submenu is made here too (tray_recent_items). The settings show in it, in place of the history
-// (settings_view.fm): the gear of the toolbar and Ctrl+, open them, the back bar and Escape go back. Made at its first
+//: the gear of the toolbar and Ctrl+, open them, the back bar and Escape go back. Made at its first
 // show, hidden at a close, in the theme of appearance.theme, with the command palette (Ctrl+K) and the sheet of keys
 // (F1) of both modes.
 //
-// What is slow goes to the worker (history.fm's jobs): the file, the thumbnails, a picture decoded, an upload, a file
+// What is slow goes to the worker (history module's jobs): the file, the thumbnails, a picture decoded, an upload, a file
 // opened or deleted. A thumbnail is a texture only while its entry is in view: the grid is a virtual list of lines of
 // cells, and the textures of the entries not built in the last frames are freed after each frame.
 //
@@ -106,7 +106,7 @@ History_Window :: struct {
 	hide_due:    bool,
 	icons:       font.Font_Id,
 	theme_shown: ui.Theme_Shown,
-	// the palette (src/palette.fm): the commands, the views' moves and the settings, the toolkit's; the captures and
+	// the palette: the commands, the views' moves and the settings, the toolkit's; the captures and
 	// the workflows, cliche's
 	palette:     ui.Command_Palette,
 	palette_commands: [HISTORY_PALETTE_COUNT]ui.Command,   // the commands source's table (made once)
@@ -120,7 +120,7 @@ History_Window :: struct {
 	sheet_table: Command_Table,       // the sheet's commands (history_sheet_keep)
 	sheet_language: u32,          // i18n.version() they were made in
 
-	history:     History,         // the interface's copy (history.fm)
+	history:     History,         // the interface's copy
 	loaded:      bool,            // the file was read
 	offset_minutes: int,          // the local time's, read by the worker
 
@@ -169,10 +169,10 @@ History_Window :: struct {
 	enabled_stamp: [4]u64,
 	enabled_made: bool,
 
-	settings_mode: Settings_Mode,   // settings_view.fm
-	workflow_mode: Workflow_Mode,   // workflow_view.fm
+	settings_mode: Settings_Mode,   // settings view module
+	workflow_mode: Workflow_Mode,   // workflow view module
 	delete_ids:  collections.Array(u64),    // the files the question HISTORY_DELETE_VIEW asks about
-	about_open:  bool,            // the About modal (about.fm)
+	about_open:  bool,            // the About modal
 	setup_due:   bool,            // the setup's view opens at the next build (asked outside one: cliche --setup)
 	status:      string,          // what the last action did, under the view (owned)
 }
@@ -368,7 +368,7 @@ history_window_show :: proc(app: ^App, select: u64 = 0) {
 	hw.host.settle = max(hw.host.settle, 3)
 }
 
-// Opens the window (hidden). `headless`: offscreen, on the software renderer (shots.fm).
+// Opens the window (hidden). `headless`: offscreen, on the software renderer.
 history_window_open :: proc(app: ^App, headless: bool) -> bool {
 	hw := &app.history_window
 	if !host.host_open(&hw.host, &app.shared, {title = APP_TITLE, size = HISTORY_WINDOW_SIZE, headless = headless, integrated_title = !app.settings.system_title}, history_build, app) {

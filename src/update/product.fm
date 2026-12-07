@@ -1,6 +1,6 @@
 // What cliche is to the toolkit's update package (trame:update, its docs/update.md): its name in the manifests and the
 // release's file names, what its signatures cover, and the public half of its update key (clichetool update keygen; the
-// private half is in the release workflow's secret UPDATE_SIGNING_KEY). The program checks with it (updates.fm),
+// private half is in the release workflow's secret UPDATE_SIGNING_KEY). The program checks with it,
 // clichetool signs with it (clichetool package).
 #module cliche_update
 

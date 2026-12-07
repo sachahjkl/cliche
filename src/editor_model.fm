@@ -1,6 +1,6 @@
 #module cliche
 
-// The editor's model: pure, tested without a window (editor_model_test.fm). The editor's window (editor.fm) turns
+// The editor's model: pure, tested without a window. The editor's window turns
 // its input into the events below and draws what the model holds; nothing here knows a window, a renderer or a font.
 //
 //   the document   the picture's size, the shapes (points in the picture's pixels), the selection, the crop, what was
@@ -8,7 +8,7 @@
 //                  copy of the shapes' list, the crop and the operations)
 //   the view       where the picture is in the canvas and how large: fitted, or zoomed and panned
 //   the tool       what a press on the canvas does; each tool keeps its own style (colour, width...)
-//   the mode       the interaction: one state machine, one transition procedure (edit_step), as flow.fm's
+//   the mode       the interaction: one state machine, one transition procedure (edit_step), as flow module's
 //
 //   Idle --press--> Drawing | Moving | Resizing | Panning | Cropping | Cutting | Selecting | Typing
 //   Idle --Shift+press on a shape, Select--> Idle (the shape added to the selection, or taken from it)

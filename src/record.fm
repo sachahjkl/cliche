@@ -2,14 +2,14 @@
 
 // Screen recording: an MP4 video (H.264) or an animated GIF of a region, a screen or a window, until it is stopped.
 //
-// The recording flow is a state machine of its own, beside the capture flow (flow.fm), pure and tested without a
-// window (record_test.fm):
+// The recording flow is a state machine of its own, beside the capture flow, pure and tested without a
+// window:
 //
 //   Idle -> Choosing -> Ready -> Starting -> Recording -> Stopping -> Done | Failed -> Idle
 //                         \-> Idle (cancelled)          \-> Discarding -> Idle (cancelled: the file deleted)
 //
 // Choosing: the region on the frozen desktop, as a screenshot's. Ready: the region is chosen and nothing records yet;
-// the record overlay (record_overlay.fm) frames it, with a Record button: the user starts the recording.
+// the record overlay frames it, with a Record button: the user starts the recording.
 //
 // The recorder runs on a thread of its own, not the worker's: a recording lasts, and the worker must stay free for
 // screenshots meanwhile. It opens its own capture session (trame:capture's session belongs to the thread that opened it),

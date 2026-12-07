@@ -1,8 +1,8 @@
 #module cliche
 
 // The app's part of the workflows: a capture's picture starts a run of the workflow its trigger runs; the run's tasks
-// go where each must be done (workflow_run.fm says which are ready): the worker for pixels, files and the network
-// (Job_Node, workflow_ops.fm), this thread for the clipboard and the history, an editor of its own for each Annotate.
+// go where each must be done (workflow run module says which are ready): the worker for pixels, files and the network
+// (Job_Node), this thread for the clipboard and the history, an editor of its own for each Annotate.
 // Several runs may be in flight: a capture while a run waits on its editor. A run that ends says what it did in one
 // notification; a click on it opens the address or the file the run made.
 //
@@ -10,7 +10,7 @@
 // clipboard_request, its answer an event of the anchor) or files chosen in the system's dialog (on a chore: the dialog
 // waits for the person). The worker makes the values (a picture decoded, a file looked at: Job_Run_Input), and each
 // starts a run of the workflow of its trigger. An Ask node's question is a notification with Yes and No; its answer is
-// an event of the anchor too (Questions, workflow_run.fm).
+// an event of the anchor too (Questions).
 
 #import "base:intrinsics"
 #import "std:collections"
@@ -107,7 +107,7 @@ workflows_loaded :: proc(app: ^App, r: Result_Workflows) {
 }
 
 // The workflows changed: what is made from them is made again; the file is written when the gesture ends (`now`), or a
-// little after the last change of a parameter dragged (workflow_view.fm calls workflows_save then).
+// little after the last change of a parameter dragged (workflow view module calls workflows_save then).
 workflows_changed :: proc(app: ^App, now: bool) {
 	app.workflows.version += 1
 	app.workflows_save_due = true
@@ -670,7 +670,7 @@ workflow_run_input_result :: proc(app: ^App, r: Result_Run_Input) {
 	}
 }
 
-// Pin node: the picture pinned over the other windows (pin.fm, the editor's Pin too), a copy of its own: the run's
+// Pin node: the picture pinned over the other windows (the editor's Pin too), a copy of its own: the run's
 // picture may feed other branches meanwhile. False: no window can show it yet (pin_open needs the renderer's window).
 @(private = "file")
 workflow_pin :: proc(app: ^App, shot: Shot) -> bool {

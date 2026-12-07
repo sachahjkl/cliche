@@ -1,9 +1,9 @@
 #module cliche
 
 // The history: one entry per outcome (a screenshot, a recording, a QR code or a text read), the newest last. The model
-// is pure (adding with the cap, the search, the filter, the sort; the selection is the toolkit's Item_Selection, history_view.fm): the tests drive it without a window.
+// is pure (adding with the cap, the search, the filter, the sort; the selection is the toolkit's Item_Selection, history view module): the tests drive it without a window.
 //
-// Two copies of it exist. The interface's thread keeps one for the window (history_view.fm); the worker keeps the
+// Two copies of it exist. The interface's thread keeps one for the window; the worker keeps the
 // other, reads the file into it at the start and writes the file after each change. Both apply the same procedures to
 // the same jobs, so the interface never formats or writes the file and the worker never waits on the interface. The
 // interface gives each entry its id before it sends it: the two copies name an entry the same way.
@@ -462,7 +462,7 @@ history_unescape :: proc(s: string, allocator: Allocator = context.allocator) ->
 ////////////////////////////////
 // The worker's side
 
-// The jobs of the history, for the worker (worker.fm's Job has Job_History). Each owns what it holds.
+// The jobs of the history, for the worker (worker module's Job has Job_History). Each owns what it holds.
 History_Load   :: struct { cap: int }                       // the file read: History_Loaded comes back
 History_Add    :: struct { entry: History_Entry, cap: int }   // an entry kept (its id given), the file written
 History_Remove :: struct { ids: []u64 }                       // entries forgotten (their files stay)

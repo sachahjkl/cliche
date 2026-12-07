@@ -1,7 +1,7 @@
 #module cliche
 
 // A table of commands for a sheet of keys, kept between frames in its own memory: made again only when what it depends
-// on changes (its owner compares its own key), never at each frame. (The palettes are fed by sources: src/palette.fm.)
+// on changes (its owner compares its own key), never at each frame. (The palettes are fed by sources: palette module.)
 
 #import "std:memory"
 #import "trame:ui"

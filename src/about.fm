@@ -1,6 +1,6 @@
 #module cliche
 
-// cliche's About modal, built on gui_toolkit's ui.about_modal (gui_toolkit docs/about.md): logo, version, toolkit
+// cliche's About modal, built on trame's ui.about_modal (trame docs/about.md): logo, version, toolkit
 // version, licence, in-app "What's new", links, and non-blocking diagnostics from state already held on the interface
 // thread. Opened from the tray menu or the command palette (About Cliche).
 

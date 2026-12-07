@@ -17,7 +17,7 @@ documentation (`README.md` at the root) and not the map of the code (`docs/archi
 ## Subtleties
 
 - Nothing slow runs on the interface thread: not a `stat`, not a small read.
-- What another program can use goes to the toolkit (`ext/gui_toolkit`), generic. cliche keeps its own words and layout.
+- What another program can use goes to the toolkit (`ext/trame`), generic. cliche keeps its own words and layout.
 - A new port of a node goes after the old ones. The links of a saved workflow name ports by their index.
 
 ## File Index
@@ -46,5 +46,5 @@ documentation (`README.md` at the root) and not the map of the code (`docs/archi
   into its "…" menu, and why the history's choices are controls
 - [features/title-bar.md](features/title-bar.md): cliche's own title bar on its normal windows, the system's as a
   setting; which windows have one
-- [features/views.md](features/views.md): the dialogs and the preview as gui_toolkit's views; several windows owning
+- [features/views.md](features/views.md): the dialogs and the preview as trame's views; several windows owning
   views, an editor's instances, where each view opens

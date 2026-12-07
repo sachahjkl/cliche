@@ -6,11 +6,11 @@
 // window that needs one (the overlay of a region, the main window), and that window is then hidden, not closed, so that
 // it comes back at once.
 //
-// The windows: the region's overlay (overlay.fm), the main window with the history, the workflows and the settings
-// (history_view.fm, workflow_view.fm, settings_view.fm), the editors, one per picture (editor.fm), and the record
-// overlay over the other programs while a recording is ready or runs (record_overlay.fm).
+// The windows: the region's overlay, the main window with the history, the workflows and the settings
+//, the editors, one per picture, and the record
+// overlay over the other programs while a recording is ready or runs.
 //
-// A capture's picture goes to a run of the workflow its trigger runs (workflow_app.fm): the flow of the capture ends
+// A capture's picture goes to a run of the workflow its trigger runs: the flow of the capture ends
 // there, and the run goes on beside the next captures.
 //
 // The loop, on the interface's thread:
@@ -46,8 +46,8 @@ PROGRAM_CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
 // The tray menu's items. The first eleven are Shortcut_Action's, in its order.
 Tray_Item :: enum { None, Screen, Region, Record, Record_Gif, Window, Ocr, Qr, All_Screens, Last_Region, Color, Ruler, Edit, Record_Start, Record_Stop, Record_Cancel, History, Workflows, Settings, About, Quit, Upload_Clipboard, Upload_File, Auto_Capture, Scrolling_Capture }
 
-// What the rectangle chosen on the region's overlay is for: a picture of it, a recording's region (record_app.fm),
-// or the page a scrolling capture scrolls (scrolling_capture.fm).
+// What the rectangle chosen on the region's overlay is for: a picture of it, a recording's region,
+// or the page a scrolling capture scrolls.
 Region_Use :: enum u8 { Picture, Record, Scroll }
 
 // The ids of the tray's recent entries: TRAY_RECENT_ID + their place in App.tray_recent (past Tray_Item's).
@@ -71,19 +71,19 @@ App :: struct {
 	wake_lock:  sync.Mutex,
 	wakes:      collections.Array(^platform.Window),       // guarded by `wake_lock`: every open window (app_wake)
 	shared:     host.Shared,                               // the renderer, from the first window that needs it
-	views:      ui.Views,                                  // views.fm: the dialogs and panes of every window
-	overlay:    Overlay,                                   // overlay.fm
-	history_window: History_Window,                        // history_view.fm: the main window, with the settings
-	editors:    collections.Array(^Editor),                // editor.fm: one per picture, and one kept hidden for the next
+	views:      ui.Views,                                  // views module: the dialogs and panes of every window
+	overlay:    Overlay,                                   // overlay module
+	history_window: History_Window,                        // history view module: the main window, with the settings
+	editors:    collections.Array(^Editor),                // editor module: one per picture, and one kept hidden for the next
 	editor_next_id: u64,
-	record_overlay: Record_Overlay,                        // record_overlay.fm
-	pins:       collections.Array(^Pin),                   // pin.fm: the pictures pinned over the other windows
+	record_overlay: Record_Overlay,                        // record overlay module
+	pins:       collections.Array(^Pin),                   // pin module: the pictures pinned over the other windows
 	pin_loads:  collections.Array(^Pin_Load),              // the files being read for a pin (pin_picture)
 	pin_fallback_said: bool,                               // said once: no window stays on top on this desktop
 	ahead:      host.Ahead,                                // an editor opened ahead (app_prewarm)
 	notice_entry: u64,                                     // the history's entry of the last notification (a click shows it)
 
-	flow:       Flow,                                      // flow.fm
+	flow:       Flow,                                      // flow module
 	desktop:    Result_Desktop,                            // the region's desktop, from Selecting to its cut (owned)
 	has_desktop: bool,
 	capture_target: Capture_Target,                        // what started this capture: its workflow runs on its picture
@@ -91,14 +91,14 @@ App :: struct {
 	last_region: Rect,                                     // the rectangle chosen last on the overlay (Source.Last_Region)
 	has_last_region: bool,
 	countdown_shown: bool,                                 // a capture's countdown is said now (Result_Countdown)
-	workflows:  Workflows,                                 // workflow.fm, workflow_store.fm
+	workflows:  Workflows,                                 // workflow module, workflow store module
 	workflows_loaded: bool,
 	workflows_problem: string,                             // why the file was not used (owned; "" none)
 	workflows_save_due: bool,                              // a change is not written yet
-	runs:       collections.Array(^Run),                   // the runs in flight (workflow_app.fm)
+	runs:       collections.Array(^Run),                   // the runs in flight
 	run_next_id: u64,
-	desk:       Workflow_Desk,                             // the runs' questions, the clipboard's read, the files chosen (workflow_app.fm)
-	record:     Record_Flow,                               // the recording's state (record.fm)
+	desk:       Workflow_Desk,                             // the runs' questions, the clipboard's read, the files chosen
+	record:     Record_Flow,                               // the recording's state
 	recorder:   Recorder,                                  // its thread, while one runs
 	record_region: Rect,                                   // its region, logical
 	record_output: Rect,                                   // the output that holds it, logical (the record overlay covers it)
@@ -109,8 +109,8 @@ App :: struct {
 	standards:  collections.Array(^prefs_page.Standard_Watch), // the toolkit's standard settings on each open window (app_standard_follow)
 	keymap:     ui.Keymap,                                 // the person's keys and aliases, every window's (keys.custom, keys.aliases)
 	themes_file: prefs_page.Themes_File,                   // cliche's themes, then the user's own (themes.txt beside the preferences)
-	licence:    prefs_page.Licence,                        // licence.fm: the settings' Licence page
-	shortcuts:  ^shortcuts.Service,                        // shortcuts.fm
+	licence:    prefs_page.Licence,                        // licence module: the settings' Licence page
+	shortcuts:  ^shortcuts.Service,                        // shortcuts module
 	shortcuts_bound: [Shortcut_Action]string,              // the keys the service was given last (owned)
 	shortcuts_workflows: collections.Array(Bound_Workflow), // the workflows' own keys the service was given last (owned)
 	shortcuts_workflows_version: u64,                      // the workflows' version they were read at
@@ -118,8 +118,8 @@ App :: struct {
 	tray_edit_keys: string,                                // the keys of "Capture a region and edit": its workflow's own (owned)
 	tray_menu:  Tray_Menu,                                 // the menu shown
 	tray_auto:  Tray_Auto,                                 // its auto capture's item as shown
-	auto_capture: Auto_Capture,                            // auto_capture.fm: its current run and generation
-	scroll:     Scroll_Run,                                // scrolling_capture.fm: the scrolling capture's state
+	auto_capture: Auto_Capture,                            // auto capture module: its current run and generation
+	scroll:     Scroll_Run,                                // scrolling capture module: the scrolling capture's state
 	scroll_rect: Rect,                                     // its page, logical
 	scroll_escape: bool,                                   // Escape is its hotkey now (SCROLL_ESCAPE_HOTKEY)
 	scroll_wheel_known, scroll_wheel_ok: bool,             // whether the wheel can be turned here, once a start asked
@@ -129,10 +129,10 @@ App :: struct {
 	tray_recent_version: u64,                              // the history's version they were read at (+1: 0 is "never")
 	default_folder: string,                                // where screenshots go when save.folder is empty (the worker's, owned)
 	integrated: [2]bool,                                   // general.menu and general.autostart as applied last
-	install:    prefs_page.Install,                        // the install: its offer, its dialog, the settings' page (integration.fm)
+	install:    prefs_page.Install,                        // the install: its offer, its dialog, the settings' page
 	changelog:  prefs_page.Changelog,                      // What's new: CHANGELOG.md on a page of the settings, said once after an update
 	crash_bar:  crash_bar.Bar,                             // the last session's crash, said at the top of the main window
-	updates:    Updates,                                   // the Updater and the restart it asks (updates.fm)
+	updates:    Updates,                                   // the Updater and the restart it asks
 	quit:       bool,
 }
 
@@ -538,7 +538,7 @@ app_color_pick :: proc(app: ^App) -> bool {
 	return app_capture_start(app, .Color, {}, .Picture)
 }
 
-// The ruler: the frozen desktop, where a drag measures a line (ruler.fm); Escape ends it (app_region_cancelled).
+// The ruler: the frozen desktop, where a drag measures a line; Escape ends it (app_region_cancelled).
 app_ruler :: proc(app: ^App) -> bool {
 	return app_capture_start(app, .Ruler, {}, .Picture)
 }
@@ -763,7 +763,7 @@ app_shot :: proc(app: ^App, r: Result_Shot) {
 	}
 }
 
-// The picture of a capture goes to a run of its trigger's workflow (workflow_app.fm), which owns it from now on: the
+// The picture of a capture goes to a run of its trigger's workflow, which owns it from now on: the
 // capture is over (Flow_Handed), and another may start while the run goes on. A recording's region and a scrolling
 // capture's page come from the overlay: no picture comes here.
 @(private = "file")

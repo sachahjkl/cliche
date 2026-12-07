@@ -1,6 +1,6 @@
 #module cliche
 
-// What the worker reads from the screen (worker.fm calls these on its thread). The session gives RGBA
+// What the worker reads from the screen (worker module calls these on its thread). The session gives RGBA
 // (capture.set_pixel_order), what the renderer's textures, the clipboard and the PNG encoder take.
 
 #import "std:memory"

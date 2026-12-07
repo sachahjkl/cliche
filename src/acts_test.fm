@@ -1,6 +1,6 @@
 #module cliche
 
-// The everything palette (gui_toolkit's src/md/features/everything-palette.md): a button that runs a command states its
+// The everything palette (trame's src/md/features/everything-palette.md): a button that runs a command states its
 // act name ("command:<id>"), where the palette's Shift+Enter on the command goes; a command that asks one value takes
 // it from its form in the palette (Command.arguments).
 

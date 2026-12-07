@@ -1,7 +1,7 @@
 #module cliche
 
 // cliche's own theme, first of the list: the colours of its logo, a night blue for the surfaces (the lens) and a coral
-// accent (the corners of the selection). Then the toolkit's themes (gui_toolkit docs/themes.md).
+// accent (the corners of the selection). Then the toolkit's themes (trame docs/themes.md).
 
 #import "trame:ui"
 

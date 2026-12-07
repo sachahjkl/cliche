@@ -1,7 +1,7 @@
 #module cliche
 
 // A picture written as a file, on the worker, under a name of the pattern that no file has yet. A workflow's Save node
-// (workflow_ops.fm) and the editor's Ctrl+S (Job_Save) write with it; the editor's Save as (Job_Save_As) writes whole
+// and the editor's Ctrl+S (Job_Save) write with it; the editor's Save as (Job_Save_As) writes whole
 // to the path chosen in the system's dialog, in the format chosen there (save_encode, every format of Save_Format).
 
 #import "base:target"

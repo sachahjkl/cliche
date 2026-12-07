@@ -16,17 +16,17 @@ prefs_page :: #import "trame:prefs_page"
 APP_NAME :: "cliche"
 // The name a person reads (windows, tray, menus, texts); APP_NAME stays the technical name (binary, slug, sockets).
 APP_TITLE :: "Cliche"
-// The program's folders, inside its vendor's (gui_toolkit src/md/features/folders.md). The runtime folder keeps
+// The program's folders, inside its vendor's (trame src/md/features/folders.md). The runtime folder keeps
 // APP_NAME: an older copy and a newer one still meet there for --quit and the instance's messages.
 APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
 
 DEFAULT_NAME_PATTERN :: "cliche-%Y%m%d-%H%M%S.png"
 
-// The pages of the settings, in this order (settings_view.fm gives their titles and icons). What happens after a
-// capture is not here: it is the workflows (workflow.fm). The choices of general.tray_click are settings_view.fm's,
+// The pages of the settings, in this order (settings view module gives their titles and icons). What happens after a
+// capture is not here: it is the workflows. The choices of general.tray_click are settings view module's,
 // with their words. The look, the text, scrolling, input, the delays, rendering, the updates and the session
 // (general.menu, general.autostart, general.messages) are the toolkit's standard preferences (prefs_register,
-// gui_toolkit docs/settings.md).
+// trame docs/settings.md).
 PREF_DEFS := [40]config.Def{
 	// General
 	{name = "general.tray_click", title = i18n.later("A click on the icon"), description = i18n.later("What a click on Cliche's icon in the notification area does."), kind = .String, default = {s = "region"}, tags = {"tray", "icon", "notification area", "panel"}},
@@ -143,7 +143,7 @@ prefs_open :: proc(p: ^config.Prefs, args: []string) -> (rest: collections.Array
 	return
 }
 
-// The toolkit's standard sets: all of them, as in every program of the toolkit (the updates: updates.fm).
+// The toolkit's standard sets: all of them, as in every program of the toolkit (the updates: updates module).
 STANDARD_SETS :: prefs_page.STANDARD_ALL
 
 // The toolkit's standard preferences, then cliche's own. Its identity alone differs from the toolkit's defaults: its

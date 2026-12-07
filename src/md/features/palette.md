@@ -1,6 +1,6 @@
 # cliche's command palettes
 
-cliche's palettes are the toolkit's one palette (gui_toolkit's `src/md/features/palette.md`, `docs/palette.md`), fed
+cliche's palettes are the toolkit's one palette (trame's `src/md/features/palette.md`, `docs/palette.md`), fed
 by sources. Code: `src/palette.fm` (cliche's sources), `history_palette_feed` and `history_palette_chosen` in
 `src/history_view.fm`, `editor_palette_feed` in `src/editor.fm`, `workflow_add_feed` in `src/workflow_view.fm`.
 
@@ -41,7 +41,7 @@ by sources. Code: `src/palette.fm` (cliche's sources), `history_palette_feed` an
 - **Two usage memories**: the main window's (`palette_choices.txt`) and the editors' (`editor_palette_choices.txt`), in
   the state folder. One memory per path, shared by the toolkit: the editors open together share theirs.
 - **Each command has an id** (`ui.Command.id`, the enum's name in lower case, written out): the memory's key and the
-  key of the person's keys and aliases (gui_toolkit's `src/md/features/keymap.md`). The memory was keyed by the English
+  key of the person's keys and aliases (trame's `src/md/features/keymap.md`). The memory was keyed by the English
   label before: it was lost once, at the change. An id never follows a label's wording.
 - **One id in two tables is one command.** The editor shares `copy`, `pin`, `upload`, `select_all`, `shortcuts` and
   `close` with the history, and `undo` and `redo` with the Workflows mode: the same act, so a key the person sets for

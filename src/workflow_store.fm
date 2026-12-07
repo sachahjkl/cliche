@@ -3,7 +3,7 @@
 // The workflows' file: <config dir>/cliche/workflows.json, the text of a flowgraph.Graph_Set (flowgraph.set_text and
 // set_parse) under cliche's own keys: the list is "workflows", each one's labels its "triggers". The worker reads it at
 // the start (Job_Workflows_Load); after each change the interface's thread makes its text and the worker writes it
-// (Job_Write), at the end of a gesture, not at each frame (workflow_app.fm). A missing file gives the default
+// (Job_Write), at the end of a gesture, not at each frame. A missing file gives the default
 // workflows; a file that cannot be read gives them too, is kept aside as workflows.json.broken, and the Workflows mode
 // says why.
 //

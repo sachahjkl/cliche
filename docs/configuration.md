@@ -17,8 +17,8 @@ rounding...), the text and fonts (`appearance.text.*`), the window (`window.syst
 scrolling (`scrolling.*`), the input (`input.*`), the delays and menus (`timing.*`), the rendering (`rendering.*`), the
 updates (`update.auto`, `update.channel`, `update.base_url`), the messages (`general.messages`, `general.language`) and
 your keys and aliases of the commands (`keys.custom`, `keys.aliases`: set from the command palette, Ctrl+Enter and
-Alt+Enter on a command) are the settings that every program of gui_toolkit has. Its
-[docs/settings.md](https://github.com/sachahjkl/gui_toolkit/blob/main/docs/settings.md) lists each with its default.
+Alt+Enter on a command) are the settings that every program of trame has. Its
+[docs/settings.md](https://github.com/sachahjkl/trame/blob/main/docs/settings.md) lists each with its default.
 Cliche's defaults: the theme `cliche`, the text size 14 px, its own title bar (`window.system_title` off).
 
 `appearance.theme` is `cliche`, its own theme: a night blue for the surfaces and a coral accent. Then the toolkit's
@@ -27,7 +27,7 @@ Dark, Solarized...), or one of your own: the settings' Appearance page links to
 `$XDG_CONFIG_HOME/FromentSoftware/Cliche/themes.txt`, made with a commented guide at the first click and read again
 each time it is saved.
 
-`appearance.text.*` sets the fonts: gui_toolkit loads a family and swaps it in every window at once. `general.menu` and
+`appearance.text.*` sets the fonts: trame loads a family and swaps it in every window at once. `general.menu` and
 `general.autostart` are the install's (its dialog, `cliche --install`): the launcher in the applications menu, and the
 start with the session, in the notification area.
 

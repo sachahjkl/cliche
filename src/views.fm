@@ -1,6 +1,6 @@
 #module cliche
 
-// The views (gui_toolkit's views, src/md/features/views.md): cliche's dialogs and panes, which the user floats, opens in
+// The views (trame's views, src/md/features/views.md): cliche's dialogs and panes, which the user floats, opens in
 // a window of their own or docks. One ui.Views for the program, given to every window's State (views_window): a view
 // opens in the window whose build opens it. The toolkit keeps how the user shows each view, and which were open, in
 // <state>/views.txt. The design: src/md/features/views.md.

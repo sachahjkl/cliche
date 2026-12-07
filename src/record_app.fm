@@ -1,10 +1,10 @@
 #module cliche
 
 // The recording in the running cliche. A command, the tray or a shortcut asks for one; its region is chosen on the
-// frozen desktop as a screenshot's. Then nothing records yet: the record overlay (record_overlay.fm) frames the
+// frozen desktop as a screenshot's. Then nothing records yet: the record overlay frames the
 // region over the other programs, with a Record button. The user starts the recording there, or with the same keys, or
 // with a click on the tray's icon; the same again stops it. Cancel before the start gives it up; Cancel while it runs
-// deletes its file. The recorder's messages (record.fm) are shown by the overlay and the tray, and the end by a
+// deletes its file. The recorder's messages are shown by the overlay and the tray, and the end by a
 // notification.
 //
 // Where no overlay can open (a desktop with no layer shell), the recording starts at once, and a notification says how

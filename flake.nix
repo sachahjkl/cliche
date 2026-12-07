@@ -14,10 +14,10 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
-    # (gui_toolkit docs/toolbox.md, "The flake's toolkit"). Real flake input so cliche reuses its cached
+    # (trame docs/toolbox.md, "The flake's toolkit"). Real flake input so cliche reuses its cached
     # trame-native library and pinned Formula straight from cache.froment.software without running Cargo here.
-    gui_toolkit = {
-      url = "github:sachahjkl/trame/ecd19bf0d1c409ca0868aee923adf05f88191c73";
+    trame = {
+      url = "github:sachahjkl/trame/c0e84ed9e6a1824e83c554c3151bcd28867df8e2";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -26,15 +26,15 @@
   outputs = {
     nixpkgs,
     git-hooks,
-    gui_toolkit,
+    trame,
     ...
   }: let
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
 
-    inherit (gui_toolkit.packages.${system}) formula;
-    trameNative = gui_toolkit.packages.${system}.native;
+    inherit (trame.packages.${system}) formula;
+    trameNative = trame.packages.${system}.native;
 
     runtime = with pkgs; [
       vulkan-loader
@@ -81,11 +81,11 @@
           ])
           ./src/md;
       };
-      # (the toolkit from its input; TRAME_NATIVE_PREBUILT points trame build_native at gui_toolkit's cached native lib)
+      # (the toolkit from its input; TRAME_NATIVE_PREBUILT points trame build_native at trame's cached native lib)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
-        cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
-        chmod -R u+w $sourceRoot/ext/gui_toolkit
+        cp -r ${trame} $sourceRoot/ext/trame
+        chmod -R u+w $sourceRoot/ext/trame
       '';
 
       nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems pkgs.makeWrapper];
@@ -99,8 +99,8 @@
         runHook preBuild
         mkdir -p build
         formula build --emit-obj \
-          --collection trame=ext/gui_toolkit/src \
-          --collection vendor=ext/gui_toolkit/vendor \
+          --collection trame=ext/trame/src \
+          --collection vendor=ext/trame/vendor \
           tools/clichetool -o build/clichetool.o
         cc -no-pie build/clichetool.o -lm -ldl -lpthread -o build/clichetool
         rm -f build/clichetool.o
@@ -130,7 +130,7 @@
         # (the languages of the text read in a region; a TESSDATA_PREFIX of the user's wins)
         wrapProgram $out/bin/cliche --set-default TESSDATA_PREFIX ${pkgs.tesseract}/share/tessdata
         install -Dm644 -t $out/share/doc/cliche LICENSE README.md CHANGELOG.md THIRD-PARTY-NOTICES
-        install -Dm644 ext/gui_toolkit/src/lucide/LICENSE.txt $out/share/doc/cliche/LUCIDE-LICENSE.txt
+        install -Dm644 ext/trame/src/lucide/LICENSE.txt $out/share/doc/cliche/LUCIDE-LICENSE.txt
         for size in 16 32 64 128 256; do
           install -Dm644 assets/logo_$size.png $out/share/icons/hicolor/''${size}x''${size}/apps/cliche.png
         done

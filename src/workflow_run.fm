@@ -1,7 +1,7 @@
 #module cliche
 
 // A run of a workflow: a flowgraph.Run (docs/flowgraph.md of the toolkit) and what cliche adds to it, pure, on the
-// interface's thread, tested without a window (workflow_run_test.fm). The app (workflow_app.fm) gives it a picture,
+// interface's thread, tested without a window. The app gives it a picture,
 // takes the tasks that are ready (run_tasks), does each one where its kind says (a job of the worker, the clipboard
 // here, the editor) and gives back how each ended (flowgraph.run_finish, run_cancel). The run ends when every node is
 // decided (flowgraph.run_over); run_summary then says what it did, for one notification.
@@ -14,7 +14,7 @@
 // editor already, an Ask says Yes in a preview.
 //
 // Values are shared, read only: fan-out gives each branch the same picture, and a node that changes it makes a new one
-// (workflow_ops.fm). A value's data is a Run_Data; a picture is let go when every node that reads it is decided and no
+//. A value's data is a Run_Data; a picture is let go when every node that reads it is decided and no
 // job holds it.
 //
 // Two small machines of the app's are here too, pure: the questions of the Ask nodes waiting for their answer

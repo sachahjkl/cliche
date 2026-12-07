@@ -3,7 +3,7 @@
 ## One resident process
 
 `cliche` starts once per session and stays in the notification area (`src/app.fm`). A second start, such as
-`cliche --region` bound to a key by the compositor, hands its command to the running one over gui_toolkit's instance
+`cliche --region` bound to a key by the compositor, hands its command to the running one over trame's instance
 socket (`src/commands.fm`) and ends at once. A shortcut therefore costs no start-up.
 
 At rest the process holds: a hidden anchor window (the tray icon, the notifications, the Windows hotkeys and the
@@ -123,7 +123,7 @@ does each node's work.
 
 ## Views
 
-The dialogs and the history's preview are gui_toolkit's views (`src/views.fm`; the design in
+The dialogs and the history's preview are trame's views (`src/views.fm`; the design in
 `src/md/features/views.md`): one `ui.Views` for the program, given to every window's State, its memory in
 `<state dir>/cliche/views.txt`. A view opens in the window whose build opens it. The history window builds
 `ui.views_frame` around its modes and a dock space, `history`, around its grid or list: the preview's home. Each editor's
@@ -154,7 +154,7 @@ list of them did. The settings' Shortcuts page lists each workflow's keys under 
 
 `src/settings.fm` is the registry (one `config.Def` per preference, a group per page: the first segment of its name);
 the look, the text, scrolling, input, the delays, rendering and the session are the toolkit's standard preferences
-(`prefs_page.standard_register`, gui_toolkit docs/settings.md), applied to each window's interface as they change
+(`prefs_page.standard_register`, trame docs/settings.md), applied to each window's interface as they change
 (`app_standard_follow`: a `prefs_page.standard_watch` per open window, ended before the window closes). The settings are
 a mode of the main window (`src/history_view.fm`), as the workflows are: `src/settings_view.fm` builds them with
 `trame:prefs_page` in place of the history, with its back bar, the theme cards and the user's own themes file
@@ -164,7 +164,7 @@ a mode of the main window (`src/history_view.fm`), as the workflows are: `src/se
 
 ## Licence
 
-`src/licence/product.fm` describes cliche's licence for `trame:licence` (gui_toolkit docs/licence.md); `src/licence.fm`
+`src/licence/product.fm` describes cliche's licence for `trame:licence` (trame docs/licence.md); `src/licence.fm`
 gives it to the toolkit's Licence page of the settings (`prefs_page.Licence`: its store, read and changed only in
 tasks, and its page, worded the same in every program). `clichetool
 licence` and `clichetool paddle` are the toolkit's commands; `clichetool site build` adds the shop's pages (pricing,

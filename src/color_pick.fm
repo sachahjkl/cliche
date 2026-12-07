@@ -1,9 +1,9 @@
 #module cliche
 
-// The screen's colour picker: the overlay (overlay.fm) shows the frozen desktop with its magnifier, and a click takes
+// The screen's colour picker: the overlay shows the frozen desktop with its magnifier, and a click takes
 // the colour of the pixel under the pointer, from the picture the worker read (no new capture). Its words go to the
 // clipboard: "#rrggbb", or "rgb(r, g, b)" with Shift. The app copies them and says them (app_color_picked). What is
-// here is pure, tested without a window (color_pick_test.fm).
+// here is pure, tested without a window.
 
 fmt :: #import "std:format"
 #import "std:math"

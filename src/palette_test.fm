@@ -34,7 +34,7 @@ the_window_commands_are_read_in_every_mode :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(ui.command_window_typing_keys(slice.enumerated_array(&EDITOR_ACTIONS))), 0)
 }
 
-// The main window's palette has one table of prefixes, the toolkit's (gui_toolkit's src/md/features/palette.md): the
+// The main window's palette has one table of prefixes, the toolkit's (trame's src/md/features/palette.md): the
 // commands (`>`, the views' moves beside them), the captures (`@`, go to one), the workflows (`#`, choose one) and the
 // settings (`:`, the toolkit's source). A new source fails here until it is listed on purpose. In the settings mode, as
 // in every mode, its commands are the window's and the settings' actions; the Workflows mode adds its own.

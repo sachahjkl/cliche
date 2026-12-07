@@ -3,7 +3,7 @@
 #import "std:memory"
 #import "std:strings"
 
-// What happens to a picture once it is taken is a workflow (workflow.fm): a graph of steps the user edits. This file
+// What happens to a picture once it is taken is a workflow: a graph of steps the user edits. This file
 // holds what the steps share: the picture taken, and the words of a notification.
 
 // A picture taken: straight RGBA, rows from the top, no padding. The worker makes it; a workflow's run reads it.

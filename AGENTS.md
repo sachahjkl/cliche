@@ -1,6 +1,6 @@
 # cliche
 
-A screenshot and screen-recording tool for Linux (Wayland first) and Windows, in Formula, on the `ext/gui_toolkit` submodule
+A screenshot and screen-recording tool for Linux (Wayland first) and Windows, in Formula, on the `ext/trame` submodule
 (Trame, collection `trame`). In the spirit of ShareX: capture, then a workflow the user edits as a graph (transforms, branches,
 conditions, the editor as a step, clipboard, file, upload, QR, OCR).
 
@@ -12,7 +12,7 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/
 Every step is a command of `tools/clichetool` (`help` lists them). Build `tools/clichetool` once:
 
     mkdir -p build
-    formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/clichetool -o build/clichetool.o
+    formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/clichetool -o build/clichetool.o
     cc -no-pie build/clichetool.o -lm -ldl -lpthread -o build/clichetool && rm -f build/clichetool.o
     ./build/clichetool <command>
 
@@ -24,7 +24,7 @@ Every step is a command of `tools/clichetool` (`help` lists them). Build `tools/
 
 ## Rules
 
-- What another program could use goes in gui_toolkit, generic, with its docs, tests and changelog fragment (the capture
+- What another program could use goes in trame, generic, with its docs, tests and changelog fragment (the capture
   is `trame:capture`, the GIF encoder `trame:gif`); cliche then points to the toolkit's new tag.
 - Nothing slow on the interface's thread: capture, encoding, disk and network run on the worker (`src/worker.fm`), and
   their results are posted back.
@@ -55,7 +55,7 @@ Every step is a command of `tools/clichetool` (`help` lists them). Build `tools/
   each a list. Each entry starts with a bold summary, then one or two sentences on what it gives the user. No dates, no
   front matter.
 - When a work is done, remove its entry in the same commit as its changelog fragment.
-- Work that touches several programs goes in the roadmap of gui_toolkit.
+- Work that touches several programs goes in the roadmap of trame.
 - `clichetool check` checks its format with the changelog's.
 
 ## Intent

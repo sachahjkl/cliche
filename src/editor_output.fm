@@ -2,7 +2,7 @@
 
 // What the editor does with its picture besides Done, Copy and Save: Save as (the system's dialog, then a file of the
 // format chosen there), Upload (the default host; the address on the clipboard and in the history), Print (the system's
-// print dialog), and the files dropped on it. Pin is pin.fm's. Each starts from the flattened picture
+// print dialog), and the files dropped on it. Pin is pin module's. Each starts from the flattened picture
 // (editor_export_poll); what is slow runs off the interface's thread: the dialogs on the chores (they wait for the
 // person), the encoding, the file and the network on the worker.
 //

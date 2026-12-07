@@ -1,5 +1,5 @@
 // What cliche's licence is to the toolkit's licence package (trame:licence, docs/licence.md): its name in the payload, its
-// key's tag, what its signatures cover, its file and its editions. The program checks with it (licence.fm), clichetool
+// key's tag, what its signatures cover, its file and its editions. The program checks with it, clichetool
 // signs and checks with it (`clichetool licence`), and the licence Worker has the same values (its products/cliche.jsonc).
 #module cliche_licence
 

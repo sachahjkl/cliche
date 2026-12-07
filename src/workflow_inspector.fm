@@ -1,6 +1,6 @@
 #module cliche
 
-// The sides of the Workflows mode (workflow_view.fm): the list of workflows on the left, the inspector on the right.
+// The sides of the Workflows mode: the list of workflows on the left, the inspector on the right.
 // The inspector draws a node's parameters from its kind's schema (ui.node_inspector: a number and its slider, a toggle,
 // a colour and its picker, a segmented choice or a list, a text field, a folder and the system's dialog, the
 // uploaders), then applies what changed after its step of undo. With no node selected, it shows the workflow: its name

@@ -2,8 +2,8 @@
 
 // The catalog of node kinds, as trame:flowgraph's data (docs/flowgraph.md of the toolkit): for each, its icon, its title,
 // its group, its ports and its parameters. The edits, the file, the run, the inspector (ui.node_inspector) and the add
-// palette (ui.flow_palette) read it, with no code per kind. node_summary gives a node's subtitle; workflow_ops.fm does
-// each kind's work, workflow_app.fm the interface's part.
+// palette (ui.flow_palette) read it, with no code per kind. node_summary gives a node's subtitle; workflow ops module does
+// each kind's work, workflow app module the interface's part.
 
 fmt :: #import "std:format"
 #import "std:strings"

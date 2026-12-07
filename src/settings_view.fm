@@ -1,13 +1,13 @@
 #module cliche
 
-// The settings: a mode of the main window (history_view.fm), in place of the history, with gui_toolkit's page of the
+// The settings: a mode of the main window, in place of the history, with trame's page of the
 // preferences (trame:prefs_page). The gear of the history's toolbar and Ctrl+, open it; the back bar and Escape go back.
 // The window's palette (Ctrl+K) holds cliche's actions, then every setting; its sheet of keys (F1) covers both modes.
 // Each change is applied at once and written by the worker (app_prefs_changed). What is slow (a folder chosen, a folder
 // opened) goes to the worker too.
 //
 // What is the toolkit's: the standard preferences (the look, the text, scrolling, input, the delays, the updates and
-// the Updater's state, rendering, the session: gui_toolkit docs/settings.md), the theme cards and the user's own themes file, the lines of the shortcuts (the
+// the Updater's state, rendering, the session: trame docs/settings.md), the theme cards and the user's own themes file, the lines of the shortcuts (the
 // keys recorded, what the system said), the settings file, export and import. What is cliche's: the pages, the words of
 // its choices, the lines under the save folder's name and the file name, and what is under the pages (the folder, the
 // uploaders, the commands). The licence is the toolkit's Licence page.
@@ -103,7 +103,7 @@ settings_leave :: proc(app: ^App) {
 }
 
 // The keys of the settings' mode (no dialog open): Escape goes back when no preference has the keyboard; the window's
-// own commands (the palette, the sheet, close, quit) are the history's (history_view.fm).
+// own commands (the palette, the sheet, close, quit) are the history's.
 settings_keys :: proc(app: ^App) {
 	m := &app.history_window.settings_mode
 	if prefs_page.escape_leaves(&m.page) { settings_leave(app) }
@@ -205,7 +205,7 @@ settings_choices :: proc(user: rawptr, name: string) -> (labels, values: []strin
 		l := [8]string{i18n.later("Capture a region"), i18n.later("Capture the screen"), i18n.later("Capture the window"), i18n.later("Read a QR code"), i18n.later("Read the text"), i18n.later("Record a video"), i18n.later("Open the history"), i18n.later("Open the settings")}
 		return labels_shown(tray_click_choice_shown[:], l[:]), TRAY_CLICK_CHOICE_VALUES[:]
 	case "capture.auto_source":
-		// (in AUTO_CAPTURE_SOURCES, by SOURCE_NAMES' words: settings.fm reads them back)
+		// (in AUTO_CAPTURE_SOURCES, by SOURCE_NAMES' words: settings module reads them back)
 		l := [4]string{i18n.later("The screen"), i18n.later("The window in front"), i18n.later("All the screens"), i18n.later("The last region")}
 		return labels_shown(auto_source_choice_shown[:], l[:]), AUTO_SOURCE_CHOICE_VALUES[:]
 	case "upload.uploader":

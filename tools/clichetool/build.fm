@@ -63,7 +63,7 @@ run_prepare :: proc(args: []string) -> cli.Exit {
 }
 
 // The settings' pages, the editor, the history and the workflows, drawn offscreen by a build of the program with
-// CLICHE_SHOTS (src/shots.fm): no window opens.
+// CLICHE_SHOTS: no window opens.
 run_shots :: proc(args: []string) -> cli.Exit {
 	p := project()
 	folder := len(args) > 0 ? args[0] : "build/shots"

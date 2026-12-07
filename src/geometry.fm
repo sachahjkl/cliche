@@ -1,8 +1,8 @@
 #module cliche
 
 // The geometry of a region: the rectangle the user drags, nudges and resizes on the frozen desktop, and the window
-// framed under the pointer. Pure: the overlay (overlay.fm) feeds it points in desktop coordinates (logical pixels, as
-// trame:capture gives them) and draws what it says. The tests drive it without a window (geometry_test.fm).
+// framed under the pointer. Pure: the overlay feeds it points in desktop coordinates (logical pixels, as
+// trame:capture gives them) and draws what it says. The tests drive it without a window.
 
 capture :: #import "trame:capture"
 

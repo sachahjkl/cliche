@@ -1,6 +1,6 @@
 #module cliche
 
-// cliche's licence (trame:licence, gui_toolkit docs/licence.md): a signed key, checked on this computer with no network. A
+// cliche's licence (trame:licence, trame docs/licence.md): a signed key, checked on this computer with no network. A
 // licence changes nothing of what cliche does: it says who supports it. The settings show it on the toolkit's Licence
 // page (prefs_page.Licence): its state, Buy a licence, a key to paste, a file to choose, Remove. The page's tasks answer
 // in the main window (the history's, where the settings are), so the store is opened with that window

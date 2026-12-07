@@ -1,6 +1,6 @@
 #module cliche
 
-// cliche's command palettes: the toolkit's one palette (gui_toolkit's src/md/features/palette.md), fed by sources. The
+// cliche's command palettes: the toolkit's one palette (trame's src/md/features/palette.md), fed by sources. The
 // toolkit gives the commands (`>`, with the views' moves of the window it is over) and the settings (`:`); cliche gives
 // its data: the captures (`@`, go to one in the history) and the workflows (`#`, the one shown marked). The workflows'
 // add palette is the toolkit's chooser (ui.flow_palette). cliche's intent: src/md/features/palette.md.

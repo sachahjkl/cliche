@@ -1,7 +1,7 @@
 #module cliche
 
 // The editor: a window where a picture just taken gets arrows, boxes, text and the rest: a workflow's Annotate step
-// (workflow_app.fm) waits for it. Every annotation stays an object (editor_model.fm) until the picture is done: it is
+// waits for it. Every annotation stays an object until the picture is done: it is
 // selected, moved, resized, recoloured or deleted, and every change is undone and redone.
 //
 // Each picture has an editor of its own (app.editors), any number open together: a second screenshot never waits for
@@ -10,12 +10,12 @@
 // hidden for the next picture (its window and surface ready: it shows at once) and the renderer's own window, which
 // the other windows need.
 //
-// The window follows the settings' model (settings_view.fm): a host of its own; the theme of appearance.theme; the
+// The window follows the settings' model: a host of its own; the theme of appearance.theme; the
 // command palette (Ctrl+K) and the sheet of its keys (F1).
 //
 //   tools bar    the tools (each an icon, a tooltip and a key), the Insert and Picture menus, the properties of the
 //                tool or of the selection; it wraps onto more lines, nothing hidden (src/md/features/editor-bars.md)
-//   the canvas   the picture and its shapes (editor_export.fm paints them), the selection's handles, the crop
+//   the canvas   the picture and its shapes (editor export module paints them), the selection's handles, the crop
 //   actions bar  the zoom, undo, redo, copy, save, upload, pin, then Cancel and Done
 //
 // The canvas takes the pointer itself (editor_input: its presses, releases and wheel never reach the widgets) and turns
@@ -33,7 +33,7 @@
 // Done hands the flattened picture back to the run that asked for it (workflow_editor_done); a picture of the history
 // runs the workflow of "Capture a region and edit". Cancel, or a close without Done, cancels the run's Annotate step
 // (workflow_editor_closed): what needs its picture or its "done" is skipped, what hangs on its "cancelled" runs. Flattening runs on the GPU (an offscreen target read back a frame later); Ctrl+S encodes and
-// writes the PNG on the worker (Job_Save). Save as, Upload and Print are editor_output.fm's, Pin pin.fm's. A file
+// writes the PNG on the worker (Job_Save). Save as, Upload and Print are editor output module's, Pin pin module's. A file
 // (of the history, or dropped on the window: PNG, JPEG, WebP, BMP) is read and decoded by a task of the chores; each
 // file dropped opens in an editor of its own, after the frame.
 
@@ -313,7 +313,7 @@ Editor :: struct {
 	load_problem: string,             // why the file could not be shown (static text; "" none)
 	export_wait: bool,                // an export asked while a filter was made: it starts once they are (export_wait_for)
 	export_wait_for: Edit_Export_Purpose,
-	save_as:     Editor_Save_As,      // editor_output.fm
+	save_as:     Editor_Save_As,      // editor output module
 	save_as_serial: u64,              // the ask the dialog's answer must name
 	drops:       collections.Array(string),     // the files dropped in a frame, opened after it (owned)
 

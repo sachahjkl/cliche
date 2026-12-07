@@ -6,7 +6,7 @@
 #import "std:testing"
 #import "trame:ui"
 
-// A key that types text works only while no text field has the keyboard (gui_toolkit's src/md/features/commands.md):
+// A key that types text works only while no text field has the keyboard (trame's src/md/features/commands.md):
 // the editor's tools take single letters, as in every drawing program, and are a shape's text while it is typed. Each
 // table lists the ones it means: a new key that types text fails here until it is listed on purpose.
 @(test)

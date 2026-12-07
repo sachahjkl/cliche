@@ -9,7 +9,7 @@
 // Only the bar takes the pointer (platform.set_input_region): the rest of the screen stays usable. A click on the bar
 // gives the window the keyboard: Escape then cancels a recording not started.
 //
-// Opened at Ready, closed at the end (record_app.fm). Its decisions are acted on after its frame, as the region's
+// Opened at Ready, closed at the end. Its decisions are acted on after its frame, as the region's
 // overlay does.
 
 #import "base:target"
