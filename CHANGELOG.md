@@ -3,6 +3,15 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.35.0] - 2026-12-07 06:14
+
+### Changed
+- **Formula 0.8.0 and Trame 0.383.0**: builds now use Formula 0.8.0 and Trame 0.383.0. About dialogs and diagnostics show Trame, Windows crash reports gain PE symbol fallback, and Wayland cursor timing and scaling are fixed.
+
+### Fixed
+- **Atomic unique file creation**: saving screenshots, importing uploaders, and finishing recordings now reserve numbered file names atomically so concurrent writes cannot overwrite existing files.
+- **Windows reopen blank screen and missing selection overlay**: reopening a hidden window (history, editor, or overlay) on Windows now remakes its graphics surface instead of displaying a blank white window, and both the screenshot selection overlay and the Windows recording region frame remain visible across captures.
+
 ## [0.34.0] - 2026-12-02 23:05
 
 ### Changed
@@ -487,6 +496,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.35.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.35.0
 [0.34.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.34.0
 [0.33.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.33.0
 [0.32.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.32.0
