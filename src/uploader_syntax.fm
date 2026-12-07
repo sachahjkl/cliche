@@ -30,7 +30,7 @@ rand :: #import "std:random"
 #import "std:strings"
 #import "std:text/strconv"
 #import "std:text/utf8"
-#import "trame:ascii"
+#import "std:text/ascii"
 http :: #import "trame:http"
 i18n :: #import "trame:i18n"
 
@@ -118,7 +118,7 @@ fail :: proc(e: ^Expander, problem: string) -> string {
 call :: proc(e: ^Expander, name: string, params: []string) -> string {
 	s := e.syntax
 	param :: proc(list: []string, i: int) -> string { return i < len(list) ? list[i] : "" }
-	n := ascii.lower(name, context.temp_allocator)
+	n := (ascii.lower(name, context.temp_allocator) or_else "")
 	answer_names := n == "response" || n == "responseurl" || n == "header" || n == "json" || n == "xml" || n == "regex"
 	if answer_names && s.answer == nil {
 		return fail(e, fmt.temp(i18n.tr("{{{}}} reads the host's answer: it is only for the URLs read from it"), name))

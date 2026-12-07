@@ -15,7 +15,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 time :: #import "std:temporal"
 #import "std:text/strconv"
-#import "trame:ascii"
+#import "std:text/ascii"
 #import "trame:fsx"
 http :: #import "trame:http"
 i18n :: #import "trame:i18n"
@@ -202,7 +202,7 @@ uploader_parse :: proc(text: []u8, file: string, allocator: Allocator = context.
 	if mv, has_m := json.object_get(&root, "RequestMethod"); has_m {
 		#partial switch m in mv {
 		case json.String:
-			t.method = ascii.upper(string(m), context.temp_allocator)
+			t.method = (ascii.upper(string(m), context.temp_allocator) or_else "")
 			if !slice.contains(UPLOADER_METHODS[:], t.method) { return {}, fmt.temp(i18n.tr("the RequestMethod {:q} is not one of ShareX's"), string(m)) }
 		case json.Integer:
 			if m < 0 || int(m) >= len(UPLOADER_METHODS) { return {}, i18n.tr("the RequestMethod is not one of ShareX's") }
@@ -469,7 +469,7 @@ uploader_request :: proc(u: Uploader, file: []u8, file_name: string, input: stri
 // The type of a file by its extension: what a host needs to show it.
 mime_type :: proc(file_name: string) -> string {
 	dot := strings.last_index_byte(file_name, '.')
-	ext := dot < 0 ? "" : ascii.lower(file_name[dot + 1:], context.temp_allocator)
+	ext := dot < 0 ? "" : (ascii.lower(file_name[dot + 1:], context.temp_allocator) or_else "")
 	switch ext {
 	case "png":         return "image/png"
 	case "jpg", "jpeg": return "image/jpeg"
@@ -597,7 +597,7 @@ uploaders_load :: proc(allocator: Allocator = context.allocator) -> (list: []Upl
 	if err == .None {
 		slice.sort_by(entries, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
 		for e in entries {
-			if e.is_dir || !strings.has_suffix(ascii.lower(e.name, context.temp_allocator), UPLOADER_EXTENSION) { continue }
+			if e.is_dir || !strings.has_suffix((ascii.lower(e.name, context.temp_allocator) or_else ""), UPLOADER_EXTENSION) { continue }
 			path := path_join(folder, e.name)
 			data, ok := fsx.read_all(path, context.temp_allocator)
 			if !ok { collections.append(&bad, fmt.to_string(i18n.tr("{}: cannot be read"), e.name, allocator = allocator)); continue }
