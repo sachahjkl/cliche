@@ -98,6 +98,7 @@ Result :: union { Result_History, Result_Opened, Result_Desktop, Result_Shot, Re
 
 Worker :: struct {
 	pool:      tasks.Pool,
+	copy_pool: tasks.Pool,        // pure-CPU clipboard PNG encoding: never waits behind history/save/capture
 	started:   bool,              // (an editor of clichetool shots has none: the user's preferences are not its)
 	stopping:  bool,              // (atomic) the jobs that wait are handed back, not run
 	mutex:     sync.Mutex,
@@ -126,6 +127,7 @@ worker_start :: proc(w: ^Worker, wake: proc(user: rawptr), wake_user: rawptr) {
 	w.wake, w.wake_user = wake, wake_user
 	w.pointer = pointer_on_desktop
 	tasks.start(&w.pool, {threads = 1})
+	tasks.start(&w.copy_pool, {threads = 1})
 	w.started = true
 }
 
@@ -135,6 +137,7 @@ worker_stop :: proc(w: ^Worker) {
 	intrinsics.atomic_store(&w.stopping, true)
 	// (last in the queue: the session closes on the thread that opened it, after every job left is handed back)
 	_ = tasks.add(&w.pool, worker_close, w)
+	tasks.stop(&w.copy_pool)
 	tasks.stop(&w.pool)
 	for &j in collections.to_slice(&w.left) { job_free(&j) }
 	collections.destroy(&w.left)
@@ -147,7 +150,9 @@ worker_send :: proc(w: ^Worker, j: Job) {
 	it := (memory.new(Worker_Item, heap) or_else nil)
 	it^ = {w, j}
 	// (a pool not started runs its work on the caller's thread: an app of clichetool shots has no worker, nothing runs)
-	if !w.started || !tasks.add(&w.pool, worker_item_run, it) {
+	pool := &w.pool
+	if _, is_copy := j.(Job_Copy_Encode); is_copy { pool = &w.copy_pool }
+	if !w.started || !tasks.add(pool, worker_item_run, it) {
 		job_free(&it.job)
 		memory.free(it, heap)
 	}

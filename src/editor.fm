@@ -1426,6 +1426,17 @@ editor_export_start :: proc(ed: ^Editor, purpose: Edit_Export_Purpose) {
 		ed.done_due = true
 		return
 	}
+	if purpose == .Copy && !edit_changed(m) && len(ed.shot.rgba) > 0 {
+		// (unedited picture: skip GPU offscreen render and readback, encode directly off the main thread)
+		copy_shot := Shot{
+			rgba = (slice.clone(ed.shot.rgba, context.allocator) or_else nil),
+			size = ed.shot.size,
+			source = ed.shot.source,
+			scale = ed.shot.scale,
+		}
+		worker_send(&ed.app.worker, Job_Copy_Encode{editor = ed.id, shot = copy_shot})
+		return
+	}
 	ed.color_target = .None
 	// (the picture its operations make, then its filters: the file shows what the canvas will)
 	if editor_picture_pending(ed) || editor_filters_pending(ed) {
