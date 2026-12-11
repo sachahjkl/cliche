@@ -3,6 +3,11 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.37.1] - 2026-12-11 10:56
+
+### Fixed
+- **Upload settings page now appears in the sidebar and the Settings header bar has a clean bottom divider.** Fixed the Upload page disappearing when `upload.uploader` was hidden, and added a bottom rule under the Settings top bar so the sidebar split meets it cleanly.
+
 ## [0.37.0] - 2026-12-11 10:41
 
 ### Changed
@@ -509,6 +514,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.37.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.37.1
 [0.37.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.37.0
 [0.36.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.36.0
 [0.35.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.35.0
