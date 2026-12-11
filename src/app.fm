@@ -1076,12 +1076,17 @@ app_integrate :: proc(app: ^App, force: bool) {
 	worker_send(&app.worker, Job_Integrate{menu = want[0], autostart = want[1]})
 }
 
-// The uploaders found (the settings' list); one just imported becomes the one used, when it is a host (a shortener or a
-// sharing service is chosen on its workflow node).
+// The uploaders found (the settings' list); one just imported or saved becomes the one used, when it is a host (a
+// shortener or a sharing service is chosen on its workflow node). If the selected host was removed, fall back to the
+// built-in default.
 @(private = "file")
 app_uploaders :: proc(app: ^App, r: Result_Uploaders) {
 	uploaders_result_free(&app.uploaders)
 	app.uploaders = r
-	if r.imported != "" && slice.contains(r.names, r.imported) && config.set_from_string(&app.prefs, "upload.uploader", r.imported, .User) == .None { app_prefs_changed(app) }
+	if r.imported != "" && slice.contains(r.names, r.imported) {
+		if config.set_from_string(&app.prefs, "upload.uploader", r.imported, .User) == .None { app_prefs_changed(app) }
+	} else if len(r.names) > 0 && app.settings.uploader != "" && !slice.contains(r.names, app.settings.uploader) {
+		if config.set_from_string(&app.prefs, "upload.uploader", BUILTIN_UPLOADER_NAME, .User) == .None { app_prefs_changed(app) }
+	}
 	if r.import_problem != "" { log.warn(r.import_problem) }
 }

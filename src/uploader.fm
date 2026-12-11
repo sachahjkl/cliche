@@ -637,3 +637,194 @@ uploader_import :: proc(path: string, allocator: Allocator = context.allocator) 
 	}
 	return (strings.clone(u.name, allocator) or_else ""), ""
 }
+
+// Deep copy of an uploader (owned by allocator: uploader_destroy).
+uploader_clone :: proc(u: Uploader, allocator: Allocator = context.allocator) -> Uploader {
+	out := Uploader{
+		file           = strings.clone(u.file, allocator) or_else "",
+		version        = strings.clone(u.version, allocator) or_else "",
+		name           = strings.clone(u.name, allocator) or_else "",
+		destinations   = u.destinations,
+		method         = strings.clone(u.method, allocator) or_else "",
+		request_url    = strings.clone(u.request_url, allocator) or_else "",
+		body           = u.body,
+		file_form_name = strings.clone(u.file_form_name, allocator) or_else "",
+		data           = strings.clone(u.data, allocator) or_else "",
+		url            = strings.clone(u.url, allocator) or_else "",
+		thumbnail_url  = strings.clone(u.thumbnail_url, allocator) or_else "",
+		deletion_url   = strings.clone(u.deletion_url, allocator) or_else "",
+		error_message  = strings.clone(u.error_message, allocator) or_else "",
+	}
+	if len(u.parameters) > 0 {
+		out.parameters = memory.make_slice(http.Param, len(u.parameters), allocator) or_else nil
+		for p, i in u.parameters {
+			out.parameters[i] = {strings.clone(p.name, allocator) or_else "", strings.clone(p.value, allocator) or_else ""}
+		}
+	}
+	if len(u.headers) > 0 {
+		out.headers = memory.make_slice(http.Header, len(u.headers), allocator) or_else nil
+		for h, i in u.headers {
+			out.headers[i] = {strings.clone(h.name, allocator) or_else "", strings.clone(h.value, allocator) or_else ""}
+		}
+	}
+	if len(u.arguments) > 0 {
+		out.arguments = memory.make_slice(http.Param, len(u.arguments), allocator) or_else nil
+		for p, i in u.arguments {
+			out.arguments[i] = {strings.clone(p.name, allocator) or_else "", strings.clone(p.value, allocator) or_else ""}
+		}
+	}
+	return out
+}
+
+@(private = "file")
+sxcu_write_json_string :: proc(b: ^strings.Builder, s: string) {
+	strings.builder_write_byte(b, '"')
+	for i in 0 ..< len(s) {
+		ch := s[i]
+		switch ch {
+		case '"':  strings.builder_write_string(b, `\"`)
+		case '\\': strings.builder_write_string(b, `\\`)
+		case '\n': strings.builder_write_string(b, `\n`)
+		case '\r': strings.builder_write_string(b, `\r`)
+		case '\t': strings.builder_write_string(b, `\t`)
+		case:
+			if ch < 0x20 {
+				fmt.write(b, "\\u{:04x}", u32(ch))
+			} else {
+				strings.builder_write_byte(b, ch)
+			}
+		}
+	}
+	strings.builder_write_byte(b, '"')
+}
+
+@(private = "file")
+sxcu_write_field :: proc(b: ^strings.Builder, first: ^bool, key, value: string) {
+	if !first^ { strings.builder_write_string(b, ",\n") }
+	first^ = false
+	strings.builder_write_string(b, "  ")
+	sxcu_write_json_string(b, key)
+	strings.builder_write_string(b, ": ")
+	sxcu_write_json_string(b, value)
+}
+
+@(private = "file")
+sxcu_write_pairs :: proc(b: ^strings.Builder, first: ^bool, key: string, pairs: []http.Param) {
+	if len(pairs) == 0 { return }
+	if !first^ { strings.builder_write_string(b, ",\n") }
+	first^ = false
+	strings.builder_write_string(b, "  ")
+	sxcu_write_json_string(b, key)
+	strings.builder_write_string(b, ": {\n")
+	for p, i in pairs {
+		if i > 0 { strings.builder_write_string(b, ",\n") }
+		strings.builder_write_string(b, "    ")
+		sxcu_write_json_string(b, p.name)
+		strings.builder_write_string(b, ": ")
+		sxcu_write_json_string(b, p.value)
+	}
+	strings.builder_write_string(b, "\n  }")
+}
+
+@(private = "file")
+sxcu_write_headers :: proc(b: ^strings.Builder, first: ^bool, key: string, headers: []http.Header) {
+	if len(headers) == 0 { return }
+	if !first^ { strings.builder_write_string(b, ",\n") }
+	first^ = false
+	strings.builder_write_string(b, "  ")
+	sxcu_write_json_string(b, key)
+	strings.builder_write_string(b, ": {\n")
+	for h, i in headers {
+		if i > 0 { strings.builder_write_string(b, ",\n") }
+		strings.builder_write_string(b, "    ")
+		sxcu_write_json_string(b, h.name)
+		strings.builder_write_string(b, ": ")
+		sxcu_write_json_string(b, h.value)
+	}
+	strings.builder_write_string(b, "\n  }")
+}
+
+// Serializes an uploader as a ShareX .sxcu JSON document.
+uploader_serialize :: proc(u: Uploader, allocator: Allocator = context.allocator) -> string {
+	b := strings.builder_make(0, allocator)
+	strings.builder_write_string(&b, "{\n")
+	first := true
+	version := u.version != "" ? u.version : "17.0.0"
+	sxcu_write_field(&b, &first, "Version", version)
+	if u.name != "" { sxcu_write_field(&b, &first, "Name", u.name) }
+
+	dests := u.destinations
+	if dests == {} { dests = {.Image_Uploader, .File_Uploader} }
+	dest_b := strings.builder_make(0, context.temp_allocator)
+	for d in Destination {
+		if d not_in dests { continue }
+		if strings.builder_len(&dest_b) > 0 { strings.builder_write_string(&dest_b, ", ") }
+		strings.builder_write_string(&dest_b, DESTINATION_NAMES[d])
+	}
+	sxcu_write_field(&b, &first, "DestinationType", strings.to_string(&dest_b))
+
+	method := u.method != "" ? u.method : "POST"
+	sxcu_write_field(&b, &first, "RequestMethod", method)
+	sxcu_write_field(&b, &first, "RequestURL", u.request_url)
+	sxcu_write_pairs(&b, &first, "Parameters", u.parameters)
+	sxcu_write_headers(&b, &first, "Headers", u.headers)
+	sxcu_write_field(&b, &first, "Body", UPLOADER_BODY_NAMES[u.body])
+	sxcu_write_pairs(&b, &first, "Arguments", u.arguments)
+	if u.file_form_name != "" { sxcu_write_field(&b, &first, "FileFormName", u.file_form_name) }
+	if u.data != "" { sxcu_write_field(&b, &first, "Data", u.data) }
+	if u.url != "" { sxcu_write_field(&b, &first, "URL", u.url) }
+	if u.thumbnail_url != "" { sxcu_write_field(&b, &first, "ThumbnailURL", u.thumbnail_url) }
+	if u.deletion_url != "" { sxcu_write_field(&b, &first, "DeletionURL", u.deletion_url) }
+	if u.error_message != "" { sxcu_write_field(&b, &first, "ErrorMessage", u.error_message) }
+	strings.builder_write_string(&b, "\n}\n")
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+path_in_uploaders_folder :: proc(file: string) -> bool {
+	if file == "" { return false }
+	folder := uploaders_folder(context.temp_allocator)
+	if !strings.has_prefix(file, folder) || len(file) <= len(folder) + 1 { return false }
+	sep := file[len(folder)]
+	if sep != '/' && sep != '\\' { return false }
+	rest := file[len(folder) + 1:]
+	if strings.contains_any(rest, `/\`) || rest == ".." || rest == "." { return false }
+	return strings.has_suffix((ascii.lower(rest, context.temp_allocator) or_else ""), UPLOADER_EXTENSION)
+}
+
+// Writes a new or edited uploader to the uploaders' folder (worker).
+uploader_save :: proc(u: Uploader, existing_file: string, allocator: Allocator = context.allocator) -> (name: string, problem: string) {
+	text := uploader_serialize(u, context.temp_allocator)
+	parsed, why := uploader_parse(transmute([]u8)text, existing_file, context.temp_allocator)
+	if why != "" { return "", (strings.clone(why, allocator) or_else "") }
+	folder := uploaders_folder(context.temp_allocator)
+	if os.make_directory_all(folder) != .None && !folder_exists(folder) {
+		return "", (strings.clone(i18n.tr("the uploaders' folder cannot be made"), allocator) or_else "")
+	}
+	if existing_file != "" {
+		if !path_in_uploaders_folder(existing_file) {
+			return "", (strings.clone(i18n.tr("the file cannot be written in the uploaders' folder"), allocator) or_else "")
+		}
+		if !write_file(existing_file, transmute([]u8)text) {
+			return "", (strings.clone(i18n.tr("the file cannot be written in the uploaders' folder"), allocator) or_else "")
+		}
+	} else {
+		stem := fsx.safe_file_name(parsed.name, "uploader")
+		file := strings.concatenate([]string{stem, UPLOADER_EXTENSION}, context.temp_allocator) or_else ""
+		if _, wrote := fsx.write_unique(folder, file, transmute([]u8)text, allocator = context.temp_allocator); !wrote {
+			return "", (strings.clone(i18n.tr("the file cannot be written in the uploaders' folder"), allocator) or_else "")
+		}
+	}
+	return (strings.clone(parsed.name, allocator) or_else ""), ""
+}
+
+// Removes a custom .sxcu file from the uploaders' folder (worker).
+uploader_delete :: proc(file: string, allocator: Allocator = context.allocator) -> string {
+	if !path_in_uploaders_folder(file) {
+		return strings.clone(i18n.tr("built-in uploaders cannot be deleted"), allocator) or_else ""
+	}
+	if os.remove(file) != .None {
+		return strings.clone(i18n.tr("the uploader file cannot be deleted"), allocator) or_else ""
+	}
+	return ""
+}

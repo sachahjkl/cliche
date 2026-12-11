@@ -39,12 +39,14 @@ Job_Workflows_Load :: struct {}                               // the workflows' 
 Job_Picture_Load :: struct { path: string, workflow: u64 }    // a PNG of the history decoded, for a preview run of `workflow`; owned
 Job_Uploaders :: struct {}                                    // the uploaders found, for the settings
 Job_Import_Uploader :: struct { path: string }                // a .sxcu file chosen in the system's dialog, copied in; owned
+Job_Save_Uploader :: struct { existing_file: string, uploader: Uploader } // a new or edited .sxcu written to disk; owned
+Job_Delete_Uploader :: struct { file: string }                // a custom .sxcu file removed from the uploaders' folder; owned
 Job_Open_Folder :: struct { folder: string }                  // the save folder in the file manager ("": the default); owned
 Job_Integrate :: struct { menu, autostart: bool }             // cliche's launcher and its start with the session
 Job_Setup_Facts :: struct {}                                  // whether this cliche is the installed copy
 Job_Setup_Updated :: struct { version: string }               // an update in place: the install's manifest and record say it (owned)
 
-Job :: union { Job_History, Job_Open, Job_Grab, Job_Crop, Job_Save, Job_Save_As, Job_Upload, Job_Copy_Encode, Job_Write, Job_Node, Job_Thumbnail, Job_Workflows_Load, Job_Picture_Load, Job_Open_Folder, Job_Integrate, Job_Uploaders, Job_Import_Uploader, Job_Setup_Facts, Job_Setup_Updated, Job_Run_Input, Job_Combine, Job_Scroll_Frame, Job_Scroll_End }
+Job :: union { Job_History, Job_Open, Job_Grab, Job_Crop, Job_Save, Job_Save_As, Job_Upload, Job_Copy_Encode, Job_Write, Job_Node, Job_Thumbnail, Job_Workflows_Load, Job_Picture_Load, Job_Open_Folder, Job_Integrate, Job_Uploaders, Job_Import_Uploader, Job_Save_Uploader, Job_Delete_Uploader, Job_Setup_Facts, Job_Setup_Updated, Job_Run_Input, Job_Combine, Job_Scroll_Frame, Job_Scroll_End }
 
 // The session is open (or why not); the folder screenshots go to when save.folder is empty (owned).
 Result_Opened :: struct { error: capture.Error, backend: capture.Backend, default_folder: string }
@@ -79,9 +81,9 @@ Result_Workflows :: struct { workflows: Workflows, problem: string }
 // A picture of the history decoded for a preview run of `workflow` (owned; ok false: it cannot be read).
 Result_Picture :: struct { shot: Shot, workflow: u64, ok: bool }
 
-// The uploaders found (owned): the hosts, the URL shorteners, the URL sharing services, and what was wrong with the
-// others; `imported`: the name of one just imported.
-Result_Uploaders :: struct { names: []string, shorteners: []string, sharers: []string, problems: []string, imported: string, import_problem: string }
+// The uploaders found (owned): every parsed uploader, the host/shortener/sharer names, and what was wrong with the
+// others; `imported`: the name of one just imported or saved.
+Result_Uploaders :: struct { list: []Uploader, names: []string, shorteners: []string, sharers: []string, problems: []string, imported: string, import_problem: string }
 
 Result_Written :: struct { ok: bool, path: string }   // (path owned)
 
@@ -280,6 +282,16 @@ worker_do :: proc(w: ^Worker, j: Job) {
 		name, problem := uploader_import(v.path, context.temp_allocator)
 		memory.free(v.path, context.allocator)
 		worker_post(w, uploaders_result(name, problem))
+	case Job_Save_Uploader:
+		u := v.uploader
+		name, problem := uploader_save(u, v.existing_file, context.temp_allocator)
+		uploader_destroy(&u, context.allocator)
+		memory.free(v.existing_file, context.allocator)
+		worker_post(w, uploaders_result(name, problem))
+	case Job_Delete_Uploader:
+		problem := uploader_delete(v.file, context.temp_allocator)
+		memory.free(v.file, context.allocator)
+		worker_post(w, uploaders_result("", problem))
 	case Job_Integrate:
 		problem := integration_apply(v.menu, v.autostart)
 		worker_post(w, Result_Integrated{problem != "" ? (strings.clone(problem, context.allocator) or_else "") : ""})
@@ -368,6 +380,11 @@ job_free :: proc(j: ^Job) {
 		memory.free(v.path, context.allocator)
 	case Job_Import_Uploader:
 		memory.free(v.path, context.allocator)
+	case Job_Save_Uploader:
+		memory.free(v.existing_file, context.allocator)
+		uploader_destroy(&v.uploader, context.allocator)
+	case Job_Delete_Uploader:
+		memory.free(v.file, context.allocator)
 	case Job_Open_Folder:
 		memory.free(v.folder, context.allocator)
 	case Job_History:
@@ -428,18 +445,24 @@ windows_clone :: proc(wins: []capture.Window) -> []capture.Window {
 	return out
 }
 
-// The names of the uploaders found, for the settings (worker), with what an import gave.
+// The uploaders found, for the settings (worker), with what an import, save, or delete gave.
 @(private = "file")
 uploaders_result :: proc(imported, import_problem: string) -> Result_Uploaders {
-	list, problems := uploaders_load(context.temp_allocator)
-	r := Result_Uploaders{names = uploaders_names(list, .Upload), shorteners = uploaders_names(list, .Shorten), sharers = uploaders_names(list, .Share), problems = (memory.make_slice(string, len(problems), context.allocator) or_else nil)}
-	for p, i in problems { r.problems[i] = (strings.clone(p, context.allocator) or_else "") }
+	list, problems := uploaders_load(context.allocator)
+	r := Result_Uploaders{
+		list       = list,
+		names      = uploaders_names(list, .Upload),
+		shorteners = uploaders_names(list, .Shorten),
+		sharers    = uploaders_names(list, .Share),
+		problems   = problems,
+	}
 	r.imported = (strings.clone(imported, context.allocator) or_else "")
 	r.import_problem = (strings.clone(import_problem, context.allocator) or_else "")
 	return r
 }
 
 uploaders_result_free :: proc(r: ^Result_Uploaders) {
+	uploaders_destroy(r.list, context.allocator)
 	for n in r.names { memory.free(n, context.allocator) }
 	memory.free(r.names, context.allocator)
 	for n in r.shorteners { memory.free(n, context.allocator) }

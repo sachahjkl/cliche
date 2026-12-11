@@ -1,0 +1,607 @@
+#module cliche
+
+// The Upload settings page: a list/table of built-in and custom (.sxcu) uploaders where the person picks the default
+// upload host, creates new custom uploaders, edits existing .sxcu files, duplicates built-ins, or deletes custom ones.
+// Every disk read, write, and delete runs on app.worker; the interface thread never touches the filesystem.
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:memory"
+#import "std:strings"
+config :: #import "trame:config"
+http :: #import "trame:http"
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+#import "trame:ui"
+
+Uploader_Pair_Edit :: struct {
+	name:  ui.Line_Edit,
+	value: ui.Line_Edit,
+}
+
+Uploader_Editor :: struct {
+	open:           bool,
+	existing_file:  string, // owned; "" when creating a new .sxcu file
+	version:        string, // owned; ShareX version preserved from the original file
+	destinations:   Destinations,
+	method_index:   int,
+	body:           Uploader_Body,
+	name:           ui.Line_Edit,
+	request_url:    ui.Line_Edit,
+	file_form_name: ui.Line_Edit,
+	url_expr:       ui.Line_Edit,
+	error_expr:     ui.Line_Edit,
+	data_expr:      ui.Line_Edit,
+	headers:        collections.Array(Uploader_Pair_Edit),
+	arguments:      collections.Array(Uploader_Pair_Edit),
+	parameters:     collections.Array(Uploader_Pair_Edit),
+	problem:        string, // owned validation message shown in the editor
+}
+
+@(private = "file")
+pair_edits_clear :: proc(arr: ^collections.Array(Uploader_Pair_Edit)) {
+	for &p in collections.to_slice(arr) {
+		ui.line_edit_destroy(&p.name)
+		ui.line_edit_destroy(&p.value)
+	}
+	collections.clear(arr)
+}
+
+@(private = "file")
+pair_edits_destroy :: proc(arr: ^collections.Array(Uploader_Pair_Edit)) {
+	pair_edits_clear(arr)
+	collections.destroy(arr)
+}
+
+uploader_editor_destroy :: proc(ed: ^Uploader_Editor) {
+	memory.free(ed.existing_file, context.allocator)
+	memory.free(ed.version, context.allocator)
+	memory.free(ed.problem, context.allocator)
+	ui.line_edit_destroy(&ed.name)
+	ui.line_edit_destroy(&ed.request_url)
+	ui.line_edit_destroy(&ed.file_form_name)
+	ui.line_edit_destroy(&ed.url_expr)
+	ui.line_edit_destroy(&ed.error_expr)
+	ui.line_edit_destroy(&ed.data_expr)
+	pair_edits_destroy(&ed.headers)
+	pair_edits_destroy(&ed.arguments)
+	pair_edits_destroy(&ed.parameters)
+	ed^ = {}
+}
+
+@(private = "file")
+uploader_editor_close :: proc(ed: ^Uploader_Editor) {
+	ed.open = false
+	memory.free(ed.problem, context.allocator)
+	ed.problem = ""
+}
+
+@(private = "file")
+uploader_editor_open_new :: proc(ed: ^Uploader_Editor) {
+	memory.free(ed.existing_file, context.allocator)
+	ed.existing_file = ""
+	memory.free(ed.version, context.allocator)
+	ed.version = strings.clone("17.0.0", context.allocator) or_else ""
+	memory.free(ed.problem, context.allocator)
+	ed.problem = ""
+	ed.destinations = {.Image_Uploader, .File_Uploader}
+	ed.method_index = 1 // POST
+	ed.body = .Multipart_Form_Data
+	ui.line_edit_set(&ed.name, "")
+	ui.line_edit_set(&ed.request_url, "")
+	ui.line_edit_set(&ed.file_form_name, "file")
+	ui.line_edit_set(&ed.url_expr, "")
+	ui.line_edit_set(&ed.error_expr, "")
+	ui.line_edit_set(&ed.data_expr, "")
+	pair_edits_clear(&ed.headers)
+	pair_edits_clear(&ed.arguments)
+	pair_edits_clear(&ed.parameters)
+	ed.open = true
+}
+
+@(private = "file")
+uploader_editor_open_existing :: proc(ed: ^Uploader_Editor, u: Uploader, duplicate: bool) {
+	memory.free(ed.existing_file, context.allocator)
+	ed.existing_file = duplicate ? "" : (strings.clone(u.file, context.allocator) or_else "")
+	memory.free(ed.version, context.allocator)
+	ed.version = strings.clone(u.version != "" ? u.version : "17.0.0", context.allocator) or_else ""
+	memory.free(ed.problem, context.allocator)
+	ed.problem = ""
+	ed.destinations = u.destinations
+	ed.method_index = 1
+	for m, i in UPLOADER_METHODS {
+		if m == u.method { ed.method_index = i; break }
+	}
+	ed.body = u.body
+	name := duplicate ? fmt.temp("{} (copy)", u.name) : u.name
+	ui.line_edit_set(&ed.name, name)
+	ui.line_edit_set(&ed.request_url, u.request_url)
+	ui.line_edit_set(&ed.file_form_name, u.file_form_name)
+	ui.line_edit_set(&ed.url_expr, u.url)
+	ui.line_edit_set(&ed.error_expr, u.error_message)
+	ui.line_edit_set(&ed.data_expr, u.data)
+
+	pair_edits_clear(&ed.headers)
+	for h in u.headers {
+		p: Uploader_Pair_Edit
+		ui.line_edit_set(&p.name, h.name)
+		ui.line_edit_set(&p.value, h.value)
+		collections.append(&ed.headers, p)
+	}
+	pair_edits_clear(&ed.arguments)
+	for a in u.arguments {
+		p: Uploader_Pair_Edit
+		ui.line_edit_set(&p.name, a.name)
+		ui.line_edit_set(&p.value, a.value)
+		collections.append(&ed.arguments, p)
+	}
+	pair_edits_clear(&ed.parameters)
+	for a in u.parameters {
+		p: Uploader_Pair_Edit
+		ui.line_edit_set(&p.name, a.name)
+		ui.line_edit_set(&p.value, a.value)
+		collections.append(&ed.parameters, p)
+	}
+	ed.open = true
+}
+
+@(private = "file")
+uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
+	url := strings.trim_space(ui.line_edit_string(&ed.request_url))
+	if !strings.has_prefix(url, "http://") && !strings.has_prefix(url, "https://") {
+		memory.free(ed.problem, context.allocator)
+		ed.problem = strings.clone(i18n.tr("Request URL must start with http:// or https://"), context.allocator) or_else ""
+		return
+	}
+	if ed.body == .Multipart_Form_Data && (.Image_Uploader in ed.destinations || .File_Uploader in ed.destinations) && strings.trim_space(ui.line_edit_string(&ed.file_form_name)) == "" {
+		memory.free(ed.problem, context.allocator)
+		ed.problem = strings.clone(i18n.tr("File form name is required for MultipartFormData uploads"), context.allocator) or_else ""
+		return
+	}
+
+	u := Uploader{
+		version        = strings.clone(ed.version != "" ? ed.version : "17.0.0", context.allocator) or_else "",
+		name           = strings.clone(strings.trim_space(ui.line_edit_string(&ed.name)), context.allocator) or_else "",
+		destinations   = ed.destinations != {} ? ed.destinations : {.Image_Uploader, .File_Uploader},
+		method         = strings.clone(UPLOADER_METHODS[ed.method_index], context.allocator) or_else "",
+		request_url    = strings.clone(url, context.allocator) or_else "",
+		body           = ed.body,
+		file_form_name = strings.clone(strings.trim_space(ui.line_edit_string(&ed.file_form_name)), context.allocator) or_else "",
+		url            = strings.clone(strings.trim_space(ui.line_edit_string(&ed.url_expr)), context.allocator) or_else "",
+		error_message  = strings.clone(strings.trim_space(ui.line_edit_string(&ed.error_expr)), context.allocator) or_else "",
+		data           = strings.clone(strings.trim_space(ui.line_edit_string(&ed.data_expr)), context.allocator) or_else "",
+	}
+
+	hdrs := collections.array_make(http.Header, 0, context.allocator)
+	for &p in collections.to_slice(&ed.headers) {
+		k := strings.trim_space(ui.line_edit_string(&p.name))
+		if k == "" { continue }
+		collections.append(&hdrs, http.Header{
+			strings.clone(k, context.allocator) or_else "",
+			strings.clone(ui.line_edit_string(&p.value), context.allocator) or_else "",
+		})
+	}
+	collections.shrink(&hdrs)
+	u.headers = collections.to_slice(&hdrs)
+
+	args := collections.array_make(http.Param, 0, context.allocator)
+	for &p in collections.to_slice(&ed.arguments) {
+		k := strings.trim_space(ui.line_edit_string(&p.name))
+		if k == "" { continue }
+		collections.append(&args, http.Param{
+			strings.clone(k, context.allocator) or_else "",
+			strings.clone(ui.line_edit_string(&p.value), context.allocator) or_else "",
+		})
+	}
+	collections.shrink(&args)
+	u.arguments = collections.to_slice(&args)
+
+	params := collections.array_make(http.Param, 0, context.allocator)
+	for &p in collections.to_slice(&ed.parameters) {
+		k := strings.trim_space(ui.line_edit_string(&p.name))
+		if k == "" { continue }
+		collections.append(&params, http.Param{
+			strings.clone(k, context.allocator) or_else "",
+			strings.clone(ui.line_edit_string(&p.value), context.allocator) or_else "",
+		})
+	}
+	collections.shrink(&params)
+	u.parameters = collections.to_slice(&params)
+
+	existing := strings.clone(ed.existing_file, context.allocator) or_else ""
+	worker_send(&app.worker, Job_Save_Uploader{existing_file = existing, uploader = u})
+	uploader_editor_close(ed)
+}
+
+@(private = "file")
+editor_field_row :: proc(id, label: string, ed: ^ui.Line_Edit, em: f32, placeholder: string = "", mono: bool = false) {
+	ui.space(ui.SPACE_1)
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+	if ui.row(id = fmt.temp("###ue_row_{}", id)) {
+		ui.next({width = ui.px(math.round(em * 9.5)), height = ui.px(math.round(em * 2)), text_pad = 0, font_size = math.round(em * 0.9)})
+		ui.label(fmt.temp("{}###lbl", label))
+		ui.space(ui.SPACE_2)
+		if mono {
+			ui.next({width = ui.fill(), height = ui.px(math.round(em * 2)), font = ui.mono_font(), font_size = math.round(em * 0.88)})
+		} else {
+			ui.next({width = ui.fill(), height = ui.px(math.round(em * 2)), font_size = math.round(em * 0.9)})
+		}
+		_ = ui.line_edit(fmt.temp("###ue_in_{}", id), ed, {placeholder = placeholder})
+	}
+}
+
+@(private = "file")
+editor_pairs_section :: proc(id, title, key_ph, val_ph, add_label: string, arr: ^collections.Array(Uploader_Pair_Edit), em: f32) {
+	ui.space(ui.SPACE_2)
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+	if ui.row(id = fmt.temp("###ue_pairs_head_{}", id)) {
+		if ui.tags("weak") {
+			ui.next({width = ui.fill(), height = ui.px(em * 1.5), font_size = math.round(em * 0.78), text_pad = 0})
+			ui.label(fmt.temp("{}###lbl", title))
+		}
+		ui.next({font_size = math.round(em * 0.84)})
+		if ui.button(fmt.temp("ue_add_{}", id), add_label, lucide.PLUS, o = {face = .Ghost, height = math.round(em * 1.8)}).clicked {
+			collections.append(arr, Uploader_Pair_Edit{})
+		}
+	}
+	remove_idx := -1
+	for &p, i in collections.to_slice(arr) {
+		ui.space(ui.SPACE_1)
+		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+		if ui.row(id = fmt.temp("###ue_pair_{}_{}", id, i)) {
+			ui.next({width = ui.px(math.round(em * 10)), height = ui.px(math.round(em * 1.9)), font = ui.mono_font(), font_size = math.round(em * 0.86)})
+			_ = ui.line_edit(fmt.temp("###ue_k_{}_{}", id, i), &p.name, {placeholder = key_ph})
+			ui.space(ui.SPACE_1)
+			ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.9)), font = ui.mono_font(), font_size = math.round(em * 0.86)})
+			_ = ui.line_edit(fmt.temp("###ue_v_{}_{}", id, i), &p.value, {placeholder = val_ph})
+			ui.space(ui.SPACE_1)
+			if ui.button(fmt.temp("ue_rm_{}_{}", id, i), icon = lucide.X, o = {face = .Ghost, width = ui.px(math.round(em * 1.9)), height = math.round(em * 1.9), tip = i18n.tr("Remove")}).clicked {
+				remove_idx = i
+			}
+		}
+	}
+	if remove_idx >= 0 {
+		ui.line_edit_destroy(&arr.data[remove_idx].name)
+		ui.line_edit_destroy(&arr.data[remove_idx].value)
+		collections.ordered_remove(arr, remove_idx)
+	}
+}
+
+@(private = "file")
+upload_editor_build :: proc(app: ^App, ed: ^Uploader_Editor, em: f32) {
+	ui.next({
+		width = ui.fill(), height = ui.children_sum(), axis = .Y,
+		bg = ui.color("surface"), border = ui.color("border"),
+		flags = {.Draw_Background, .Draw_Border},
+		radius = em * 0.45,
+	})
+	if ui.column(id = "###uploader_editor") {
+		ui.space(ui.SPACE_2)
+		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
+		if ui.row(id = "###ue_pad") {
+			ui.space(ui.SPACE_3)
+			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
+			if ui.column(id = "###ue_body") {
+				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+				if ui.row(id = "###ue_title_row") {
+					title := ed.existing_file != "" ? i18n.tr("Edit uploader") : i18n.tr("New uploader")
+					ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.8)), font_size = math.round(em * 1.05), text_pad = 0})
+					ui.label(fmt.temp("{}###ue_title", title))
+					if ui.button("ue_close", icon = lucide.X, o = {face = .Ghost, width = ui.px(math.round(em * 1.9)), height = math.round(em * 1.9), tip = i18n.tr("Close")}).clicked {
+						uploader_editor_close(ed)
+					}
+				}
+
+				editor_field_row("name", i18n.tr("Name"), &ed.name, em, i18n.tr("e.g. Zipline"))
+				editor_field_row("url", i18n.tr("Request URL"), &ed.request_url, em, "https://example.com/api/upload", mono = true)
+
+				// Destination flags
+				ui.space(ui.SPACE_1)
+				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+				if ui.row(id = "###ue_dest_row") {
+					ui.next({width = ui.px(math.round(em * 9.5)), height = ui.px(math.round(em * 2)), text_pad = 0, font_size = math.round(em * 0.9)})
+					ui.label(fmt.temp("{}###lbl", i18n.tr("Type")))
+					ui.space(ui.SPACE_2)
+					is_upload := (.Image_Uploader in ed.destinations) || (.File_Uploader in ed.destinations)
+					is_short := .Url_Shortener in ed.destinations
+					is_share := .Url_Sharing_Service in ed.destinations
+					ui.next({font_size = math.round(em * 0.86)})
+					if ui.button("ue_d_up", i18n.tr("File host"), o = {face = is_upload ? .Toggled : .Raised, height = math.round(em * 1.9)}).clicked {
+						if is_upload { ed.destinations -= {.Image_Uploader, .File_Uploader} } else { ed.destinations += {.Image_Uploader, .File_Uploader} }
+					}
+					ui.space(ui.SPACE_1)
+					ui.next({font_size = math.round(em * 0.86)})
+					if ui.button("ue_d_short", i18n.tr("Shortener"), o = {face = is_short ? .Toggled : .Raised, height = math.round(em * 1.9)}).clicked {
+						if is_short { ed.destinations -= {.Url_Shortener} } else { ed.destinations += {.Url_Shortener} }
+					}
+					ui.space(ui.SPACE_1)
+					ui.next({font_size = math.round(em * 0.86)})
+					if ui.button("ue_d_share", i18n.tr("Sharer"), o = {face = is_share ? .Toggled : .Raised, height = math.round(em * 1.9)}).clicked {
+						if is_share { ed.destinations -= {.Url_Sharing_Service} } else { ed.destinations += {.Url_Sharing_Service} }
+					}
+				}
+
+				// HTTP method
+				ui.space(ui.SPACE_1)
+				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+				if ui.row(id = "###ue_method_row") {
+					ui.next({width = ui.px(math.round(em * 9.5)), height = ui.px(math.round(em * 2)), text_pad = 0, font_size = math.round(em * 0.9)})
+					ui.label(fmt.temp("{}###lbl", i18n.tr("Method")))
+					ui.space(ui.SPACE_2)
+					for meth, i in UPLOADER_METHODS {
+						if i > 0 { ui.space(ui.SPACE_1) }
+						ui.next({font_size = math.round(em * 0.84)})
+						if ui.button(fmt.temp("ue_m_{}", i), meth, o = {face = ed.method_index == i ? .Toggled : .Raised, height = math.round(em * 1.9)}).clicked {
+							ed.method_index = i
+						}
+					}
+				}
+
+				// Body encoding
+				ui.space(ui.SPACE_1)
+				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+				if ui.row(id = "###ue_body_row") {
+					ui.next({width = ui.px(math.round(em * 9.5)), height = ui.px(math.round(em * 2)), text_pad = 0, font_size = math.round(em * 0.9)})
+					ui.label(fmt.temp("{}###lbl", i18n.tr("Body")))
+					ui.space(ui.SPACE_2)
+					bodies := [?]Uploader_Body{.Multipart_Form_Data, .Binary, .Form_Url_Encoded, .Json, .None}
+					labels := [?]string{"Multipart", "Binary", "Form URL", "JSON", "None"}
+					for b, i in bodies {
+						if i > 0 { ui.space(ui.SPACE_1) }
+						ui.next({font_size = math.round(em * 0.84)})
+						if ui.button(fmt.temp("ue_b_{}", i), labels[i], o = {face = ed.body == b ? .Toggled : .Raised, height = math.round(em * 1.9)}).clicked {
+							ed.body = b
+						}
+					}
+				}
+
+				if ed.body == .Multipart_Form_Data {
+					editor_field_row("file_form", i18n.tr("File field"), &ed.file_form_name, em, "file", mono = true)
+				}
+				if ed.body == .Json || ed.body == .Xml {
+					editor_field_row("data", i18n.tr("Body data"), &ed.data_expr, em, `{"url": "{input}"}`, mono = true)
+				}
+
+				editor_field_row("url_expr", i18n.tr("Response URL"), &ed.url_expr, em, "{json:files[0].url}", mono = true)
+				editor_field_row("err_expr", i18n.tr("Error message"), &ed.error_expr, em, "{json:error}", mono = true)
+
+				editor_pairs_section("hdr", i18n.tr("HEADERS"), "authorization", i18n.tr("Value"), i18n.tr("Add header"), &ed.headers, em)
+				if ed.body == .Multipart_Form_Data || ed.body == .Form_Url_Encoded {
+					editor_pairs_section("arg", i18n.tr("ARGUMENTS"), i18n.tr("Name"), i18n.tr("Value"), i18n.tr("Add argument"), &ed.arguments, em)
+				}
+				editor_pairs_section("prm", i18n.tr("QUERY PARAMETERS"), i18n.tr("Name"), i18n.tr("Value"), i18n.tr("Add parameter"), &ed.parameters, em)
+
+				if ed.problem != "" {
+					ui.space(ui.SPACE_1)
+					if ui.tags("bad") {
+						ui.next({width = ui.fill(), font_size = math.round(em * 0.86), text_pad = 0})
+						ui.paragraph(fmt.temp("{}###ue_problem", ed.problem))
+					}
+				}
+
+				ui.space(ui.SPACE_2)
+				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+				if ui.row(id = "###ue_actions") {
+					if ui.button("ue_save", i18n.tr("Save uploader"), lucide.CHECK, o = {face = .Toggled, height = math.round(em * 2)}).clicked {
+						uploader_editor_submit(app, ed)
+					}
+					ui.space(ui.CONTROL_GAP)
+					if ui.button("ue_cancel", i18n.tr("Cancel"), o = {face = .Ghost, height = math.round(em * 2)}).clicked {
+						uploader_editor_close(ed)
+					}
+				}
+			}
+			ui.space(ui.SPACE_3)
+		}
+		ui.space(ui.SPACE_2)
+	}
+}
+
+@(private = "file")
+uploader_kind_badge :: proc(u: Uploader) -> string {
+	if uploader_fits(u, .Upload) { return "" }
+	if uploader_fits(u, .Shorten) { return i18n.tr("Shortener") }
+	if uploader_fits(u, .Share) { return i18n.tr("Sharer") }
+	return ""
+}
+
+@(private = "file")
+row_divider :: proc(id: string) {
+	ui.next({width = ui.fill(), height = ui.px(1), bg = ui.color("border"), flags = {.Draw_Background}})
+	if ui.row(id = id) {}
+}
+
+// The Upload settings page body: action bar, optional inline editor, and interactive uploaders table.
+upload_foot :: proc(app: ^App, em: f32) {
+	m := &app.history_window.settings_mode
+
+	ui.space(ui.SPACE_2)
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+	if ui.row(id = "###upload_buttons") {
+		ui.next({height = ui.px(math.round(em * 2)), radius = em * 0.4})
+		if ui.button("new_uploader", i18n.tr("New uploader…"), lucide.PLUS).clicked {
+			uploader_editor_open_new(&m.uploader_edit)
+		}
+		ui.space(ui.CONTROL_GAP)
+		if foot_button("import", i18n.tr("Import a .sxcu file…"), em, SETTINGS_ACTIONS[.Import_Uploader].id) { settings_action(app, .Import_Uploader) }
+		ui.space(ui.CONTROL_GAP)
+		if foot_button("uploaders", i18n.tr("Open the uploaders' folder"), em, SETTINGS_ACTIONS[.Open_Uploaders].id) { settings_action(app, .Open_Uploaders) }
+	}
+
+	for p, i in app.uploaders.problems {
+		if ui.tags("bad") {
+			ui.next({width = ui.fill(), font_size = math.round(em * 0.86), text_pad = 0})
+			ui.paragraph(fmt.temp("{}###up_problem_{}", p, i))
+		}
+	}
+	if app.uploaders.import_problem != "" {
+		if ui.tags("bad") {
+			ui.next({width = ui.fill(), font_size = math.round(em * 0.86), text_pad = 0})
+			ui.paragraph(fmt.temp("{}###import_problem", app.uploaders.import_problem))
+		}
+	}
+
+	if m.uploader_edit.open {
+		ui.space(ui.SPACE_2)
+		upload_editor_build(app, &m.uploader_edit, em)
+	}
+
+	ui.space(ui.SPACE_2)
+	active_name := app.settings.uploader != "" ? app.settings.uploader : BUILTIN_UPLOADER_NAME
+
+	if len(app.uploaders.list) == 0 {
+		foot_text(i18n.tr("No uploaders loaded yet."), em)
+		return
+	}
+
+	ui.next({
+		width = ui.fill(), height = ui.children_sum(), axis = .Y,
+		bg = ui.color("surface"), border = ui.color("border"),
+		flags = {.Draw_Background, .Draw_Border},
+		radius = em * 0.45,
+	})
+	if ui.column(id = "###uploaders_table") {
+		for u, i in app.uploaders.list {
+			if i > 0 { row_divider(fmt.temp("###up_div_{}", i)) }
+			is_host := uploader_fits(u, .Upload)
+			is_default := is_host && u.name == active_name
+			is_builtin := u.file == ""
+			asking_del := !is_builtin && m.confirm_delete != "" && m.confirm_delete == u.file
+
+			ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
+			if ui.column(id = fmt.temp("###up_row_wrap_{}", i)) {
+				ui.space(ui.SPACE_1)
+				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+				if ui.row(id = fmt.temp("###up_row_{}", i)) {
+					ui.space(ui.SPACE_2)
+					// Default selector or kind icon
+					if is_host {
+						tip := is_default ? i18n.tr("Default upload host") : i18n.tr("Use as default upload host")
+						if ui.button(
+							fmt.temp("up_use_{}", i),
+							icon = is_default ? lucide.CHECK : lucide.CIRCLE,
+							o = {
+								face = is_default ? .Toggled : .Ghost,
+								width = ui.px(math.round(em * 2)),
+								height = math.round(em * 2),
+								tip = tip,
+							},
+						).clicked && !is_default {
+							if config.set_from_string(&app.prefs, "upload.uploader", u.name, .User) == .None {
+								app_prefs_changed(app)
+							}
+						}
+					} else {
+						kind_icon := uploader_fits(u, .Shorten) ? lucide.LINK : lucide.SHARE_2
+						ui.next({
+							width = ui.px(math.round(em * 2)), height = ui.px(math.round(em * 2)),
+							font = app.history_window.icons, text_align = .Center, text_pad = 0,
+							fg = ui.color("weak text"),
+						})
+						ui.label(fmt.temp("{}###up_kind_ic_{}", kind_icon, i))
+					}
+
+					ui.space(ui.SPACE_2)
+
+					// Name, badges, and endpoint
+					ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
+					if ui.column(id = fmt.temp("###up_info_{}", i)) {
+						ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+						if ui.row(id = fmt.temp("###up_name_row_{}", i)) {
+							ui.next({width = ui.text_size(0), height = ui.px(math.round(em * 1.4)), text_pad = 0})
+							ui.label(fmt.temp("{}###up_name_{}", u.name, i))
+							if is_default {
+								ui.space(ui.SPACE_2)
+								ui.next({
+									width = ui.text_size(math.round(em * 0.6)), height = ui.px(math.round(em * 1.3)),
+									font_size = math.round(em * 0.76), text_align = .Center, text_pad = 0,
+									bg = ui.color("accent"), fg = ui.color("accent text"),
+									flags = {.Draw_Background}, radius = em * 0.3,
+								})
+								ui.label(fmt.temp("{}###up_def_{}", i18n.tr("Default"), i))
+							}
+							if is_builtin {
+								ui.space(ui.SPACE_1)
+								if ui.tags("weak") {
+									ui.next({
+										width = ui.text_size(math.round(em * 0.6)), height = ui.px(math.round(em * 1.3)),
+										font_size = math.round(em * 0.76), text_align = .Center, text_pad = 0,
+										border = ui.color("border"), flags = {.Draw_Border}, radius = em * 0.3,
+									})
+									ui.label(fmt.temp("{}###up_bi_{}", i18n.tr("Built-in"), i))
+								}
+							}
+							if kind := uploader_kind_badge(u); kind != "" {
+								ui.space(ui.SPACE_1)
+								if ui.tags("weak") {
+									ui.next({
+										width = ui.text_size(math.round(em * 0.6)), height = ui.px(math.round(em * 1.3)),
+										font_size = math.round(em * 0.76), text_align = .Center, text_pad = 0,
+										border = ui.color("border"), flags = {.Draw_Border}, radius = em * 0.3,
+									})
+									ui.label(fmt.temp("{}###up_kd_{}", kind, i))
+								}
+							}
+						}
+						if ui.tags("weak") {
+							ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.25)), font = ui.mono_font(), font_size = math.round(em * 0.82), text_pad = 0})
+							ui.label(fmt.temp("{} {}###up_url_{}", u.method, u.request_url, i))
+						}
+					}
+
+					ui.space(ui.SPACE_2)
+
+					// Per-row actions
+					if asking_del {
+						if ui.tags("bad") {
+							ui.next({font_size = math.round(em * 0.84)})
+							if ui.button(fmt.temp("up_del_ok_{}", i), i18n.tr("Delete"), lucide.TRASH_2, o = {face = .Raised, height = math.round(em * 1.9)}).clicked {
+								path := strings.clone(u.file, context.allocator) or_else ""
+								memory.free(m.confirm_delete, context.allocator)
+								m.confirm_delete = ""
+								if m.uploader_edit.open && m.uploader_edit.existing_file == path {
+									uploader_editor_close(&m.uploader_edit)
+								}
+								worker_send(&app.worker, Job_Delete_Uploader{file = path})
+							}
+						}
+						ui.space(ui.SPACE_1)
+						ui.next({font_size = math.round(em * 0.84)})
+						if ui.button(fmt.temp("up_del_no_{}", i), i18n.tr("Cancel"), o = {face = .Ghost, height = math.round(em * 1.9)}).clicked {
+							memory.free(m.confirm_delete, context.allocator)
+							m.confirm_delete = ""
+						}
+					} else if is_builtin {
+						if ui.button(
+							fmt.temp("up_dup_{}", i),
+							icon = lucide.COPY,
+							o = {face = .Ghost, width = ui.px(math.round(em * 2)), height = math.round(em * 2), tip = i18n.tr("Duplicate as custom uploader")},
+						).clicked {
+							uploader_editor_open_existing(&m.uploader_edit, u, duplicate = true)
+						}
+					} else {
+						if ui.button(
+							fmt.temp("up_edit_{}", i),
+							icon = lucide.PENCIL,
+							o = {face = .Ghost, width = ui.px(math.round(em * 2)), height = math.round(em * 2), tip = i18n.tr("Edit uploader")},
+						).clicked {
+							uploader_editor_open_existing(&m.uploader_edit, u, duplicate = false)
+						}
+						ui.space(ui.SPACE_1)
+						if ui.button(
+							fmt.temp("up_del_{}", i),
+							icon = lucide.TRASH_2,
+							o = {face = .Ghost, width = ui.px(math.round(em * 2)), height = math.round(em * 2), tip = i18n.tr("Delete uploader")},
+						).clicked {
+							memory.free(m.confirm_delete, context.allocator)
+							m.confirm_delete = strings.clone(u.file, context.allocator) or_else ""
+						}
+					}
+					ui.space(ui.SPACE_2)
+				}
+				ui.space(ui.SPACE_1)
+			}
+		}
+	}
+}

@@ -27,9 +27,11 @@ i18n :: #import "trame:i18n"
 
 // The settings' part of the main window.
 Settings_Mode :: struct {
-	open:   bool,
-	page:   prefs_page.Page,
-	copied: string,   // the command whose Copy was pressed last (its button says so); static text
+	open:           bool,
+	page:           prefs_page.Page,
+	copied:         string,          // the command whose Copy was pressed last (its button says so); static text
+	confirm_delete: string,          // custom uploader file path awaiting delete confirmation (owned)
+	uploader_edit:  Uploader_Editor, // inline .sxcu editor state
 }
 
 SETTINGS_PAGES := [16]prefs_page.Page_Info{
@@ -185,7 +187,11 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 }
 
 settings_mode_free :: proc(app: ^App) {
-	prefs_page.destroy(&app.history_window.settings_mode.page)
+	m := &app.history_window.settings_mode
+	prefs_page.destroy(&m.page)
+	memory.free(m.confirm_delete, context.allocator)
+	m.confirm_delete = ""
+	uploader_editor_destroy(&m.uploader_edit)
 }
 
 @(private = "file") TRAY_CLICK_CHOICE_VALUES := [8]string{"region", "screen", "window", "qr", "ocr", "record", "history", "settings"}
@@ -345,35 +351,11 @@ shortcuts_workflows :: proc(app: ^App, em: f32) {
 	}
 }
 
-@(private = "file")
-upload_foot :: proc(app: ^App, em: f32) {
-	ui.space(ui.SPACE_3)
-	foot_text(i18n.tr("Add a host: put its ShareX uploader (.sxcu) in the uploaders' folder, or import it. The list above shows them."), em)
-	for p in app.uploaders.problems {
-		if ui.tags("bad") {
-			ui.next({width = ui.fill(), font_size = math.round(em * 0.86), text_pad = 0})
-			ui.paragraph(fmt.temp("{}###up_problem", p))
-		}
-	}
-	if app.uploaders.import_problem != "" {
-		if ui.tags("bad") {
-			ui.next({width = ui.fill(), font_size = math.round(em * 0.86), text_pad = 0})
-			ui.paragraph(fmt.temp("{}###import_problem", app.uploaders.import_problem))
-		}
-	}
-	ui.space(ui.LINE_GAP)
-	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
-	if ui.row(id = "###upload_buttons") {
-		if foot_button("import", i18n.tr("Import a .sxcu file…"), em, SETTINGS_ACTIONS[.Import_Uploader].id) { settings_action(app, .Import_Uploader) }
-		ui.space(ui.CONTROL_GAP)
-		if foot_button("uploaders", i18n.tr("Open the uploaders' folder"), em, SETTINGS_ACTIONS[.Open_Uploaders].id) { settings_action(app, .Open_Uploaders) }
-	}
-}
+// (upload_foot lives in settings_uploaders.fm)
 
 @(private = "file")
 app_of :: proc(user: rawptr) -> ^App { return (^App)(user) }
 
-@(private = "file")
 foot_text :: proc(text: string, em: f32) {
 	if ui.tags("weak") {
 		ui.next({width = ui.fill(), font_size = math.round(em * 0.86), text_pad = 0})
@@ -390,7 +372,6 @@ labels_shown :: proc(out, english: []string) -> []string {
 
 // A button as wide as its words. `command`: the id of the command it runs, its act name stated (the palette's
 // Shift+Enter on that command comes to it).
-@(private = "file")
 foot_button :: proc(id, text: string, em: f32, command: string = "") -> bool {
 	ui.next({width = ui.text_size(em * 0.9), height = ui.px(math.round(em * 2)), radius = em * 0.4})
 	sig := ui.button(id, text)

@@ -355,3 +355,42 @@ uploader_shares_addresses :: proc(t: ^testing.T) {
 	u, _ = uploader_find([]Uploader{litterbox}, "", .Share)
 	testing.expect(t, u == nil, "no sharing service: none")
 }
+
+// Round-trip serialization of a Zipline-style .sxcu uploader and safety checks on uploader_delete.
+@(test)
+uploader_serialize_roundtrip_and_delete_guard :: proc(t: ^testing.T) {
+	zipline := `{
+  "Version": "17.0.0",
+  "Name": "Zipline - https://share.example - File",
+  "DestinationType": "ImageUploader, TextUploader, FileUploader",
+  "RequestMethod": "POST",
+  "RequestURL": "https://share.example/api/upload",
+  "Headers": {
+    "authorization": "tok.en.val"
+  },
+  "URL": "{json:files[0].url}",
+  "Body": "MultipartFormData",
+  "FileFormName": "file"
+}`
+	u, err := uploader_parse(transmute([]u8)zipline, "/tmp/z.sxcu", context.temp_allocator)
+	testing.expect_value(t, err, "")
+	out := uploader_serialize(u, context.temp_allocator)
+	u2, err2 := uploader_parse(transmute([]u8)out, "/tmp/z.sxcu", context.temp_allocator)
+	testing.expect_value(t, err2, "")
+	testing.expect_value(t, u2.name, u.name)
+	testing.expect_value(t, u2.method, "POST")
+	testing.expect_value(t, u2.request_url, "https://share.example/api/upload")
+	testing.expect_value(t, u2.body, Uploader_Body.Multipart_Form_Data)
+	testing.expect_value(t, u2.file_form_name, "file")
+	testing.expect_value(t, u2.url, "{json:files[0].url}")
+	testing.expect_value(t, len(u2.headers), 1)
+	testing.expect_value(t, u2.headers[0].name, "authorization")
+	testing.expect_value(t, u2.headers[0].value, "tok.en.val")
+
+	link, aerr := uploader_answer(u2, {status = 200, text = `{"files":[{"url":"https://share.example/u/abc.png"}]}`}, "shot.png")
+	testing.expect_value(t, aerr, "")
+	testing.expect_value(t, link, "https://share.example/u/abc.png")
+
+	testing.expect(t, uploader_delete("", context.temp_allocator) != "", "built-in uploader cannot be deleted")
+	testing.expect(t, uploader_delete("/etc/passwd", context.temp_allocator) != "", "outside path cannot be deleted")
+}

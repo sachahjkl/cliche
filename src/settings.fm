@@ -65,7 +65,7 @@ PREF_DEFS := [40]config.Def{
 	{name = "region.dim", title = i18n.later("Shade around the selection"), description = i18n.later("How dark the screen is outside what is chosen."), kind = .Float, default = {f = 0.45}, min = 0, max = 0.9, bounded = true, value_kind = .Fraction, tags = {"shade", "darken", "overlay", "opacity"}},
 
 	// Upload
-	{name = "upload.uploader", title = i18n.later("Default host"), description = i18n.later("Where a workflow's Upload step sends pictures when it names no host, and where the history uploads again: the built-in host (anonymous, files kept 72 hours), or one of the ShareX uploaders (.sxcu files) in the uploaders' folder."), kind = .String, default = {s = BUILTIN_UPLOADER_NAME}, tags = {"host", "sxcu", "sharex", "server", "share", "link", "url", "imgur"}},
+	{name = "upload.uploader", title = i18n.later("Default host"), description = i18n.later("Where a workflow's Upload step sends pictures when it names no host, and where the history uploads again: the built-in host (anonymous, files kept 72 hours), or one of the ShareX uploaders (.sxcu files) in the uploaders' folder."), kind = .String, default = {s = BUILTIN_UPLOADER_NAME}, hidden = true, tags = {"host", "sxcu", "sharex", "server", "share", "link", "url", "imgur"}},
 
 	// Save
 	{name = "save.folder", title = i18n.later("Default folder"), description = i18n.later("The folder of a workflow's Save step that names none, of the editor's Save, and of recordings. Empty: Pictures/Screenshots when it exists, else Pictures/cliche."), kind = .String, default = {s = ""}, tags = {"directory", "path", "where"}},

@@ -1335,6 +1335,114 @@ fr Prélever une couleur à l'écran : un clic la copie sous la forme #rrggbb, M
 en Measure on the frozen screen: a drag draws a line with its length in pixels and its angle (Shift: a multiple of 45°). Escape ends it; nothing is captured.
 fr Mesurer sur l'écran figé : un glisser trace une ligne avec sa longueur en pixels et son angle (Maj : un multiple de 45°). Échap y met fin ; rien n'est capturé.
 
+en Request URL must start with http:// or https://
+fr L'URL de requête doit commencer par http:// ou https://
+
+en File form name is required for MultipartFormData uploads
+fr Le champ de fichier est requis pour les envois MultipartFormData
+
+en Remove
+fr Retirer
+
+en Edit uploader
+fr Modifier l'hébergeur
+
+en New uploader
+fr Nouvel hébergeur
+
+en Close
+fr Fermer
+
+en e.g. Zipline
+fr ex. Zipline
+
+en Request URL
+fr URL de requête
+
+en Type
+fr Type
+
+en File host
+fr Hébergeur de fichiers
+
+en Shortener
+fr Raccourcisseur
+
+en Sharer
+fr Service de partage
+
+en Method
+fr Méthode
+
+en Body
+fr Corps
+
+en File field
+fr Champ fichier
+
+en Body data
+fr Données du corps
+
+en Response URL
+fr URL de réponse
+
+en Error message
+fr Message d'erreur
+
+en HEADERS
+fr EN-TÊTES
+
+en Value
+fr Valeur
+
+en Add header
+fr Ajouter un en-tête
+
+en ARGUMENTS
+fr ARGUMENTS
+
+en Add argument
+fr Ajouter un argument
+
+en QUERY PARAMETERS
+fr PARAMÈTRES D'URL
+
+en Add parameter
+fr Ajouter un paramètre
+
+en Save uploader
+fr Enregistrer
+
+en New uploader…
+fr Nouvel hébergeur…
+
+en Import a .sxcu file…
+fr Importer un fichier .sxcu…
+
+en Open the uploaders' folder
+fr Ouvrir le dossier des hébergeurs
+
+en No uploaders loaded yet.
+fr Aucun hébergeur chargé.
+
+en Default upload host
+fr Hébergeur par défaut
+
+en Use as default upload host
+fr Utiliser comme hébergeur par défaut
+
+en Default
+fr Par défaut
+
+en Built-in
+fr Intégré
+
+en Duplicate as custom uploader
+fr Dupliquer en hébergeur personnalisé
+
+en Delete uploader
+fr Supprimer l'hébergeur
+
 en General
 fr Général
 
@@ -1382,9 +1490,6 @@ fr Enregistrer
 
 en Choose the save folder…
 fr Choisir le dossier des captures…
-
-en Open the uploaders' folder
-fr Ouvrir le dossier des hébergeurs
 
 en Import a ShareX uploader…
 fr Importer un hébergeur ShareX…
@@ -1470,12 +1575,6 @@ fr aucun raccourci
 en Change…
 fr Modifier…
 
-en Add a host: put its ShareX uploader (.sxcu) in the uploaders' folder, or import it. The list above shows them.
-fr Ajouter un hébergeur : mettez son fichier ShareX (.sxcu) dans le dossier des hébergeurs, ou importez-le. La liste ci-dessus les montre.
-
-en Import a .sxcu file…
-fr Importer un fichier .sxcu…
-
 en Record a region as a video (again: start, then stop)
 fr Enregistrer une zone en vidéo (de nouveau : démarrer, puis arrêter)
 
@@ -1544,6 +1643,12 @@ fr le dossier des hébergeurs ne peut pas être créé
 
 en the file cannot be written in the uploaders' folder
 fr le fichier ne peut pas être écrit dans le dossier des hébergeurs
+
+en built-in uploaders cannot be deleted
+fr les hébergeurs intégrés ne peuvent pas être supprimés
+
+en the uploader file cannot be deleted
+fr le fichier de l'hébergeur ne peut pas être supprimé
 
 en {{{}}} reads the host's answer: it is only for the URLs read from it
 fr {{{}}} lit la réponse de l'hébergeur : il ne sert qu'aux URL lues dans celle-ci
@@ -2022,9 +2127,6 @@ fr Moins que
 en Equal to
 fr Égal à
 
-en Value
-fr Valeur
-
 en All screens
 fr Tous les écrans
 
@@ -2081,9 +2183,6 @@ fr Hébergeur
 
 en Shorten URL
 fr Raccourcir l'URL
-
-en Shortener
-fr Raccourcisseur
 
 en Share URL
 fr Partager l'URL
