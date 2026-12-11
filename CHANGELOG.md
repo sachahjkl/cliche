@@ -3,6 +3,11 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.36.0] - 2026-12-11 09:59
+
+### Fixed
+- **Faster editor Copy**: copying an unedited screenshot skips GPU readback, and clipboard PNG encoding runs on its own worker thread so it no longer waits behind history writes.
+
 ## [0.35.0] - 2026-12-07 06:14
 
 ### Changed
@@ -496,6 +501,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.36.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.36.0
 [0.35.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.35.0
 [0.34.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.34.0
 [0.33.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.33.0
