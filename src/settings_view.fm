@@ -42,7 +42,7 @@ SETTINGS_PAGES := [16]prefs_page.Page_Info{
 	{category = "region",     title = i18n.later("Region"),        icon = lucide.IMAGE},
 	{category = "record",     title = i18n.later("Recording"),     icon = lucide.FILM},
 	{category = "save",       title = i18n.later("Save"),          icon = lucide.SAVE},
-	{category = "upload",     title = i18n.later("Upload"),        icon = lucide.EXTERNAL_LINK},
+	{category = "upload",     title = i18n.later("Upload"),        icon = lucide.EXTERNAL_LINK, build = upload_page_build},
 	{category = "history",    title = i18n.later("History"),       icon = lucide.HISTORY},
 	// (the toolkit's standard groups: the same pages in every program, after cliche's own)
 	{category = "window",     title = i18n.later("Window"),        icon = lucide.APP_WINDOW},
@@ -116,12 +116,14 @@ settings_build :: proc(app: ^App, em: f32) {
 	m := &app.history_window.settings_mode
 	o := settings_options(app)
 	// (the back bar, then the window's palette at its right end, as in the history's toolbar: it lists the settings too)
-	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center, bg = ui.color("bar"), flags = {.Draw_Background}})
 	if ui.row(id = "###settings_bar") {
 		ui.next({width = ui.fill()})
 		if prefs_page.back_bar(&m.page, o, i18n.tr("Settings"), i18n.tr("Back to the history (Escape)"), em) { settings_leave(app) }
 		history_palette_button(app, em)
 	}
+	ui.next({width = ui.fill(), height = ui.px(1), bg = ui.color("border"), flags = {.Draw_Background}})
+	if ui.row(id = "###settings_bar_rule") {}
 	ui.next({width = ui.fill(), height = ui.fill()})
 	prefs_page.build(&m.page, &app.prefs, o)
 }
@@ -352,6 +354,10 @@ shortcuts_workflows :: proc(app: ^App, em: f32) {
 }
 
 // (upload_foot lives in settings_uploaders.fm)
+@(private = "file")
+upload_page_build :: proc(user: rawptr, em: f32) {
+	upload_foot((^App)(user), em)
+}
 
 @(private = "file")
 app_of :: proc(user: rawptr) -> ^App { return (^App)(user) }
