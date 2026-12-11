@@ -3,6 +3,14 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.37.0] - 2026-12-11 10:41
+
+### Changed
+- **Upload settings replaced with an editable uploaders table.** The Upload settings page now lists built-in and custom `.sxcu` uploaders in a table where you can choose the default host, create new uploaders, duplicate built-ins, edit custom `.sxcu` fields, and delete custom uploaders.
+
+### Fixed
+- **HTTPS uploads on Linux work with standard RSA and ECDSA certificates.** Updated Trame so Linux HTTPS requests use system OpenSSL (`libssl.so.3`) with OS CA verification, fixing uploads to Zipline and other public HTTPS hosts.
+
 ## [0.36.0] - 2026-12-11 09:59
 
 ### Fixed
@@ -501,6 +509,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.37.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.37.0
 [0.36.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.36.0
 [0.35.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.35.0
 [0.34.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.34.0
