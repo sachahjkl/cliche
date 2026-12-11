@@ -17,7 +17,7 @@
     # (trame docs/toolbox.md, "The flake's toolkit"). Real flake input so cliche reuses its cached
     # trame-native library and pinned Formula straight from cache.froment.software without running Cargo here.
     trame = {
-      url = "github:sachahjkl/trame/0f08893c2909a7f990199b8380d8d4c25491fd11";
+      url = "github:sachahjkl/trame/6b4ed42a0853ac9a3a59ca606f21f89c02851063";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -47,11 +47,10 @@
       fontconfig
       freetype
       dbus
-      # (opened at run time: recordings, the text read in a region, uploads)
+      # (opened at run time: recordings, the text read in a region)
       libva
       openh264
       tesseract
-      curl
     ];
 
     # APP_VERSION of src/main.fm
