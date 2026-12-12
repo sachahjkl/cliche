@@ -16,6 +16,10 @@ under, once per picture. ShareX's editor has the same split.
 
 ## Decisions
 
+- **Save stays a single click.** The arrow offers Save as without changing the next Save or opening a dialog on Ctrl+S.
+  Keep both halves in one wrapping control. While a file dialog is open, only Save as is unavailable.
+  Use the same commands as the palette and Ctrl+S / Ctrl+Shift+S.
+
 - **An accepted save belongs to the application.** An editor or pin can close while encoding continues.
   History offers cancellation for the oldest pending save. The worker and Cancel compete for the same
   transition before writing. If Cancel wins, even Save as leaves an existing file untouched.
@@ -33,7 +37,8 @@ under, once per picture. ShareX's editor has the same split.
   Crop, Cut out, Insert and Picture share a group. A single group of 18 buttons left Picture alone at 560 pixels.
   Let Trame measure each group at the current font size instead of choosing window breakpoints.
   The colour, fill and style controls follow these groups.
-  Under: the group "zoom", the group "picture" (undo, redo, copy, save, upload, pin), then the pinned group "end".
+  Under: group Undo, Redo and Copy after Zoom. Start a new group at Save so its wider button can wrap
+  with Upload and Pin without leaving Zoom alone. Cancel and Done stay pinned.
 - **A property stays in one piece.** Each property is one `toolbar_control`: the colours and their "another colour"
   disc, or a label and its slider, go to the next line together, never split. A group goes to the next line whole; a
   group wider than a line wraps its properties, each whole. Bold is a tool (`on` while the text is bold).

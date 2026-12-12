@@ -8,6 +8,40 @@ fmt :: #import "std:format"
 #import "trame:ui"
 
 @(test)
+editor_save_menu_keeps_direct_save :: proc(t: ^testing.T) {
+	ed := memory.new(Editor, context.allocator) or_else nil
+	defer memory.free(ed, context.allocator)
+	edit_model_init(&ed.model, {800, 600}, 1, nil, nil)
+	defer edit_model_destroy(&ed.model)
+	ed.has_picture = true
+	s := session.start(t, {size = {1180, 360}, no_renderer = true, user = ed, build = proc(s: ^session.Session) {
+		editor_actions_bar((^Editor)(s.user), ui.font_size())
+	}})
+	for width in ([4]int{1180, 560, 520, 420}) {
+		session.resize(s, {width, 360})
+		session.frames(s, 4)
+		save := session.get(s, "split_primary").rect
+		arrow := session.get(s, "split_arrow").rect
+		cancel := session.get(s, "cancel").rect
+		done := session.get(s, "done").rect
+		testing.expect(t, save.min.x >= 0 && save.max.x == arrow.min.x && save.min.y == arrow.min.y)
+		testing.expect(t, arrow.max.y <= cancel.min.y || arrow.max.x <= cancel.min.x)
+		testing.expect(t, cancel.min.y == done.min.y && done.max.x <= f32(width))
+	}
+	session.click(s, "split_arrow")
+	testing.expect(t, session.find_text(s, i18n.tr(EDITOR_ACTIONS[.Save_As].label)) != nil && !ed.exporting)
+	session.key(s, .Escape)
+	testing.expect(t, !ed.exporting && !ed.close_due)
+	ed.save_as = Editor_Save_As_Asking{serial = 1}
+	session.click(s, "split_arrow")
+	item := session.find_text(s, i18n.tr(EDITOR_ACTIONS[.Save_As].label))
+	testing.expect(t, item != nil && .Disabled in item.flags)
+	session.key(s, .Escape)
+	session.click(s, "split_primary")
+	testing.expect(t, ed.exporting && ed.export.purpose == .Save)
+}
+
+@(test)
 editor_wraps_picture_commands_together :: proc(t: ^testing.T) {
 	ed := memory.new(Editor, context.allocator) or_else nil
 	defer memory.free(ed, context.allocator)
