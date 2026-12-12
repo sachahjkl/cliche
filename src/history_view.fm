@@ -659,6 +659,7 @@ history_views_open :: proc(app: ^App) -> bool {
 @(private = "file")
 history_page :: proc(app: ^App, em: f32) {
 	history_toolbar(app, em)
+	saves_bar(&app.saves)
 	ui.hline(ui.fill())
 	crash_bar.bar(&app.crash_bar, {name = APP_TITLE, version = APP_VERSION, repository = "sachahjkl/cliche"})
 	ui.next({width = ui.fill(), height = ui.fill()})

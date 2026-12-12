@@ -127,7 +127,7 @@ editor_save_as_write :: proc(ed: ^Editor, shot: Shot) {
 	s, chosen := ed.save_as.(Editor_Save_As_Chosen)
 	ed.save_as = Editor_Save_As_Idle{}
 	if !chosen { shot_free(&shot); return }
-	worker_send(&ed.app.worker, Job_Save_As{editor = ed.id, shot = shot, path = s.path, format = s.format, quality = ed.app.settings.quality})
+	save_submit(ed.app, Job_Save_As{editor = ed.id, shot = shot, path = s.path, format = s.format, quality = ed.app.settings.quality})
 }
 
 // The picture goes, or its export failed: a path chosen is let go; a dialog open stays, its answer let go (serial).

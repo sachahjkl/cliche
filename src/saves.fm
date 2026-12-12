@@ -1,0 +1,102 @@
+#module cliche
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "trame:i18n"
+#import "trame:host"
+#import "trame:tasks"
+#import "trame:ui"
+
+Save_Phase :: enum { Encoding, Cancelled, Writing }
+Save_Control :: struct {
+	attempt: tasks.Attempt,
+	phase: Save_Phase,
+}
+Saves :: struct {
+	ops: tasks.Operations,
+	next: u64,
+	pending: collections.Map(u64, ^Save_Control),
+}
+
+// The application keeps controls alive until the worker replies or stops.
+save_begin :: proc(s: ^Saves) -> ^Save_Control {
+	ctx := context
+	ctx.allocator = os.heap_allocator()
+	context = ctx
+	s.next += 1
+	attempt, ok := tasks.operation_begin(&s.ops, s.next, {kind = "image.encode", cancel_id = "save.cancel"})
+	assert(ok)
+	ctrl := memory.new(Save_Control) or_else nil
+	ctrl^ = {attempt = attempt}
+	collections.set(&s.pending, attempt.id, ctrl)
+	return ctrl
+}
+
+save_cancel :: proc(s: ^Saves, attempt: tasks.Attempt) -> bool {
+	ctrl := collections.get(&s.pending, attempt.id) or_else nil
+	if ctrl == nil || ctrl.attempt != attempt { return false }
+	_, won := intrinsics.atomic_compare_exchange_strong(&ctrl.phase, .Encoding, .Cancelled)
+	return won && tasks.operation_cancel(&s.ops, attempt)
+}
+
+// Only the winner can cross the file boundary, including the overwrite path.
+save_commit :: proc(ctrl: ^Save_Control) -> bool {
+	if ctrl == nil { return true }
+	_, won := intrinsics.atomic_compare_exchange_strong(&ctrl.phase, .Encoding, .Writing)
+	return won
+}
+
+save_end :: proc(s: ^Saves, attempt: tasks.Attempt, result: Saved) -> bool {
+	ctrl := collections.get(&s.pending, attempt.id) or_else nil
+	if ctrl == nil || ctrl.attempt != attempt { return false }
+	phase := tasks.Operation_Phase.Succeeded
+	if result.error != .None || result.problem != "" { phase = .Failed }
+	if intrinsics.atomic_load(&ctrl.phase) == .Cancelled { phase = .Cancelled }
+	accepted := tasks.operation_finish(&s.ops, attempt, phase, result.path, result.problem)
+	collections.remove(&s.pending, attempt.id)
+	memory.free(ctrl, os.heap_allocator())
+	return accepted && phase != .Cancelled
+}
+
+saves_destroy :: proc(s: ^Saves) {
+	for e in s.pending.entries {
+		if e.state == .Occupied { memory.free(e.value, os.heap_allocator()) }
+	}
+	collections.destroy(&s.pending)
+	tasks.operations_destroy(&s.ops)
+}
+
+saves_bar :: proc(s: ^Saves) {
+	if s.ops.active.count == 0 { return }
+	op := s.ops.active.data[0]
+	ctrl := collections.get(&s.pending, op.attempt.id) or_else nil
+	if ctrl == nil { return }
+	phase := intrinsics.atomic_load(&ctrl.phase)
+	if phase == .Writing && !op.progress.committing {
+		_ = tasks.operation_progress(&s.ops, op.attempt, {committing = true})
+	}
+	ui.next({width = ui.fill(), height = ui.px(ui.font_size() * 2.2)})
+	if ui.row(.Center, id = "###save_progress") {
+		ui.next({width = ui.fill()})
+		ui.label(phase == .Cancelled ? i18n.tr("Cancelling…") : i18n.tr("Saving…"))
+		if phase == .Encoding && ui.button("save.cancel", i18n.tr("Cancel")).clicked {
+			_ = save_cancel(s, op.attempt)
+		}
+	}
+}
+
+save_submit :: proc(app: ^App, job: Job) {
+	ctrl := save_begin(&app.saves)
+	j := job
+	switch &v in j {
+	case Job_Save: v.control = ctrl
+	case Job_Save_As: v.control = ctrl
+	case: assert(false)
+	}
+	if !worker_send(&app.worker, j) {
+		_ = save_end(&app.saves, ctrl.attempt, {error = .Not_Saved})
+	}
+	if app.history_window.visible { host.host_settle(&app.history_window.host) }
+}

@@ -5,6 +5,7 @@
 // to the path chosen in the system's dialog, in the format chosen there (save_encode, every format of Save_Format).
 
 #import "base:target"
+#import "base:intrinsics"
 #import "std:math"
 #import "std:memory"
 #import "std:os"
@@ -27,9 +28,11 @@ Saved :: struct {
 // Runs the job and frees what it holds.
 save_shot :: proc(j: ^Job_Save) -> (out: Saved) {
 	defer job_free_save(j)
+	if j.control != nil && intrinsics.atomic_load(&j.control.phase) == .Cancelled { return }
 	file := png.encode(j.shot.rgba, j.shot.size.x, j.shot.size.y, .Small)
 	defer memory.free(file, context.allocator)
 	if file == nil { out.error = .Empty; return }
+	if !save_commit(j.control) { return }
 	pattern := j.pattern != "" ? j.pattern : DEFAULT_NAME_PATTERN
 	name := name_expand(pattern, stamp_now(), j.shot.source, context.temp_allocator)
 	out.path, out.error = save_file(file, j.folder, name)
@@ -109,9 +112,11 @@ file_extension :: proc(path: string) -> string {
 // An editor's Save as: the file chosen in the system's dialog, written whole (the dialog asked before replacing one).
 save_as_shot :: proc(j: ^Job_Save_As) -> (out: Saved) {
 	defer { shot_free(&j.shot); memory.free(j.path, context.allocator) }
+	if j.control != nil && intrinsics.atomic_load(&j.control.phase) == .Cancelled { return }
 	file, problem := save_encode(j.shot, j.format, j.quality)
 	defer memory.free(file, context.allocator)
 	if problem != "" { out.error = .Empty; out.problem = (strings.clone(problem, context.allocator) or_else ""); return }
+	if !save_commit(j.control) { return }
 	// (the person's file, often written over: it keeps its mode and owner, and a link to it stays a link)
 	if !write_file(j.path, file, fsx.DOCUMENT) { out.error = .Not_Saved; return }
 	out.path = (strings.clone(j.path, context.allocator) or_else "")

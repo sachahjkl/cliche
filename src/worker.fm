@@ -27,10 +27,10 @@ Job_Open      :: struct {}                                    // the capture ses
 // picture; `rect`: a Last_Region's rectangle (logical).
 Job_Grab      :: struct { source: Source, delay_ms: int, cursor: bool, rect: Rect }
 Job_Crop      :: struct { frame: capture.Frame, rect: Rect }   // `frame` stays the interface's: it is only read
-Job_Save      :: struct { editor: u64, shot: Shot, folder, pattern: string }   // an editor's Ctrl+S (Editor.id); owned by the job
+Job_Save      :: struct { editor: u64, shot: Shot, folder, pattern: string, control: ^Save_Control }
 Job_Copy_Encode :: struct { editor: u64, shot: Shot }         // an editor's Ctrl+C (Editor.id): its PNG for the clipboard, made here (owned)
 // An editor's Save as (Editor.id): the picture to `path` in `format` (quality, 0 to 1: JPEG and WebP); owned by the job.
-Job_Save_As   :: struct { editor: u64, shot: Shot, path: string, format: Save_Format, quality: f32 }
+Job_Save_As   :: struct { editor: u64, shot: Shot, path: string, format: Save_Format, quality: f32, control: ^Save_Control }
 // An editor's Upload (Editor.id): the picture to the host named `uploader` ("": the built-in one), the file's name from
 // `pattern`; owned by the job.
 Job_Upload    :: struct { editor: u64, shot: Shot, uploader, pattern: string }
@@ -69,7 +69,7 @@ Result_Shot :: struct { error: Flow_Error, shot: Shot }
 Result_Copy_Encoded :: struct { editor: u64, shot: Shot, png: []u8 }
 
 // An editor's Ctrl+S or Save as is written (`editor`: its Editor.id; save module's Saved, its strings owned).
-Result_Saved :: struct { editor: u64, using saved: Saved }
+Result_Saved :: struct { editor: u64, attempt: tasks.Attempt, using saved: Saved }
 
 // An editor's Upload is done (`editor`: its Editor.id): the address (owned, "" when it failed), why not (owned), the
 // picture's size and its source (the history's entry).
@@ -147,7 +147,7 @@ worker_stop :: proc(w: ^Worker) {
 	collections.destroy(&w.results)
 }
 
-worker_send :: proc(w: ^Worker, j: Job) {
+worker_send :: proc(w: ^Worker, j: Job) -> bool {
 	heap := os.heap_allocator()
 	it := (memory.new(Worker_Item, heap) or_else nil)
 	it^ = {w, j}
@@ -157,7 +157,9 @@ worker_send :: proc(w: ^Worker, j: Job) {
 	if !w.started || !tasks.add(pool, worker_item_run, it) {
 		job_free(&it.job)
 		memory.free(it, heap)
+		return false
 	}
+	return true
 }
 
 // The results since the last call, in order (temp allocator; what each holds is the caller's).
@@ -238,10 +240,10 @@ worker_do :: proc(w: ^Worker, j: Job) {
 		worker_post(w, Result_Shot{shot = shot_of_frame(&out, .Region)})
 	case Job_Save:
 		job := v
-		worker_post(w, Result_Saved{editor = v.editor, saved = save_shot(&job)})
+		worker_post(w, Result_Saved{editor = v.editor, attempt = v.control.attempt, saved = save_shot(&job)})
 	case Job_Save_As:
 		job := v
-		worker_post(w, Result_Saved{editor = v.editor, saved = save_as_shot(&job)})
+		worker_post(w, Result_Saved{editor = v.editor, attempt = v.control.attempt, saved = save_as_shot(&job)})
 	case Job_Upload:
 		job := v
 		worker_post(w, editor_upload_work(&job))

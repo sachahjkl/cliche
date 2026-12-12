@@ -16,6 +16,11 @@ under, once per picture. ShareX's editor has the same split.
 
 ## Decisions
 
+- **An accepted save belongs to the application.** An editor or pin can close while encoding continues.
+  History offers cancellation for the oldest pending save. The worker and Cancel compete for the same
+  transition before writing. If Cancel wins, even Save as leaves an existing file untouched.
+  If writing wins, do not report cancellation. Keep one result per attempt and announce it only once.
+
 - **Nothing is hidden.** A window too narrow for a bar wraps it onto more lines (the Wrap mode). The canvas takes what
   is left. A tool that the person cannot see is a tool that they do not have.
 - **Refused: a bar that folds into a "…" panel** (`ui.toolbar`'s old fold, cliche 0.3.0 to 0.5.0). The person had to

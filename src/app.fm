@@ -66,6 +66,7 @@ App :: struct {
 	tray:       ^platform.Tray,
 	server:     ^instance.Server,
 	worker:     Worker,
+	saves:      Saves,
 	inbox_lock: sync.Mutex,
 	inbox:      collections.Array(Inbox_Item),             // guarded by `inbox_lock`
 	wake_lock:  sync.Mutex,
@@ -226,6 +227,7 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	recorder_join(&app.recorder)   // (a recording running is stopped, its file closed)
 	workflows_save(app)   // (a change still waiting for the end of its gesture)
 	worker_stop(&app.worker)   // (before the desktop goes: a cut may be reading it)
+	saves_destroy(&app.saves)
 	workflows_stop(app)   // (after the worker: its jobs held the runs' pictures)
 	if !config.user_writer_stop(&app.prefs_writer, &app.prefs) { log.errorf("{} cannot be written", prefs_file()) }
 	if app.has_desktop { desktop_free(&app.desktop) }

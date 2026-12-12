@@ -596,6 +596,9 @@ editor_load_stop :: proc(ed: ^Editor) {
 // still said.
 editor_saved :: proc(app: ^App, r: Result_Saved) {
 	defer { memory.free(r.path, context.allocator); memory.free(r.problem, context.allocator) }
+	announce := save_end(&app.saves, r.attempt, r.saved)
+	if app.history_window.visible { host.host_settle(&app.history_window.host) }
+	if !announce { return }
 	window := editor_window(app, r.editor)
 	switch {
 	case r.problem != "":    app_announce(app, .Bad, i18n.tr("Not saved"), r.problem, window)
@@ -1477,7 +1480,7 @@ editor_export_poll :: proc(ed: ^Editor) {
 		// (its PNG is made on the worker: editor_copied puts it on the clipboard)
 		worker_send(&app.worker, Job_Copy_Encode{editor = ed.id, shot = shot})
 	case .Save:
-		worker_send(&app.worker, Job_Save{editor = ed.id, shot = shot, folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
+		save_submit(app, Job_Save{editor = ed.id, shot = shot, folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
 	case .Save_As:
 		editor_save_as_write(ed, shot)
 	case .Upload:

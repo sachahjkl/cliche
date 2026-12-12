@@ -451,7 +451,7 @@ pin_copy :: proc(p: ^Pin) {
 @(private = "file")
 pin_save :: proc(p: ^Pin) {
 	app := p.app
-	worker_send(&app.worker, Job_Save{shot = pin_shot_copy(p), folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
+	save_submit(app, Job_Save{shot = pin_shot_copy(p), folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
 }
 
 // A copy of the picture the worker owns (the pin keeps its own while it shows).

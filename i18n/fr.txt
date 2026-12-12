@@ -1137,6 +1137,9 @@ fr aucune image n'est arrivée
 en this build has no WebP encoder
 fr cette version n'a pas d'encodeur WebP
 
+en Cancelling…
+fr Annulation…
+
 en This desktop lets no program turn the wheel of another program's window. Capture a region instead.
 fr Ce bureau ne permet à aucun programme de tourner la molette dans la fenêtre d'un autre programme. Capturez plutôt une zone.
 

@@ -98,6 +98,8 @@ does each node's work.
   which also starts the runs (several may be in flight), reads the clipboard without waiting (`clipboard_request`, the
   order in `clipboard_next`), opens the files' dialog on a chore, and tells a run's end: a click on its notification
   opens its address, else its file.
+- **Image saves** (`src/saves.fm`): History shows the oldest pending image save, even after its editor closes.
+  Cancel stops the save before writing. Once writing begins, the save runs to completion.
 - **The editors** (`src/editor.fm`): each Annotate opens its picture at once in an editor of its own (`app.editors`),
   any number open together. An editor holds the run and node its picture is for (`Editor.ask`): its Done, its Cancel or
   its close ends that node, and that node only. Its id (`Editor.id`) goes with its Ctrl+C and Ctrl+S to the worker and
