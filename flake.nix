@@ -17,7 +17,7 @@
     # (trame docs/toolbox.md, "The flake's toolkit"). Real flake input so cliche reuses its cached
     # trame-native library and pinned Formula straight from cache.froment.software without running Cargo here.
     trame = {
-      url = "github:sachahjkl/trame/ab5ba538c6de31e7c39d605230f7b387fe26a8f3";
+      url = "github:sachahjkl/trame/5c5b1c1438747e921e10f68d337b49975fb5122d";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -47,7 +47,6 @@
       fontconfig
       freetype
       dbus
-      openssl
       # (opened at run time: recordings, the text read in a region)
       libva
       openh264
@@ -98,7 +97,7 @@
       buildPhase = ''
         runHook preBuild
         mkdir -p build
-        formula build --emit-obj \
+        formula build --emit obj \
           --collection trame=ext/trame/src \
           --collection vendor=ext/trame/vendor \
           tools/clichetool -o build/clichetool.o

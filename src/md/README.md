@@ -22,6 +22,8 @@ documentation (`README.md` at the root) and not the map of the code (`docs/archi
 
 ## File Index
 
+- [infrastructure/https.md](infrastructure/https.md): why HTTPS uploads depend on Trame's Formula version
+
 - [features/auto-capture.md](features/auto-capture.md): a capture every N seconds; a thread that posts the capture's
   command to the inbox, woken to stop
 - [features/debug-panel.md](features/debug-panel.md): cliche's state machines and the overlay's settings in the

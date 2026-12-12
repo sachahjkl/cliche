@@ -12,7 +12,7 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/
 Every step is a command of `tools/clichetool` (`help` lists them). Build `tools/clichetool` once:
 
     mkdir -p build
-    formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/clichetool -o build/clichetool.o
+    formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/clichetool -o build/clichetool.o
     cc -no-pie build/clichetool.o -lm -ldl -lpthread -o build/clichetool && rm -f build/clichetool.o
     ./build/clichetool <command>
 

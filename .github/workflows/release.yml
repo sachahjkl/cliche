@@ -37,7 +37,7 @@ jobs:
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/clichetool -o build/clichetool.o
+            formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/clichetool -o build/clichetool.o
             cc -no-pie build/clichetool.o -lm -ldl -lpthread -o build/clichetool
             rm -f build/clichetool.o
             ./build/clichetool check
@@ -70,7 +70,7 @@ jobs:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           mkdir -p build
-          formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/clichetool -o build/clichetool.o
+          formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/clichetool -o build/clichetool.o
           cc -no-pie build/clichetool.o -lm -ldl -lpthread -o build/clichetool
           rm -f build/clichetool.o
           ./build/clichetool build release
@@ -120,7 +120,7 @@ jobs:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          formula build --emit-obj --target windows --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/clichetool -o build/clichetool.obj
+          formula build --emit obj --target windows --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/clichetool -o build/clichetool.obj
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           lld-link build/clichetool.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/clichetool.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
