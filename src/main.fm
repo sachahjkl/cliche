@@ -14,7 +14,7 @@ instance :: #import "trame:instance"
 process :: #import "trame:process"
 setup :: #import "trame:setup"
 
-APP_VERSION :: "0.37.1"
+APP_VERSION :: "0.37.2"
 // What changed, version by version: the settings' What's new page (in the program, beside its site's changelog).
 CHANGELOG :: #load("../CHANGELOG.md", string)
 
