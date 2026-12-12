@@ -9,8 +9,8 @@ qr :: #import "trame:qr"
 // The text of the first QR code in the shot (owned). ok is false when none reads.
 qr_read :: proc(shot: Shot, allocator: Allocator = context.allocator) -> (text: string, ok: bool) {
 	d, err := qr.decode_rgba(shot.rgba, shot.size.x, shot.size.y, shot.size.x * 4)
-	if err != .None { return "", false }
 	defer qr.decoded_destroy(&d)
+	if err != .None { return "", false }
 	return qr_text(d.data, allocator), true
 }
 
