@@ -2113,7 +2113,9 @@ swatch_box :: proc(id: string, rgb: u32, name: string, chosen: bool, side: f32, 
 
 // Once, at the start: the editors' own view, the size dialog (an instance per editor: Editor.name).
 editor_views_register :: proc(app: ^App) {
-	ui.view_register(&app.views, EDITOR_SIZE_VIEW, editor_size_view, ui.View_Options{title = i18n.later("Resize the picture"), icon = lucide.SCALING, width_em = 24})
+	ui.view_register(&app.views, EDITOR_SIZE_VIEW, editor_size_view, ui.View_Options{title = i18n.later("Resize the picture"), icon = lucide.SCALING,
+		panel = {size_em = {24, 0}},
+		dialog = {width_em = 24}})
 }
 
 // Whether one of the editor's views is open, wherever the user put it: its palette, its sheet, the question before its

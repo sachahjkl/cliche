@@ -671,10 +671,9 @@ history_page :: proc(app: ^App, em: f32) {
 
 // Once, at the start: the history window's own view, the preview, a panel at the right of the grid or the list.
 history_views_register :: proc(app: ^App) {
-	ui.view_register(&app.views, PREVIEW_VIEW, history_preview_view, ui.View_Options{
-		title = i18n.later("Preview"), icon = lucide.EYE, home = .Panel, home_place = {space = HISTORY_SPACE, edge = .Right},
-		extent_em = HISTORY_PREVIEW_EM, width_em = HISTORY_PREVIEW_EM, min_width_em = HISTORY_PREVIEW_MIN_EM,
-	})
+	ui.view_register(&app.views, PREVIEW_VIEW, history_preview_view, ui.View_Options{title = i18n.later("Preview"), icon = lucide.EYE, home = .Panel,
+		panel = {place = {space = HISTORY_SPACE, edge = .Right}, extent_em = HISTORY_PREVIEW_EM, fold_below_em = HISTORY_PREVIEW_MIN_EM},
+		dialog = {width_em = HISTORY_PREVIEW_EM, min_width_em = HISTORY_PREVIEW_MIN_EM}})
 }
 
 // The palette's button at the right end of a mode's bar (the settings', the workflows'), as in the history's toolbar.
