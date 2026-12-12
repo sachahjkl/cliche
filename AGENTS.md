@@ -9,6 +9,9 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/
 
 ## Build and test
 
+Keep Trame read-only. Use `TRAME` to select its root. The default is `ext/trame`.
+Use the application’s `build/` directory for generated files and the Windows runtime.
+
 Every step is a command of `tools/clichetool` (`help` lists them). Build `tools/clichetool` once:
 
     mkdir -p build

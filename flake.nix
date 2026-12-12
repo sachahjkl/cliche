@@ -17,7 +17,7 @@
     # (trame docs/toolbox.md, "The flake's toolkit"). Real flake input so cliche reuses its cached
     # trame-native library and pinned Formula straight from cache.froment.software without running Cargo here.
     trame = {
-      url = "github:sachahjkl/trame/aac20473146f9768d0e71fe6bea434de27dff292";
+      url = "github:sachahjkl/trame/eabf98cdcf2fe934207477c1fc266f657babe780";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -80,26 +80,21 @@
           ])
           ./src/md;
       };
-      # (the toolkit from its input; TRAME_NATIVE_PREBUILT points trame build_native at trame's cached native lib)
-      postUnpack = ''
-        mkdir -p $sourceRoot/ext
-        cp -r ${trame} $sourceRoot/ext/trame
-        chmod -R u+w $sourceRoot/ext/trame
-      '';
+      TRAME = trame;
+      TRAME_NATIVE_PREBUILT = trameNative;
 
       nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems pkgs.makeWrapper];
       buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
       # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's (/run/opengl-driver)
       runtimeDependencies = runtime;
       NIX_ENFORCE_PURITY = 0;
-      TRAME_NATIVE_PREBUILT = trameNative;
 
       buildPhase = ''
         runHook preBuild
         mkdir -p build
         formula build --emit obj \
-          --collection trame=ext/trame/src \
-          --collection vendor=ext/trame/vendor \
+          --collection trame=$TRAME/src \
+          --collection vendor=$TRAME/vendor \
           tools/clichetool -o build/clichetool.o
         cc -no-pie build/clichetool.o -lm -ldl -lpthread -o build/clichetool
         rm -f build/clichetool.o
@@ -129,7 +124,7 @@
         # (the languages of the text read in a region; a TESSDATA_PREFIX of the user's wins)
         wrapProgram $out/bin/cliche --set-default TESSDATA_PREFIX ${pkgs.tesseract}/share/tessdata
         install -Dm644 -t $out/share/doc/cliche LICENSE README.md CHANGELOG.md THIRD-PARTY-NOTICES
-        install -Dm644 ext/trame/src/lucide/LICENSE.txt $out/share/doc/cliche/LUCIDE-LICENSE.txt
+        install -Dm644 $TRAME/src/lucide/LICENSE.txt $out/share/doc/cliche/LUCIDE-LICENSE.txt
         for size in 16 32 64 128 256; do
           install -Dm644 assets/logo_$size.png $out/share/icons/hicolor/''${size}x''${size}/apps/cliche.png
         done

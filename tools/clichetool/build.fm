@@ -29,27 +29,6 @@ build_options :: proc() -> toolbox.Build_Options {
 		tests = TEST_PACKAGES[:],
 		catalogues = I18N,
 		notices = true,
-		prepare = prepare_windows_warp,
-	}
-}
-
-// On Windows, places WARP 1.0.22 (Shader Model 6.9, fetched by build_native -> trame fetch_d3d12) beside the test and shots
-// executables in build/; DIST_FILES never ships it.
-@(private = "file")
-prepare_windows_warp :: proc(p: toolbox.Project) -> bool {
-	#if target.OS != .Windows {
-		_ = p
-		return true
-	} else {
-		src := fmt.temp("{}/build/d3d10warp.dll", toolbox.toolkit_dir(p))
-		if !os.exists(src) { return true }
-		_ = os.make_directory_all(toolbox.BUILD_DIR)
-		dst := fmt.temp("{}/d3d10warp.dll", toolbox.BUILD_DIR)
-		if err := os.copy_file(src, dst); err != .None && !os.exists(dst) {
-			fmt.eprintln("prepare: {} cannot be copied to {}: {}", src, dst, int(err))
-			return false
-		}
-		return true
 	}
 }
 
@@ -58,7 +37,6 @@ run_prepare :: proc(args: []string) -> cli.Exit {
 	if len(args) > 0 { fmt.eprintln("clichetool prepare"); return .Usage }
 	p := project()
 	if !toolbox.build_native(p, release = true) { return .Failed }
-	if !prepare_windows_warp(p) { return .Failed }
 	return .Done
 }
 
@@ -71,7 +49,6 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	default_windows := [5]string{"settings", "editor", "history", "workflows", "record"}
 	windows := len(args) > 1 ? args[1:] : default_windows[:]
 	if !toolbox.build_native(p) { return .Failed }
-	if !prepare_windows_warp(p) { return .Failed }
 	_ = os.make_directory_all(folder)
 	out := fmt.temp("build/cliche-shots{}", target.OS == .Windows ? ".exe" : "")
 	lucide := ""

@@ -7,6 +7,9 @@ documentation (`README.md` at the root) and not the map of the code (`docs/archi
 
 ## Overview
 
+- Nix reads Trame directly from the store. Trame writes native libraries and Windows runtime files to the application’s
+  `build/` directory. This keeps the toolkit read-only and lets Windows tests load WARP beside their executables.
+
 - One process lives in the notification area. One interface thread draws every window. A worker does the capture, the
   encoding, the disk and the network, and posts its results back.
 - A capture is one state machine (`src/flow.fm`). It ends when the picture goes to a run of its workflow.

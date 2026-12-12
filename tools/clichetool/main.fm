@@ -11,6 +11,7 @@
 
 #import "base:target"
 #import "std:collections"
+fmt :: #import "std:format"
 tk_changelog :: #import "trame:changelog"
 cli :: #import "trame:cli"
 release :: #import "trame:release"
@@ -28,22 +29,6 @@ cliche_update :: #import "../../src/update"
 // What a build on Linux needs: POSIX threads for std:threads.
 @(private = "file")
 LINUX_DEFINES := [1]string{"THREADS_PTHREAD=true"}
-
-// What goes beside the program in a release's archive: the file, and its name there.
-#if target.OS == .Windows {
-	DIST_FILES := [6][2]string{
-		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
-		{"ext/trame/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
-		{toolbox.NOTICES_FILE, toolbox.NOTICES_FILE},
-	}
-} else {
-	DIST_FILES := [5][2]string{
-		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
-		{toolbox.NOTICES_FILE, toolbox.NOTICES_FILE},
-	}
-}
 
 project :: proc() -> toolbox.Project {
 	return {
@@ -70,9 +55,19 @@ LICENCE_TOOL :: toolbox.Licence_Tool{
 
 main :: proc() {
 	p := project()
+	// Keep the licences with the same toolkit and runtime that built the executable.
+	files := collections.array_make([2]string, 6, context.temp_allocator)
+	collections.append_slice(&files, [][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{fmt.temp("{}/src/lucide/LICENSE.txt", toolbox.toolkit_dir(p)), "LUCIDE-LICENSE.txt"},
+		{toolbox.NOTICES_FILE, toolbox.NOTICES_FILE},
+	})
+	#if target.OS == .Windows {
+		collections.append(&files, [2]string{"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
+	}
 	// (update: the release has the program alone and its manifest, signed by $UPDATE_SIGNING_KEY: what installed copies
 	// update themselves from)
-	r := release.commands({project = p, dist = "build/dist", files = DIST_FILES[:], check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = cliche_update.PRODUCT})
+	r := release.commands({project = p, dist = "build/dist", files = collections.to_slice(&files), check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = cliche_update.PRODUCT})
 	l := toolbox.licence_commands(LICENCE_TOOL)
 	b := toolbox.build_commands(build_options())
 	cmds := collections.array_make(toolbox.Command, 16, context.temp_allocator)
