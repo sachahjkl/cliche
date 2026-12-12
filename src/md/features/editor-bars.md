@@ -28,9 +28,11 @@ under, once per picture. ShareX's editor has the same split.
   it. The toolkit's Fold mode is not used here for the same reason.
 - **Refused: bars built by hand** (`ui.flow` in a row, cliche's own separators and end buttons). The toolkit's tool bar
   does the same in both of its modes, and other programs use it: one bar, one look.
-- **The bar's parts.** Above: the group "tools" (each tool a `toolbar_tool` of its command, held down when it is the
-  tool in use; the Insert and Picture tools, which open their menus), then the groups "colours", "fill" and "style", a
-  line before each.
+- **Wrap related commands together.** Keep the tool order for the keyboard and the command palette.
+  Group selection and drawing, text and highlighting, redaction, magnification and numbering, then picture operations.
+  Crop, Cut out, Insert and Picture share a group. A single group of 18 buttons left Picture alone at 560 pixels.
+  Let Trame measure each group at the current font size instead of choosing window breakpoints.
+  The colour, fill and style controls follow these groups.
   Under: the group "zoom", the group "picture" (undo, redo, copy, save, upload, pin), then the pinned group "end".
 - **A property stays in one piece.** Each property is one `toolbar_control`: the colours and their "another colour"
   disc, or a label and its slider, go to the next line together, never split. A group goes to the next line whole; a

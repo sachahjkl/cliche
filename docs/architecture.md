@@ -139,7 +139,11 @@ workflows' add palette, a chooser).
 The history window and each editor draw cliche's own title bar (`src/title_bar.fm`, `src/md/features/title-bar.md`)
 unless `window.system_title` asks for the system's; the pins and the overlays have none.
 
-The editor's two bars are the toolkit's tool bar in its Wrap mode (`ui.toolbar`; `src/md/features/editor-bars.md`).
+The editor uses two wrapping toolbars. Above the picture, drawing, annotations, redaction and emphasis each form a group.
+Crop, Cut out, Insert and Picture move to the next line together. The colour and style controls follow.
+Resizing keeps the keyboard order and shortcuts. See [Editor bars](../src/md/features/editor-bars.md).
+
+Run `./build/clichetool shots build/review editor` to check the editor offscreen at 420, 520, 560, 640 and 1180 pixels.
 
 ## Shortcuts
 

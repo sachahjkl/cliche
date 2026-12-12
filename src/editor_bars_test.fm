@@ -1,0 +1,56 @@
+#module cliche
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:testing"
+#import "trame:i18n"
+#import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+editor_wraps_picture_commands_together :: proc(t: ^testing.T) {
+	ed := memory.new(Editor, context.allocator) or_else nil
+	defer memory.free(ed, context.allocator)
+	edit_model_init(&ed.model, {800, 600}, 1, nil, nil)
+	defer edit_model_destroy(&ed.model)
+	s := session.start(t, {size = {1180, 640}, no_renderer = true, user = ed, build = proc(s: ^session.Session) {
+		editor_tools_bar((^Editor)(s.user), ui.font_size())
+	}})
+	TOOL_COUNT :: int(Edit_Tool.Cut_Out) + 1
+	for width in ([6]int{1180, 640, 600, 560, 520, 420}) {
+		session.resize(s, {width, 640})
+		session.frames(s, 4)
+		insert := session.get(s, "insert")
+		picture := session.get(s, "picture")
+		testing.expect(t, insert.a11y != nil && insert.a11y.name == i18n.tr("Insert a picture, a pointer, an emoji"))
+		testing.expect(t, picture.a11y != nil && picture.a11y.name == i18n.tr("Turn, mirror, resize or trim the picture"))
+		previous: ^ui.Box
+		for i in 0 ..< TOOL_COUNT + 2 {
+			name := i == TOOL_COUNT ? "insert" : i == TOOL_COUNT + 1 ? "picture" : fmt.temp("tool{}", i)
+			if width == 560 {
+				session.key(s, .Tab)
+				testing.expectf(t, session.focused_name(s) == name, "Tab expected {}, got {}", name, session.focused_name(s))
+			}
+			b := session.get(s, name)
+			if i < TOOL_COUNT {
+				action := Editor_Action(int(Editor_Action.Tool_Select) + i)
+				testing.expectf(t, b.a11y != nil && b.a11y.name == i18n.tr(EDITOR_ACTIONS[action].label), "{}: accessible name", name)
+			}
+			r := b.rect
+			testing.expectf(t, r.min.x >= 0 && r.max.x <= f32(width) && r.max.x > r.min.x && r.max.y > r.min.y,
+				"{}: {} visible", width, name)
+			if previous != nil {
+				p := previous.rect
+				testing.expectf(t, r.min.y >= p.max.y || (r.min.y == p.min.y && r.min.x >= p.max.x),
+					"{}: {} follows {} without overlap", width, name, previous.name)
+			}
+			if i >= int(Edit_Tool.Crop) {
+				testing.expectf(t, r.min.y == picture.rect.min.y, "{}: {} must stay with Picture", width, name)
+			}
+			previous = b
+		}
+		swatch := session.get(s, "swatch0").rect
+		testing.expectf(t, swatch.min.y >= picture.rect.max.y || swatch.min.x >= picture.rect.max.x,
+			"{}: the colours must not overlap Picture", width)
+	}
+}

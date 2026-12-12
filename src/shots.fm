@@ -161,9 +161,13 @@ shots_editor :: proc(app: ^App, folder: string) -> bool {
 		thread.sleep(10 * time.Millisecond)
 	}
 	if !shots_write(app, &ed.host, folder, "editor") { return false }
-	// (a narrow window: the bars wrap onto more lines, nothing is hidden: src/md/features/editor-bars.md)
-	platform.set_size(ed.host.win, {560, 640})
-	return shots_write(app, &ed.host, folder, "editor-narrow")
+	// Include both sides of the width that used to leave Picture on a line of its own.
+	for width in ([4]int{420, 520, 560, 640}) {
+		platform.set_size(ed.host.win, {width, 640})
+		name := width == 560 ? "editor-narrow" : fmt.temp("editor-{}", width)
+		if !shots_write(app, &ed.host, folder, name) { return false }
+	}
+	return true
 }
 
 @(private = "file")

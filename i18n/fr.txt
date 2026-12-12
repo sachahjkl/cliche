@@ -391,6 +391,18 @@ fr Mise en ligne…
 en Reading the picture…
 fr Lecture de l'image…
 
+en Drawing
+fr Dessin
+
+en Annotations
+fr Annotations
+
+en Redaction
+fr Masquage
+
+en Emphasis
+fr Mise en évidence
+
 en Insert a picture, a pointer, an emoji
 fr Insérer une image, un pointeur, un émoji
 

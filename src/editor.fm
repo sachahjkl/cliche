@@ -1670,12 +1670,19 @@ editor_text_field :: proc(ed: ^Editor, em: f32) {
 // A tool's side in the bars, as the toolkit's tool bar makes its tools (ems): the controls are sized to it.
 @(private = "file") EDITOR_BAR_SIDE_EM :: 2.2
 
+@(private = "file")
+editor_tool_buttons :: proc(ed: ^Editor, tools: []Edit_Tool) {
+	for t in tools {
+		a := Editor_Action(int(Editor_Action.Tool_Select) + int(t))
+		if ui.toolbar_tool(fmt.temp("tool{}", int(t)), {command = EDITOR_ACTIONS[a], on = ed.model.tool == t}) { editor_action(ed, a) }
+	}
+}
+
 // The bar above the picture: what draws (src/md/features/editor-bars.md). The tools, the Insert and Picture menus, then
 // the properties of the tool or of the selection. The toolkit's tool bar in its Wrap mode: nothing folds away, a narrow
 // window wraps it onto more lines, each property whole.
-@(private = "file")
+@(private)
 editor_tools_bar :: proc(ed: ^Editor, em: f32) {
-	m := &ed.model
 	side := math.round(em * EDITOR_BAR_SIDE_EM)
 	// (as tall as its lines: the canvas takes what is left)
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
@@ -1683,11 +1690,20 @@ editor_tools_bar :: proc(ed: ^Editor, em: f32) {
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.fill()})
 		if ui.toolbar("editor_tools", {overflow = .Wrap, align = .Center}) {
-			if ui.toolbar_group("tools", {title = i18n.tr("Tools")}) {
-				for t in Edit_Tool {
-					a := Editor_Action(int(Editor_Action.Tool_Select) + int(t))
-					if ui.toolbar_tool(fmt.temp("tool{}", int(t)), {command = EDITOR_ACTIONS[a], on = m.tool == t}) { editor_action(ed, a) }
-				}
+			if ui.toolbar_group("tools", {title = i18n.tr("Drawing")}) {
+				editor_tool_buttons(ed, {.Select, .Rectangle, .Ellipse, .Arrow, .Line, .Pen})
+			}
+			if ui.toolbar_group("annotations", {title = i18n.tr("Annotations")}) {
+				editor_tool_buttons(ed, {.Text, .Balloon, .Highlighter})
+			}
+			if ui.toolbar_group("redaction", {title = i18n.tr("Redaction")}) {
+				editor_tool_buttons(ed, {.Pixelate, .Blur, .Eraser})
+			}
+			if ui.toolbar_group("emphasis", {title = i18n.tr("Emphasis")}) {
+				editor_tool_buttons(ed, {.Magnify, .Step})
+			}
+			if ui.toolbar_group("picture_tools", {title = i18n.tr("Picture")}) {
+				editor_tool_buttons(ed, {.Crop, .Cut_Out})
 				// (each opens its menu, built outside the bar: editor_menus)
 				ui.toolbar_tool("insert", {label = i18n.tr("Insert a picture, a pointer, an emoji"), icon = lucide.IMAGE_PLUS, menu = EDITOR_INSERT_MENU})
 				ui.toolbar_tool("picture", {label = i18n.tr("Turn, mirror, resize or trim the picture"), icon = lucide.IMAGE, menu = EDITOR_PICTURE_MENU})
