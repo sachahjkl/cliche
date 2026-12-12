@@ -3,6 +3,21 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.38.0] - 2026-12-12 23:13
+
+### Added
+- **Save as in the editor**: use the arrow beside Save to choose a file name, folder and format. Click Save to use the usual settings.
+- **Cancel a pending image save from History.** Closing the editor leaves the save running.
+Cancel before writing starts to keep the destination file unchanged.
+
+### Changed
+- **Read-only Trame builds.** Nix builds now use Trame directly from the store. Windows builds keep the Direct3D runtime in the application's `build/` directory.
+
+### Fixed
+- **Identify the save action in French.** The editor now shows “Enregistrer l’image” instead of the settings category “Fichiers”.
+- **Check licences in the development shell.** The shell includes Cargo and Rust for the native dependency check.
+- **Editor toolbar.** In narrow windows, Crop, Cut out, Insert and Picture now wrap together. Picture no longer occupies a line by itself.
+
 ## [0.37.2] - 2026-12-12 12:48
 
 ### Fixed
@@ -520,6 +535,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.38.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.0
 [0.37.2]: https://github.com/sachahjkl/cliche/releases/tag/v0.37.2
 [0.37.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.37.1
 [0.37.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.37.0
