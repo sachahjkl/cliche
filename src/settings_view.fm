@@ -116,7 +116,7 @@ settings_build :: proc(app: ^App, em: f32) {
 	m := &app.history_window.settings_mode
 	o := settings_options(app)
 	// (the back bar, then the window's palette at its right end, as in the history's toolbar: it lists the settings too)
-	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center, bg = ui.color("bar"), flags = {.Draw_Background}})
+	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center, bg = ui.color("bar background"), flags = {.Draw_Background}})
 	if ui.row(id = "###settings_bar") {
 		ui.next({width = ui.fill()})
 		if prefs_page.back_bar(&m.page, o, i18n.tr("Settings"), i18n.tr("Back to the history (Escape)"), em) { settings_leave(app) }

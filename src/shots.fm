@@ -105,6 +105,14 @@ shots_settings :: proc(app: ^App, folder: string) -> bool {
 	// (install_end: the vendor's mark is a texture of the window's renderer, freed before it goes, as in app_run)
 	defer { prefs_page.install_end(&app.install); history_window_free(app); app_host_close(app, &hw.host) }
 	settings_enter(app)
+	// Offscreen shots have no worker to populate the uploader list.
+	host, problem := uploader_parse(transmute([]u8)string(BUILTIN_UPLOADER), "")
+	if problem != "" { return false }
+	defer uploader_destroy(&host)
+	hosts := [1]Uploader{host}
+	previous := app.uploaders.list
+	app.uploaders.list = hosts[:]
+	defer { app.uploaders.list = previous }
 	page := &hw.settings_mode.page
 	failed := false
 	for pg in SETTINGS_PAGES {

@@ -272,7 +272,7 @@ editor_pairs_section :: proc(id, title, key_ph, val_ph, add_label: string, arr: 
 upload_editor_build :: proc(app: ^App, ed: ^Uploader_Editor, em: f32) {
 	ui.next({
 		width = ui.fill(), height = ui.children_sum(), axis = .Y,
-		bg = ui.color("surface"), border = ui.color("border"),
+		bg = ui.color("card background"), border = ui.color("border"),
 		flags = {.Draw_Background, .Draw_Border},
 		radius = em * 0.45,
 	})
@@ -457,7 +457,7 @@ upload_foot :: proc(app: ^App, em: f32) {
 
 	ui.next({
 		width = ui.fill(), height = ui.children_sum(), axis = .Y,
-		bg = ui.color("surface"), border = ui.color("border"),
+		bg = ui.color("card background"), border = ui.color("border"),
 		flags = {.Draw_Background, .Draw_Border},
 		radius = em * 0.45,
 	})
@@ -516,7 +516,7 @@ upload_foot :: proc(app: ^App, em: f32) {
 								ui.next({
 									width = ui.text_size(math.round(em * 0.6)), height = ui.px(math.round(em * 1.3)),
 									font_size = math.round(em * 0.76), text_align = .Center, text_pad = 0,
-									bg = ui.color("accent"), fg = ui.color("accent text"),
+									bg = ui.color("accent"), fg = ui.color("accent_text"),
 									flags = {.Draw_Background}, radius = em * 0.3,
 								})
 								ui.label(fmt.temp("{}###up_def_{}", i18n.tr("Default"), i))
