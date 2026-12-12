@@ -1733,7 +1733,7 @@ editor_actions_bar :: proc(ed: ^Editor, em: f32) {
 				}
 			}
 			if ui.toolbar_group("output", {title = i18n.tr("Picture")}) {
-				if ui.toolbar_control("save", {label = i18n.tr("Save")}) { editor_save_button(ed) }
+				if ui.toolbar_control("save", {label = i18n.tr(EDITOR_ACTIONS[.Save].label)}) { editor_save_button(ed) }
 				for a in ([2]Editor_Action{.Upload, .Pin}) {
 					if ui.toolbar_tool(fmt.temp("act{}", int(a)), {command = EDITOR_ACTIONS[a], disabled = !editor_action_enabled(ed, a)}) { editor_action(ed, a) }
 				}
@@ -1753,7 +1753,6 @@ editor_actions_bar :: proc(ed: ^Editor, em: f32) {
 @(private = "file")
 editor_save_button :: proc(ed: ^Editor) {
 	save := EDITOR_ACTIONS[.Save]
-	save.label = i18n.later("Save")
 	save_as := EDITOR_ACTIONS[.Save_As]
 	choices := [1]ui.Split_Choice{{command = save_as, state = {disabled = !editor_action_enabled(ed, .Save_As)}}}
 	event := ui.split_button("save_picture", save, save_as.label, choices[:], {primary_disabled = !editor_action_enabled(ed, .Save)})

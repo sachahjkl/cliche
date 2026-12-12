@@ -18,7 +18,7 @@ under, once per picture. ShareX's editor has the same split.
 
 - **Save stays a single click.** The arrow offers Save as without changing the next Save or opening a dialog on Ctrl+S.
   Keep both halves in one wrapping control. While a file dialog is open, only Save as is unavailable.
-  Use the same commands as the palette and Ctrl+S / Ctrl+Shift+S.
+  Use the palette's commands and labels. The shorter “Save” names a settings category in the translation catalogue.
 
 - **An accepted save belongs to the application.** An editor or pin can close while encoding continues.
   History offers cancellation for the oldest pending save. The worker and Cancel compete for the same
