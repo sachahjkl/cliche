@@ -23,6 +23,9 @@ documentation (`README.md` at the root) and not the map of the code (`docs/archi
 - What another program can use goes to the toolkit (`ext/trame`), generic. cliche keeps its own words and layout.
 - A new port of a node goes after the old ones. The links of a saved workflow name ports by their index.
 
+On a tag push, publication requires the master CI run for the same commit.
+Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
+
 ## File Index
 
 - [infrastructure/https.md](infrastructure/https.md): why HTTPS uploads depend on Trame's Formula version
