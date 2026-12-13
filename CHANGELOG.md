@@ -3,6 +3,11 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.38.1] - 2026-12-13 10:52
+
+### Changed
+- **Save the picture uses one button.** A divider separates the main action from the menu. Both parts share one rounded outline.
+
 ## [0.38.0] - 2026-12-12 23:13
 
 ### Added
@@ -535,6 +540,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.38.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.1
 [0.38.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.0
 [0.37.2]: https://github.com/sachahjkl/cliche/releases/tag/v0.37.2
 [0.37.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.37.1
