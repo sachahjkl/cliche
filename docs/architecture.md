@@ -142,6 +142,7 @@ unless `window.system_title` asks for the system's; the pins and the overlays ha
 The editor uses two wrapping toolbars. Above the picture, drawing, annotations, redaction and emphasis each form a group.
 Crop, Cut out, Insert and Picture move to the next line together. The colour and style controls follow.
 Resizing keeps the keyboard order and shortcuts. See [Editor bars](../src/md/features/editor-bars.md).
+The offscreen editor test moves the same window from 125% to 187.5% and back. It checks the space around Save and Done.
 
 Run `./build/clichetool shots build/review editor` to check the editor offscreen at 420, 520, 560, 640 and 1180 pixels.
 

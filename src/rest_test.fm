@@ -72,6 +72,25 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 	// 1. Open a picture, paste an image and attach a blurred copy; draw and snapshot before rest.
 	shot1 := Shot{rgba = make_test_rgba(96, 64, 180, 40, 30), size = {96, 64}, source = .Region, scale = 1}
 	if !testing.expect(t, editor_open_shot(ed, shot1), "editor opens shot") { return }
+	// With the editor's icons, a change of scale can remove the gap before the button label.
+	first_height: f32
+	for dpi in ([4]int{120, 180, 120, 96}) {
+		platform.set_offscreen_dpi(ed.host.win, dpi)
+		for _ in 0 ..< 4 { ed.host.settle = 1; host.host_frame(&ed.host) }
+		bar := ui.box_find(&ed.host.state, "actions_row")
+		if !testing.expect(t, bar != nil, "the editor action bar is present") { return }
+		for name in ([3]string{"done", "split_primary", "split_arrow"}) {
+			b := ui.box_find(&ed.host.state, name)
+			if !testing.expect(t, b != nil, "the editor action is present") { return }
+			space := 2 * ed.host.win.dpi_scale
+			testing.expectf(t, b.rect.min.y >= bar.rect.min.y + space && b.rect.max.y <= bar.rect.max.y - space,
+				"{} keeps its vertical padding at {} dpi", name, dpi)
+		}
+		if dpi == 120 {
+			if first_height == 0 { first_height = bar.size.y }
+			testing.expect_value(t, bar.size.y, first_height)
+		}
+	}
 	sticker := make_test_rgba(24, 24, 20, 190, 90)
 	defer memory.free(sticker, context.allocator)
 	editor_image_add(ed, sticker, {24, 24}, {48, 32})

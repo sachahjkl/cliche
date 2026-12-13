@@ -51,6 +51,10 @@ under, once per picture. ShareX's editor has the same split.
 
 ## Subtle points
 
+- The picture scale and the window scale are independent. Changing screens must give the same button
+  bounds as opening directly on the destination. Check this with the editor's fonts and icons: a change
+  in the gap between icon and label can change the order of anonymous boxes.
+
 - The colour popover anchors on the disc that opened it (`ed.color_anchor`, the disc's rect, built in its control).
   When the bar wraps, the disc moves, and the popover follows on the next frame.
 - The Insert, Picture and zoom buttons are tools with a `menu`: each opens its menu under itself and is lit while it is
