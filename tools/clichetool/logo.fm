@@ -29,15 +29,6 @@ RING_TOP      :: 0x8FA2FF
 RING_BOTTOM   :: 0x4C5BD4
 SHINE         :: 0xFFFFFF
 
-// A shape with its gradient from `y0` to `y1` and an edge inside its outline.
-@(private = "file")
-shape :: proc(c: ^paint.Canvas, p: paint.Path, y0, y1: f32, top, bottom, edge: u32) {
-	paint.fill(c, p, paint.linear({0, y0}, {0, y1}, paint.hex(top), paint.hex(bottom)))
-	paint.set_clip(c, p)   // (the edge inside the outline only: the silhouette keeps its size)
-	paint.stroke(c, p, {width = LOGO_EDGE * 2, join = .Round}, paint.solid(paint.hex(edge, 200)))
-	paint.reset_clip(c)
-}
-
 // The top left corner of a selection, as one outline: its outer corner at (x, y), its bars `t` thick and `a` long, their
 // ends round.
 @(private = "file")
@@ -77,7 +68,7 @@ logo_draw :: proc(pixels, size: int, _: rawptr) -> paint.Canvas {
 		defer paint.path_destroy(&l)
 		corner_path(&l, 20, 20, t, a)
 		paint.path_transform(&l, paint.rotate_at(paint.IDENTITY, f32(quarter) * 0.25, LOGO_UNITS / 2, LOGO_UNITS / 2))
-		shape(&c, l, 0, LOGO_UNITS, CORNER_TOP, CORNER_BOTTOM, CORNER_EDGE)
+		paint.fill_gradient_inside_edge(&c, l, 0, LOGO_UNITS, CORNER_TOP, CORNER_BOTTOM, CORNER_EDGE, LOGO_EDGE)
 	}
 
 	// the lens: a dark disc, its glass ring, its highlight
@@ -86,7 +77,7 @@ logo_draw :: proc(pixels, size: int, _: rawptr) -> paint.Canvas {
 	lens: paint.Path
 	defer paint.path_destroy(&lens)
 	paint.ellipse(&lens, mid - R, mid - R, 2 * R, 2 * R)
-	shape(&c, lens, mid - R, mid + R, LENS_TOP, LENS_BOTTOM, LENS_EDGE)
+	paint.fill_gradient_inside_edge(&c, lens, mid - R, mid + R, LENS_TOP, LENS_BOTTOM, LENS_EDGE, LOGO_EDGE)
 	if detail > 0 {
 		r := R * 0.62
 		glass: paint.Path
