@@ -41,17 +41,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1797108019,
-        "narHash": "sha256-43wjN1Dd1xtrkWiuiQYwS+LpDiO9VvBUyKeWVKQ+vIM=",
+        "lastModified": 1797279721,
+        "narHash": "sha256-4BwQPb68qhhYzestvHLWei9farMFbXdnDKG2RG4ECtY=",
         "owner": "sachahjkl",
         "repo": "formula",
-        "rev": "10e8d05548b9bf3c0946801c86633d0b1193c6a1",
+        "rev": "f4e5dee295fb9a45364d0a31b2c5a8b799255d68",
         "type": "github"
       },
       "original": {
         "owner": "sachahjkl",
         "repo": "formula",
-        "rev": "10e8d05548b9bf3c0946801c86633d0b1193c6a1",
+        "rev": "f4e5dee295fb9a45364d0a31b2c5a8b799255d68",
         "type": "github"
       }
     },
@@ -129,17 +129,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1797241637,
-        "narHash": "sha256-EiHA1jHS4cFgyZKhfu1aW/WvsAXDSwwoZXwRxXNcVYg=",
+        "lastModified": 1797280910,
+        "narHash": "sha256-JhP3usKZHWj3btDKxvUIwcxcJ0LNAAJq93kSLJ3fUqM=",
         "owner": "sachahjkl",
         "repo": "trame",
-        "rev": "4a50970aca4ad53d74ef0df81e97ccbe3f1726dd",
+        "rev": "54d710bb2b98c98bf00be2fda0def621d127718f",
         "type": "github"
       },
       "original": {
         "owner": "sachahjkl",
         "repo": "trame",
-        "rev": "4a50970aca4ad53d74ef0df81e97ccbe3f1726dd",
+        "rev": "54d710bb2b98c98bf00be2fda0def621d127718f",
         "type": "github"
       }
     }

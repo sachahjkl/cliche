@@ -345,8 +345,8 @@ upload_editor_build :: proc(app: ^App, ed: ^Uploader_Editor, em: f32) {
 					ui.next({width = ui.px(math.round(em * 9.5)), height = ui.px(math.round(em * 2)), text_pad = 0, font_size = math.round(em * 0.9)})
 					ui.label(fmt.temp("{}###lbl", i18n.tr("Body")))
 					ui.space(ui.SPACE_2)
-					bodies := [?]Uploader_Body{.Multipart_Form_Data, .Binary, .Form_Url_Encoded, .Json, .None}
-					labels := [?]string{"Multipart", "Binary", "Form URL", "JSON", "None"}
+					bodies := Uploader_Body.[.Multipart_Form_Data, .Binary, .Form_Url_Encoded, .Json, .None]
+					labels := string.["Multipart", "Binary", "Form URL", "JSON", "None"]
 					for b, i in bodies {
 						if i > 0 { ui.space(ui.SPACE_1) }
 						ui.next({font_size = math.round(em * 0.84)})
