@@ -26,6 +26,9 @@ documentation (`README.md` at the root) and not the map of the code (`docs/archi
 On a tag push, publication requires the master CI run for the same commit.
 Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
 
+The Pages deployment waits for the build job to finish. GitHub can omit a new archive from the list during the upload job.
+A separate deployment job can retry with the same archive.
+
 ## File Index
 
 - [infrastructure/https.md](infrastructure/https.md): why HTTPS uploads depend on Trame's Formula version
