@@ -12,11 +12,11 @@
 history_cancels_the_oldest_remaining_save :: proc(t: ^testing.T) {
 	saves: Saves
 	defer saves_destroy(&saves)
-	first := save_begin(&saves).attempt
+	first  := save_begin(&saves).attempt
 	second := save_begin(&saves).attempt
-	s := session.start(t, {size = {480, 120}, no_renderer = true, user = &saves, build = proc(s: ^session.Session) {
-		saves_bar((^Saves)(s.user))
-	}})
+	s := session.start(t, { size = { 480, 120 }, no_renderer = true, user = &saves, build = proc(s: ^session.Session) {
+				saves_bar((^Saves)(s.user))
+			}})
 	session.click(s, "save.cancel")
 	testing.expect_value(t, tasks.operation_find(&saves.ops, first.id).phase, tasks.Operation_Phase.Cancelling)
 	testing.expect_value(t, tasks.operation_find(&saves.ops, second.id).phase, tasks.Operation_Phase.Queued)
@@ -28,14 +28,14 @@ history_cancels_the_oldest_remaining_save :: proc(t: ^testing.T) {
 
 @(test)
 cancel_an_encode_after_the_editor_closes :: proc(t: ^testing.T) {
-	dir := testkit.temp_folder(t)
-	path := strings.concatenate([]string{dir, "/old.png"}, context.temp_allocator) or_else ""
-	testing.expect(t, os.write_entire_file(path, transmute([]u8)string("old")) == .None)
+	dir  := testkit.temp_folder(t)
+	path := strings.concatenate([]string {dir, "/old.png"}, context.temp_allocator) or_else ""
+	testing.expect(t, os.write_entire_file(path, transmute([]u8) string("old")) == .None)
 	s: Saves
 	defer saves_destroy(&s)
-	ctrl := save_begin(&s)
+	ctrl    := save_begin(&s)
 	attempt := ctrl.attempt
-	job := Job_Save_As{control = ctrl, editor = 12, format = .Png_Fast,
+	job := Job_Save_As {control = ctrl, editor = 12, format = .Png_Fast,
 		path = strings.clone(path) or_else "",
 		shot = {rgba = memory.make_slice(u8, 16, context.allocator) or_else nil, size = {2, 2}, scale = 1}}
 	testing.expect(t, save_cancel(&s, attempt))
@@ -52,7 +52,7 @@ cancel_an_encode_after_the_editor_closes :: proc(t: ^testing.T) {
 writing_wins_against_a_late_cancel :: proc(t: ^testing.T) {
 	s: Saves
 	defer saves_destroy(&s)
-	ctrl := save_begin(&s)
+	ctrl    := save_begin(&s)
 	attempt := ctrl.attempt
 	testing.expect(t, save_commit(ctrl))
 	testing.expect(t, !save_cancel(&s, attempt))

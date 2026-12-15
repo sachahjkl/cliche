@@ -9,7 +9,7 @@ update :: #import "trame:update"
 // The public half of cliche's update key: what `clichetool update keygen <file>` printed (base64url, 43 characters).
 UPDATE_PUBLIC_KEY :: "B7n6qXsLD5glvtTW75Lx4vQw4F4rZ3hbr4xnE6qBGA8"
 
-PRODUCT :: update.Product{
+PRODUCT :: update.Product {
 	name         = "cliche",
 	sign_context = "cliche-update-v1\n",
 	public_key   = UPDATE_PUBLIC_KEY,

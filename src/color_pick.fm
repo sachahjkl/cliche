@@ -12,14 +12,14 @@ capture :: #import "trame:capture"
 // The colour of the pixel at `p` (logical, on the desktop) in `f` (R, G, B, A: the session's order). False: `p` is
 // outside the picture.
 frame_pixel :: proc(f: capture.Frame, p: Point) -> (c: [4]u8, ok: bool) {
-	scale := f.scale > 0 ? f.scale : 1
-	x := i32(math.floor(f32(p.x - f.origin.x) * scale))
-	y := i32(math.floor(f32(p.y - f.origin.y) * scale))
+	scale := f.scale > 0 ?f.scale: 1
+	x     := i32(math.floor(f32(p.x - f.origin.x) * scale))
+	y     := i32(math.floor(f32(p.y - f.origin.y) * scale))
 	if x < 0 || y < 0 || x >= f.width || y >= f.height { return }
 	at := int(y) * int(f.stride) + int(x) * 4
 	if at + 4 > len(f.pixels) { return }
 	px := f.pixels[at:][:4]
-	if f.order == .BGRA { return {px[2], px[1], px[0], px[3]}, true }
+	if f.order == .BGRA { return { px[2], px[1], px[0], px[3] }, true }
 	return {px[0], px[1], px[2], px[3]}, true
 }
 

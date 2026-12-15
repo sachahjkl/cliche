@@ -24,10 +24,10 @@ a_line_is_measured :: proc(t: ^testing.T) {
 // Shift holds the line to the nearest multiple of 45°, its length kept.
 @(test)
 a_line_is_held_to_45_degrees :: proc(t: ^testing.T) {
-	testing.expect_value(t, ruler_snap({0, 0}, {10, 1}), Point{10, 0})
-	testing.expect_value(t, ruler_snap({0, 0}, {10, 9}), Point{10, 10})
-	testing.expect_value(t, ruler_snap({5, 5}, {6, 25}), Point{5, 25})
-	testing.expect_value(t, ruler_snap({3, 3}, {3, 3}), Point{3, 3})
+	testing.expect_value(t, ruler_snap({0, 0}, {10, 1}), Point {10, 0})
+	testing.expect_value(t, ruler_snap({0, 0}, {10, 9}), Point {10, 10})
+	testing.expect_value(t, ruler_snap({5, 5}, {6, 25}), Point {5, 25})
+	testing.expect_value(t, ruler_snap({3, 3}, {3, 3}), Point {3, 3})
 }
 
 // A press starts a line, the pointer drags its end, the release keeps it; a move after the release changes nothing; a
@@ -40,12 +40,12 @@ the_ruler_follows_a_drag :: proc(t: ^testing.T) {
 	ruler_press(&r, {5, 5})
 	testing.expect(t, r.has_line && r.dragging)
 	ruler_move(&r, {8, 9}, false)
-	testing.expect_value(t, r.to, Point{8, 9})
+	testing.expect_value(t, r.to, Point {8, 9})
 	ruler_release(&r, {20, 6}, straight = true)
 	testing.expect(t, r.has_line && !r.dragging)
-	testing.expect_value(t, r.to, Point{20, 5})
+	testing.expect_value(t, r.to, Point {20, 5})
 	ruler_move(&r, {50, 50}, false)
-	testing.expect_value(t, r.to, Point{20, 5})
+	testing.expect_value(t, r.to, Point {20, 5})
 	ruler_press(&r, {0, 0})
-	testing.expect(t, r.from == Point{0, 0} && r.to == Point{0, 0}, "a new press replaces the line")
+	testing.expect(t, r.from == Point {0, 0} && r.to == Point {0, 0}, "a new press replaces the line")
 }

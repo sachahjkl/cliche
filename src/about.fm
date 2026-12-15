@@ -12,8 +12,8 @@ prefs_page :: #import "trame:prefs_page"
 #import "trame:render"
 #import "trame:ui"
 
-ABOUT_WEBSITE_URL    :: "https://cliche.froment.software/"
-ABOUT_RELEASES_URL   :: "https://cliche.froment.software/changelog/"
+ABOUT_WEBSITE_URL :: "https://cliche.froment.software/"
+ABOUT_RELEASES_URL :: "https://cliche.froment.software/changelog/"
 ABOUT_REPOSITORY_URL :: "https://github.com/sachahjkl/cliche"
 
 // Shows the main window with the About modal open (tray menu).
@@ -33,19 +33,19 @@ about_whats_new :: proc(app: ^App) {
 @(private = "file")
 capture_backend_name :: proc(b: capture.Backend) -> string {
 	switch b {
-	case .None:               return "None"
+	case .None: return "None"
 	case .Wayland_Image_Copy: return "Wayland_Image_Copy"
 	case .Wayland_Screencopy: return "Wayland_Screencopy"
-	case .Portal:             return "Portal"
-	case .X11:                return "X11"
-	case .Windows:            return "Windows"
+	case .Portal: return "Portal"
+	case .X11: return "X11"
+	case .Windows: return "Windows"
 	}
 	return "None"
 }
 
 // Non-blocking diagnostics lines from state already held by App (no driver or system probes here).
 about_diagnostics :: proc(app: ^App, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.builder_make(0, allocator)
+	b    := strings.builder_make(0, allocator)
 	info := render.adapter_info(&app.shared.r)
 	if info.name != "" {
 		if info.api != "" {

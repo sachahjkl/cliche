@@ -35,49 +35,49 @@ SCROLL_ESCAPE_HOTKEY :: 0xBFFF
 // toolkits draw 12 to 17, with a margin.
 SCROLL_BAR_DEFAULT_PX :: 20
 // Added to the system's width: a program may draw its bar wider than the system's metric, or with a border beside it.
-SCROLL_BAR_MARGIN_PX  :: 4
+SCROLL_BAR_MARGIN_PX :: 4
 
 // Why a run ended.
 Scroll_End :: enum u8 {
-	Done,          // the page ended, the limit came, or a frame did not join: what was gathered is kept
-	Cancelled,     // Escape, the tray, the command again: nothing is kept
-	Failed,        // the capture failed (`error` says why): nothing is kept
-	Unavailable,   // the wheel cannot be turned here: nothing is kept
+	Done, // the page ended, the limit came, or a frame did not join: what was gathered is kept
+	Cancelled, // Escape, the tray, the command again: nothing is kept
+	Failed, // the capture failed (`error` says why): nothing is kept
+	Unavailable, // the wheel cannot be turned here: nothing is kept
 }
 
-Scroll_Idle      :: struct {}
-Scroll_Choosing  :: struct {}                                   // the region's overlay is open
-Scroll_Capturing :: struct {}                                   // the worker takes a frame, settles it, stitches it
-Scroll_Wheeling  :: struct {}                                   // the wheel turns (the interface thread)
-Scroll_Ending    :: struct { why: Scroll_End, error: Flow_Error }   // the worker ends the stitch
+Scroll_Idle :: struct {}
+Scroll_Choosing :: struct {} // the region's overlay is open
+Scroll_Capturing :: struct {} // the worker takes a frame, settles it, stitches it
+Scroll_Wheeling :: struct {} // the wheel turns (the interface thread)
+Scroll_Ending :: struct { why: Scroll_End, error: Flow_Error } // the worker ends the stitch
 
 Scroll_State :: union #no_nil { Scroll_Idle, Scroll_Choosing, Scroll_Capturing, Scroll_Wheeling, Scroll_Ending }
 
 Scroll_Run :: struct {
 	state:      Scroll_State,
-	notches:    int,    // the step now: capture.scroll_notches, halved once by a frame that does not join
-	max_frames: int,    // capture.scroll_screens
-	frames:     int,    // the frames that added rows
-	retried:    bool,   // the step was made smaller since the last frame added
+	notches:    int, // the step now: capture.scroll_notches, halved once by a frame that does not join
+	max_frames: int, // capture.scroll_screens
+	frames:     int, // the frames that added rows
+	retried:    bool, // the step was made smaller since the last frame added
 }
 
-Scroll_Start      :: struct { notches, max_frames: int, can_wheel: bool }   // can_wheel: send_wheel(w, 0)
-Scroll_Chosen     :: struct {}                                               // the rectangle is taken
-Scroll_Frame      :: struct { result: pic.Stitch_Result, error: Flow_Error }  // the worker added a frame (or failed)
-Scroll_Wheeled    :: struct { ok: bool }                                     // send_wheel's answer
-Scroll_Cancel     :: struct {}
-Scroll_Ended      :: struct {}                                               // the worker ended the stitch
+Scroll_Start :: struct { notches, max_frames: int, can_wheel: bool } // can_wheel: send_wheel(w, 0)
+Scroll_Chosen :: struct {} // the rectangle is taken
+Scroll_Frame :: struct { result: pic.Stitch_Result, error: Flow_Error } // the worker added a frame (or failed)
+Scroll_Wheeled :: struct { ok: bool } // send_wheel's answer
+Scroll_Cancel :: struct {}
+Scroll_Ended :: struct {} // the worker ended the stitch
 
 Scroll_Event :: union { Scroll_Start, Scroll_Chosen, Scroll_Frame, Scroll_Wheeled, Scroll_Cancel, Scroll_Ended }
 
 Scroll_Act_Kind :: enum u8 {
 	None,
-	Unavailable,   // say that the wheel cannot be turned here
-	Choose,        // open the region's overlay
-	Capture,       // a frame to the worker
-	Wheel,         // turn the wheel by `notches` (negative: back up)
-	Keep,          // the worker ends the stitch and hands the picture back
-	Drop,          // the worker ends the stitch and frees it
+	Unavailable, // say that the wheel cannot be turned here
+	Choose, // open the region's overlay
+	Capture, // a frame to the worker
+	Wheel, // turn the wheel by `notches` (negative: back up)
+	Keep, // the worker ends the stitch and hands the picture back
+	Drop, // the worker ends the stitch and frees it
 }
 
 Scroll_Act :: struct { kind: Scroll_Act_Kind, notches: int }
@@ -94,28 +94,28 @@ scroll_step :: proc(r: ^Scroll_Run, e: Scroll_Event) -> (act: Scroll_Act, ok: bo
 	case Scroll_Idle:
 		v, start := e.(Scroll_Start)
 		if !start { break }
-		if !v.can_wheel { return {kind = .Unavailable}, true }
-		r^ = {state = Scroll_Choosing{}, notches = max(v.notches, 1), max_frames = max(v.max_frames, 1)}
+		if !v.can_wheel { return { kind = .Unavailable }, true }
+		r^ = {state = Scroll_Choosing {}, notches = max(v.notches, 1), max_frames = max(v.max_frames, 1)}
 		return {kind = .Choose}, true
 	case Scroll_Choosing:
 		#partial switch _ in e {
 		case Scroll_Chosen:
-			r.state = Scroll_Capturing{}
+			r.state = Scroll_Capturing {}
 			return {kind = .Capture}, true
 		case Scroll_Cancel:
-			r.state = Scroll_Idle{}
+			r.state = Scroll_Idle {}
 			return {}, true
 		}
 	case Scroll_Capturing:
 		#partial switch v in e {
-		case Scroll_Frame:  return scroll_frame(r, v), true
+		case Scroll_Frame: return scroll_frame(r, v), true
 		case Scroll_Cancel: return scroll_ending(r, .Cancelled), true
 		}
 	case Scroll_Wheeling:
 		#partial switch v in e {
 		case Scroll_Wheeled:
 			if v.ok {
-				r.state = Scroll_Capturing{}
+				r.state = Scroll_Capturing {}
 				return {kind = .Capture}, true
 			}
 			// (refused before a second screen: the page never scrolled, so this is no scrolling capture)
@@ -125,7 +125,7 @@ scroll_step :: proc(r: ^Scroll_Run, e: Scroll_Event) -> (act: Scroll_Act, ok: bo
 		}
 	case Scroll_Ending:
 		if _, ended := e.(Scroll_Ended); ended {
-			r.state = Scroll_Idle{}
+			r.state = Scroll_Idle {}
 			return {}, true
 		}
 	}
@@ -141,10 +141,10 @@ scroll_frame :: proc(r: ^Scroll_Run, f: Scroll_Frame) -> Scroll_Act {
 		r.frames += 1
 		r.retried = false
 		if r.frames >= r.max_frames { return scroll_ending(r, .Done) }
-		r.state = Scroll_Wheeling{}
+		r.state = Scroll_Wheeling {}
 		return {kind = .Wheel, notches = r.notches}
 	case .Full:
-		r.frames += 1   // (its rows up to the bound are in)
+		r.frames += 1 // (its rows up to the bound are in)
 		return scroll_ending(r, .Done)
 	case .Same:
 		return scroll_ending(r, .Done)
@@ -157,9 +157,9 @@ scroll_frame :: proc(r: ^Scroll_Run, f: Scroll_Frame) -> Scroll_Act {
 		// The step moved more than a screen. Back up by the difference: the page then stands a smaller step after the
 		// last frame added, and the stitcher, which kept nothing of the refused frame, joins the next one to it.
 		smaller := max(r.notches / 2, 1)
-		back := smaller - r.notches
+		back    := smaller - r.notches
 		r.notches, r.retried = smaller, true
-		r.state = Scroll_Wheeling{}
+		r.state = Scroll_Wheeling {}
 		return {kind = .Wheel, notches = back}
 	}
 	return scroll_ending(r, .Done)
@@ -167,8 +167,8 @@ scroll_frame :: proc(r: ^Scroll_Run, f: Scroll_Frame) -> Scroll_Act {
 
 @(private = "file")
 scroll_ending :: proc(r: ^Scroll_Run, why: Scroll_End, error: Flow_Error = Flow_Error.None) -> Scroll_Act {
-	r.state = Scroll_Ending{why, error}
-	return {kind = why == .Done ? .Keep : .Drop}
+	r.state = Scroll_Ending {why, error}
+	return {kind = why == .Done ? .Keep: .Drop}
 }
 
 // One frame of the rectangle (owned by the caller), or why not.
@@ -179,9 +179,10 @@ Scroll_Grab :: proc(user: rawptr) -> (shot: Shot, error: Flow_Error)
 // capture is taken: a page that never moved gives a frame equal to `last`, which the stitcher reads as its end.
 scroll_settle :: proc(last: []u8, first: bool, bound: time.Duration, grab: Scroll_Grab, user: rawptr) -> (shot: Shot, error: Flow_Error) {
 	deadline := time.monotonic_advance(time.monotonic_now(), bound)
-	moved := first
+	moved    := first
 	newest: Shot
 	have := false
+
 	for {
 		c, err := grab(user)
 		if err != .None {
@@ -208,16 +209,16 @@ scroll_settle :: proc(last: []u8, first: bool, bound: time.Duration, grab: Scrol
 // here on the worker: scroll_bar_auto_px may ask the system).
 Job_Scroll_Frame :: struct { rect: Rect, settle_ms: int, bar_px: int }
 // The run's end: the stitched picture handed back (`keep`), or freed.
-Job_Scroll_End   :: struct { keep: bool }
+Job_Scroll_End :: struct { keep: bool }
 
 Result_Scroll_Frame :: struct { result: pic.Stitch_Result, moved: int, error: Flow_Error }
-Result_Scroll_Done  :: struct { shot: Shot, has_shot: bool }   // (shot owned)
+Result_Scroll_Done :: struct { shot: Shot, has_shot: bool } // (shot owned)
 
 // The worker's stitch of the run (the worker's thread only).
 Scroll_Stitch :: struct {
 	active:   bool,
 	stitcher: pic.Stitcher,
-	last:     []u8,   // the last frame taken: the next settle waits for the page to differ from it
+	last:     []u8, // the last frame taken: the next settle waits for the page to differ from it
 	scale:    f32,
 }
 
@@ -225,7 +226,7 @@ Scroll_Stitch :: struct {
 // half covered by the scroll bar still changes with its thumb).
 scroll_ignore_columns :: proc(logical: int, scale: f32) -> int {
 	if logical <= 0 { return 0 }
-	s := scale > 0 ? scale : 1
+	s := scale > 0 ?scale: 1
 	return int(math.ceiling(f32(logical) * s))
 }
 
@@ -235,7 +236,7 @@ scroll_frame_work :: proc(st: ^Scroll_Stitch, s: ^capture.Session, job: Job_Scro
 	first := !st.active
 	if first { thread.sleep(time.Duration(SCROLL_OVERLAY_GONE_MS) * time.Millisecond) }
 	Grab :: struct { s: ^capture.Session, rect: Rect }
-	g := Grab{s, job.rect}
+	g := Grab {s, job.rect}
 	grab :: proc(user: rawptr) -> (shot: Shot, error: Flow_Error) {
 		g := (^Grab)(user)
 		r := grab_rect(g.s, g.rect)
@@ -243,11 +244,11 @@ scroll_frame_work :: proc(st: ^Scroll_Stitch, s: ^capture.Session, job: Job_Scro
 	}
 	capture.set_cursor(s, false)
 	shot, err := scroll_settle(st.last, first, time.Duration(job.settle_ms) * time.Millisecond, grab, &g)
-	if err != .None { return {error = err} }
+	if err != .None { return { error = err } }
 	if first {
-		bar := job.bar_px > 0 ? job.bar_px : scroll_bar_auto_px()
+		bar        := job.bar_px > 0 ?job.bar_px: scroll_bar_auto_px()
 		st.stitcher = pic.stitch_begin({ignore_right = scroll_ignore_columns(bar, shot.scale)})
-		st.active = true
+		st.active   = true
 	}
 	moved, result := pic.stitch_add(&st.stitcher, {pixels = shot.rgba, width = shot.size.x, height = shot.size.y})
 	memory.free(st.last, context.allocator)
@@ -259,8 +260,8 @@ scroll_frame_work :: proc(st: ^Scroll_Stitch, s: ^capture.Session, job: Job_Scro
 scroll_end_work :: proc(st: ^Scroll_Stitch, keep: bool) -> Result_Scroll_Done {
 	defer scroll_stitch_free(st)
 	if !st.active { return {} }
-	img, ok := pic.stitch_end(&st.stitcher)
-	st.active = false   // (stitch_end freed the stitch: the deferred free must not end it again)
+	img, ok  := pic.stitch_end(&st.stitcher)
+	st.active = false // (stitch_end freed the stitch: the deferred free must not end it again)
 	if !ok { return {} }
 	if !keep {
 		pic.destroy(&img)
@@ -293,15 +294,15 @@ app_scroll_toggle :: proc(app: ^App) {
 	// (0 notches turns nothing: the answer says whether the wheel can be turned here)
 	can := platform.send_wheel(app.anchor, 0)
 	app.scroll_wheel_known, app.scroll_wheel_ok = true, can
-	s := &app.settings
-	act, _ := scroll_step(&app.scroll, Scroll_Start{notches = s.scroll_notches, max_frames = s.scroll_screens, can_wheel = can})
+	s      := &app.settings
+	act, _ := scroll_step(&app.scroll, Scroll_Start {notches = s.scroll_notches, max_frames = s.scroll_screens, can_wheel = can})
 	if act.kind == .Unavailable {
 		app_announce(app, .Bad, i18n.tr("No scrolling capture"), i18n.tr(SCROLL_UNAVAILABLE_TEXT))
 		return
 	}
-	if !app_capture_start(app, .Region, {trigger = .Region}, .Scroll) {
+	if !app_capture_start(app, .Region, { trigger = .Region }, .Scroll) {
 		// (another capture is being taken: refused, as a second press is)
-		scroll_step(&app.scroll, Scroll_Cancel{})
+		scroll_step(&app.scroll, Scroll_Cancel {})
 	}
 }
 
@@ -311,45 +312,46 @@ app_scroll_cancel :: proc(app: ^App) {
 		app_region_cancelled(app)
 		return
 	}
-	if act, ok := scroll_step(&app.scroll, Scroll_Cancel{}); ok { app_scroll_act(app, act) }
+	if act, ok := scroll_step(&app.scroll, Scroll_Cancel {}); ok { app_scroll_act(app, act) }
 }
 
 // The rectangle chosen on the overlay (hidden already): the pointer goes over it, Escape is taken, the first frame.
 app_scroll_chosen :: proc(app: ^App, r: Rect) {
 	app.scroll_rect = r
-	placed := pointer_place({r.x + r.w / 2, r.y + r.h / 2})
+	placed         := pointer_place({r.x + r.w / 2, r.y + r.h / 2})
 	app.scroll_escape = platform.hotkey_register(app.anchor, SCROLL_ESCAPE_HOTKEY, {key = .Escape})
 	if !placed {
 		// (the toolkit moves no pointer, and cliche can only on Windows: the person holds it there)
-		stop := app.scroll_escape ? i18n.tr("Escape or Cliche's icon stops it.") : i18n.tr("Cliche's icon stops it.")
+		stop := app.scroll_escape ?i18n.tr("Escape or Cliche's icon stops it."): i18n.tr("Cliche's icon stops it.")
 		app_announce(app, .Info, i18n.tr("Keep the pointer over the page"), stop)
 	}
-	if act, ok := scroll_step(&app.scroll, Scroll_Chosen{}); ok { app_scroll_act(app, act) }
+	if act, ok := scroll_step(&app.scroll, Scroll_Chosen {}); ok { app_scroll_act(app, act) }
 }
 
 // The region's choice ended with no rectangle (cancelled, or the desktop could not be read).
 app_scroll_unchosen :: proc(app: ^App) {
-	scroll_step(&app.scroll, Scroll_Cancel{})
+	scroll_step(&app.scroll, Scroll_Cancel {})
 }
 
 // Does what a transition asked. A wheel turned is answered at once: its answer is the next event.
 app_scroll_act :: proc(app: ^App, act: Scroll_Act) {
 	act := act
+
 	for {
 		switch act.kind {
 		case .None, .Unavailable, .Choose:
 			return
 		case .Capture:
-			worker_send(&app.worker, Job_Scroll_Frame{rect = app.scroll_rect, settle_ms = app.settings.scroll_settle_ms, bar_px = app.settings.scroll_bar_px})
+			worker_send(&app.worker, Job_Scroll_Frame {rect = app.scroll_rect, settle_ms = app.settings.scroll_settle_ms, bar_px = app.settings.scroll_bar_px})
 			return
 		case .Wheel:
 			ok := platform.send_wheel(app.anchor, act.notches)
-			next, stepped := scroll_step(&app.scroll, Scroll_Wheeled{ok})
+			next, stepped := scroll_step(&app.scroll, Scroll_Wheeled {ok})
 			if !stepped { return }
 			act = next
 		case .Keep, .Drop:
 			app_scroll_escape_release(app)
-			worker_send(&app.worker, Job_Scroll_End{keep = act.kind == .Keep})
+			worker_send(&app.worker, Job_Scroll_End {keep = act.kind == .Keep})
 			return
 		}
 	}
@@ -363,7 +365,7 @@ app_scroll_escape_release :: proc(app: ^App) {
 
 // A frame from the worker.
 app_scroll_frame :: proc(app: ^App, r: Result_Scroll_Frame) {
-	if act, ok := scroll_step(&app.scroll, Scroll_Frame{r.result, r.error}); ok { app_scroll_act(app, act) }
+	if act, ok := scroll_step(&app.scroll, Scroll_Frame { r.result, r.error }); ok { app_scroll_act(app, act) }
 }
 
 // The worker ended the stitch: the picture to the region's workflow, or what went wrong said.
@@ -374,14 +376,14 @@ app_scroll_done :: proc(app: ^App, r: Result_Scroll_Done) {
 		shot_free(&r.shot)
 		return
 	}
-	scroll_step(&app.scroll, Scroll_Ended{})
+	scroll_step(&app.scroll, Scroll_Ended {})
 	switch ending.why {
 	case .Done:
 		if !r.has_shot {
 			app_announce(app, .Bad, i18n.tr("No scrolling capture"), i18n.tr(FLOW_ERROR_TEXT[.Empty]))
 			return
 		}
-		if !workflow_capture(app, {trigger = .Region}, r.shot) {
+		if !workflow_capture(app, { trigger = .Region }, r.shot) {
 			app_announce(app, .Bad, i18n.tr("No scrolling capture"), i18n.tr(FLOW_ERROR_TEXT[.No_Workflow]))
 		}
 		return

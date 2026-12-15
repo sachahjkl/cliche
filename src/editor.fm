@@ -63,11 +63,11 @@ prefs_page :: #import "trame:prefs_page"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
 
-EDITOR_SIZE :: [2]int{1180, 780}
+EDITOR_SIZE :: [2]int {1180, 780}
 EDITOR_DOUBLE_CLICK_MS :: 450
 EDITOR_DOUBLE_CLICK_PX :: 5
-EDITOR_HANDLE_SIDE :: 8     // a handle's side, logical pixels
-EDITOR_CROP_DIM :: 0.55     // how dark the picture is outside the crop
+EDITOR_HANDLE_SIDE :: 8 // a handle's side, logical pixels
+EDITOR_CROP_DIM :: 0.55 // how dark the picture is outside the crop
 
 // The actions of the bar, the keys, the palette and the sheet. The tools come first, in Edit_Tool's order. Nudge is
 // last: the sheet lists it, the palette does not (the arrow keys are its own).
@@ -84,89 +84,89 @@ Editor_Action :: enum u8 {
 }
 
 // The place among the others each order's action gives the selection.
-EDITOR_ORDERS := [4]struct { action: Editor_Action, order: Edit_Order }{
+EDITOR_ORDERS := [4]struct { action: Editor_Action, order: Edit_Order } {
 	{.Bring_To_Front, .Front}, {.Bring_Forward, .Forward}, {.Send_Backward, .Backward}, {.Send_To_Back, .Back},
 }
 
 // (the ids, as the history's: "copy", "pin", "upload", "select_all", "shortcuts" and "close" are one command with the
 // history's, and "undo" and "redo" with the workflows': a key the person sets for one acts in both)
-EDITOR_ACTIONS := [Editor_Action]ui.Command{
-	.Tool_Select      = {id = "tool_select", label = i18n.later("Select and move"), group = i18n.later("Tools"), keys = {{.V, {}}}, icon = lucide.MOUSE_POINTER_2, tags = {"pointer", "move", "resize"}},
-	.Tool_Rectangle   = {id = "tool_rectangle", label = i18n.later("Rectangle"), group = i18n.later("Tools"), keys = {{.R, {}}}, icon = lucide.SQUARE, tags = {"box", "square", "frame"}},
-	.Tool_Ellipse     = {id = "tool_ellipse", label = i18n.later("Ellipse"), group = i18n.later("Tools"), keys = {{.E, {}}}, icon = lucide.CIRCLE, tags = {"circle", "oval", "round"}},
-	.Tool_Arrow       = {id = "tool_arrow", label = i18n.later("Arrow"), group = i18n.later("Tools"), keys = {{.A, {}}}, icon = lucide.ARROW_UP_RIGHT, tags = {"point", "show"}},
-	.Tool_Line        = {id = "tool_line", label = i18n.later("Line"), group = i18n.later("Tools"), keys = {{.L, {}}}, icon = lucide.SLASH, tags = {"straight", "rule"}},
-	.Tool_Pen         = {id = "tool_pen", label = i18n.later("Pen"), group = i18n.later("Tools"), keys = {{.P, {}}}, icon = lucide.PENCIL, tags = {"freehand", "draw", "brush", "freehand arrow"}},
-	.Tool_Text        = {id = "tool_text", label = i18n.later("Text"), group = i18n.later("Tools"), keys = {{.T, {}}}, icon = lucide.TYPE, tags = {"label", "write", "words"}},
-	.Tool_Balloon     = {id = "tool_balloon", label = i18n.later("Speech balloon"), group = i18n.later("Tools"), keys = {{.Q, {}}}, icon = lucide.MESSAGE_SQUARE_TEXT, tags = {"bubble", "callout", "comment", "say", "quote"}},
+EDITOR_ACTIONS := [Editor_Action]ui.Command {
+	.Tool_Select = {id = "tool_select", label = i18n.later("Select and move"), group = i18n.later("Tools"), keys = {{.V, {}}}, icon = lucide.MOUSE_POINTER_2, tags = {"pointer", "move", "resize"}},
+	.Tool_Rectangle = {id = "tool_rectangle", label = i18n.later("Rectangle"), group = i18n.later("Tools"), keys = {{.R, {}}}, icon = lucide.SQUARE, tags = {"box", "square", "frame"}},
+	.Tool_Ellipse = {id = "tool_ellipse", label = i18n.later("Ellipse"), group = i18n.later("Tools"), keys = {{.E, {}}}, icon = lucide.CIRCLE, tags = {"circle", "oval", "round"}},
+	.Tool_Arrow = {id = "tool_arrow", label = i18n.later("Arrow"), group = i18n.later("Tools"), keys = {{.A, {}}}, icon = lucide.ARROW_UP_RIGHT, tags = {"point", "show"}},
+	.Tool_Line = {id = "tool_line", label = i18n.later("Line"), group = i18n.later("Tools"), keys = {{.L, {}}}, icon = lucide.SLASH, tags = {"straight", "rule"}},
+	.Tool_Pen = {id = "tool_pen", label = i18n.later("Pen"), group = i18n.later("Tools"), keys = {{.P, {}}}, icon = lucide.PENCIL, tags = {"freehand", "draw", "brush", "freehand arrow"}},
+	.Tool_Text = {id = "tool_text", label = i18n.later("Text"), group = i18n.later("Tools"), keys = {{.T, {}}}, icon = lucide.TYPE, tags = {"label", "write", "words"}},
+	.Tool_Balloon = {id = "tool_balloon", label = i18n.later("Speech balloon"), group = i18n.later("Tools"), keys = {{.Q, {}}}, icon = lucide.MESSAGE_SQUARE_TEXT, tags = {"bubble", "callout", "comment", "say", "quote"}},
 	.Tool_Highlighter = {id = "tool_highlighter", label = i18n.later("Highlighter"), group = i18n.later("Tools"), keys = {{.H, {}}}, icon = lucide.HIGHLIGHTER, tags = {"marker", "yellow", "emphasis"}},
-	.Tool_Pixelate    = {id = "tool_pixelate", label = i18n.later("Pixelate"), group = i18n.later("Tools"), keys = {{.B, {}}}, icon = lucide.LAYOUT_GRID, tags = {"hide", "censor", "mosaic", "redact"}},
-	.Tool_Blur        = {id = "tool_blur", label = i18n.later("Blur"), group = i18n.later("Tools"), keys = {{.G, {}}}, icon = lucide.DROPLETS, tags = {"hide", "censor", "gaussian", "soft", "redact"}},
-	.Tool_Eraser      = {id = "tool_eraser", label = i18n.later("Smart eraser"), group = i18n.later("Tools"), keys = {{.X, {}}}, icon = lucide.ERASER, tags = {"hide", "remove", "fill", "background", "redact"}},
-	.Tool_Magnify     = {id = "tool_magnify", label = i18n.later("Magnifier"), group = i18n.later("Tools"), keys = {{.M, {}}}, icon = lucide.SEARCH, tags = {"zoom", "loupe", "enlarge", "detail"}},
-	.Tool_Step        = {id = "tool_step", label = i18n.later("Step number"), group = i18n.later("Tools"), keys = {{.N, {}}}, icon = lucide.LIST_ORDERED, tags = {"counter", "badge", "numbered"}},
-	.Tool_Crop        = {id = "tool_crop", label = i18n.later("Crop"), group = i18n.later("Tools"), keys = {{.C, {}}}, icon = lucide.CROP, tags = {"cut", "trim"}},
-	.Tool_Cut_Out     = {id = "tool_cut_out", label = i18n.later("Cut out a band"), group = i18n.later("Tools"), keys = {{.K, {}}}, icon = lucide.SCISSORS, tags = {"remove", "strip", "join", "rows", "columns"}},
-	.Undo             = {id = "undo", label = i18n.later("Undo"), group = i18n.later("Edit"), keys = {{.Z, {.Ctrl}}}, icon = lucide.UNDO_2, tags = {"back", "revert"}},
-	.Redo             = {id = "redo", label = i18n.later("Redo"), group = i18n.later("Edit"), keys = {{.Z, {.Ctrl, .Shift}}, {.Y, {.Ctrl}}}, icon = lucide.REDO_2, tags = {"again", "forward"}},
-	.Paste            = {id = "paste", label = i18n.later("Paste a picture or a text"), group = i18n.later("Edit"), keys = {{.V, {.Ctrl}}, {.Insert, {.Shift}}}, icon = lucide.CLIPBOARD_PASTE, tags = {"clipboard", "image", "insert"}},
-	.Select_All       = {id = "select_all", label = i18n.later("Select every annotation"), group = i18n.later("Edit"), keys = {{.A, {.Ctrl}}}, icon = lucide.BOX_SELECT, tags = {"all", "everything", "pick"}},
-	.Delete           = {id = "delete", label = i18n.later("Delete the selection"), group = i18n.later("Edit"), keys = {{.Delete, {}}, {.Backspace, {}}}, icon = lucide.TRASH_2, tags = {"remove", "erase"}},
-	.Delete_All       = {id = "delete_all", label = i18n.later("Delete every annotation"), group = i18n.later("Edit"), keys = {{.Delete, {.Ctrl, .Shift}}}, icon = lucide.BRUSH_CLEANING, tags = {"clear", "remove", "all", "erase"}},
-	.Duplicate        = {id = "duplicate", label = i18n.later("Duplicate the selection"), group = i18n.later("Edit"), keys = {{.D, {.Ctrl}}}, icon = lucide.COPY, tags = {"clone", "copy"}},
-	.Bring_To_Front   = {id = "bring_to_front", label = i18n.later("Bring to front"), group = i18n.later("Edit"), keys = {{.Home, {}}}, icon = lucide.BRING_TO_FRONT, tags = {"order", "top", "raise", "above"}},
-	.Bring_Forward    = {id = "bring_forward", label = i18n.later("Bring forward"), group = i18n.later("Edit"), keys = {{.Page_Up, {}}}, icon = lucide.ARROW_UP, tags = {"order", "raise", "up"}},
-	.Send_Backward    = {id = "send_backward", label = i18n.later("Send backward"), group = i18n.later("Edit"), keys = {{.Page_Down, {}}}, icon = lucide.ARROW_DOWN, tags = {"order", "lower", "down"}},
-	.Send_To_Back     = {id = "send_to_back", label = i18n.later("Send to back"), group = i18n.later("Edit"), keys = {{.End, {}}}, icon = lucide.SEND_TO_BACK, tags = {"order", "bottom", "lower", "below"}},
-	.Remove_Crop      = {id = "remove_crop", label = i18n.later("Remove the crop"), group = i18n.later("Edit"), icon = lucide.CROP, tags = {"uncrop", "whole", "reset"}},
-	.Insert_File      = {id = "insert_file", label = i18n.later("Insert a picture from a file…"), group = i18n.later("Insert"), keys = {{.I, {.Ctrl}}}, icon = lucide.IMAGE_PLUS, tags = {"image", "open", "add", "logo"}},
-	.Insert_Last      = {id = "insert_last", label = i18n.later("Insert the last screenshot"), group = i18n.later("Insert"), keys = {{.I, {.Ctrl, .Shift}}}, icon = lucide.HISTORY, tags = {"image", "screen", "capture", "history", "add"}},
-	.Insert_Cursor    = {id = "insert_cursor", label = i18n.later("Insert a mouse pointer"), group = i18n.later("Insert"), icon = lucide.MOUSE_POINTER, tags = {"cursor", "arrow", "click", "add"}},
-	.Rotate_Right     = {id = "rotate_right", label = i18n.later("Turn the picture right"), group = i18n.later("Picture"), keys = {{.R, {.Ctrl}}}, icon = lucide.ROTATE_CW, tags = {"rotate", "clockwise", "90"}},
-	.Rotate_Left      = {id = "rotate_left", label = i18n.later("Turn the picture left"), group = i18n.later("Picture"), keys = {{.R, {.Ctrl, .Shift}}}, icon = lucide.ROTATE_CCW, tags = {"rotate", "counterclockwise", "90"}},
-	.Rotate_Half      = {id = "rotate_half", label = i18n.later("Turn the picture upside down"), group = i18n.later("Picture"), icon = lucide.REFRESH_CW, tags = {"rotate", "180", "half"}},
-	.Flip_Across      = {id = "flip_across", label = i18n.later("Mirror the picture left to right"), group = i18n.later("Picture"), icon = lucide.FLIP_HORIZONTAL, tags = {"flip", "horizontal", "mirror"}},
-	.Flip_Down        = {id = "flip_down", label = i18n.later("Mirror the picture top to bottom"), group = i18n.later("Picture"), icon = lucide.FLIP_VERTICAL, tags = {"flip", "vertical", "mirror"}},
-	.Resize           = {id = "resize", label = i18n.later("Resize the picture…"), group = i18n.later("Picture"), keys = {{.R, {.Ctrl, .Alt}}}, icon = lucide.SCALING, tags = {"scale", "size", "smaller", "larger", "width", "height"}},
-	.Canvas           = {id = "canvas", label = i18n.later("Add margins to the picture…"), group = i18n.later("Picture"), keys = {{.M, {.Ctrl, .Alt}}}, icon = lucide.FRAME, tags = {"canvas", "pad", "border", "space", "expand"}},
-	.Auto_Crop        = {id = "auto_crop", label = i18n.later("Trim the picture's plain edges"), group = i18n.later("Picture"), keys = {{.X, {.Ctrl, .Shift}}}, icon = lucide.SHRINK, tags = {"auto crop", "trim", "border", "whitespace"}},
-	.Zoom_In          = {id = "zoom_in", label = i18n.later("Zoom in"), group = i18n.later("View"), keys = ui.ZOOM_IN_KEYS[:], icon = lucide.ZOOM_IN, tags = {"larger", "magnify"}},
-	.Zoom_Out         = {id = "zoom_out", label = i18n.later("Zoom out"), group = i18n.later("View"), keys = ui.ZOOM_OUT_KEYS[:], icon = lucide.ZOOM_OUT, tags = {"smaller"}},
-	.Zoom_Fit         = {id = "zoom_fit", label = i18n.later("Fit the picture to the window"), group = i18n.later("View"), keys = ui.ZOOM_RESET_KEYS[:], icon = lucide.MAXIMIZE, tags = {"zoom", "whole", "reset"}},
-	.Zoom_Actual      = {id = "zoom_actual", label = i18n.later("Actual size (100 %)"), group = i18n.later("View"), keys = {{.N1, {.Ctrl}}}, icon = lucide.SCAN, tags = {"zoom", "pixels", "one to one", "100"}},
-	.Copy             = {id = "copy", label = i18n.later("Copy the picture"), group = i18n.later("Picture"), keys = {{.C, {.Ctrl}}}, icon = lucide.CLIPBOARD_COPY, tags = {"clipboard"}},
-	.Save             = {id = "save", label = i18n.later("Save the picture"), group = i18n.later("Picture"), keys = {{.S, {.Ctrl}}}, icon = lucide.SAVE, tags = {"file", "png", "write"}},
-	.Save_As          = {id = "save_as", label = i18n.later("Save the picture as…"), group = i18n.later("Picture"), keys = {{.S, {.Ctrl, .Shift}}}, icon = lucide.FILE_INPUT, tags = {"file", "folder", "name", "format", "jpeg", "webp", "png", "dialog"}},
-	.Upload           = {id = "upload", label = i18n.later("Upload the picture"), group = i18n.later("Picture"), keys = {{.U, {.Ctrl}}}, icon = lucide.CLOUD_UPLOAD, tags = {"share", "host", "link", "url", "address", "imgur", "sxcu"}},
-	.Pin              = {id = "pin", label = i18n.later("Pin the picture to the screen"), group = i18n.later("Picture"), keys = {{.T, {.Ctrl}}}, icon = lucide.PIN, tags = {"float", "on top", "sticky", "keep", "window"}},
-	.Print            = {id = "print", label = i18n.later("Print the picture"), group = i18n.later("Picture"), keys = {{.P, {.Ctrl}}}, icon = lucide.PRINTER, tags = {"paper", "printer", "page"}},
-	.Done             = {id = "done", label = i18n.later("Done: the workflow goes on"), group = i18n.later("Picture"), keys = {{.Return, {}}}, icon = lucide.CHECK, tags = {"finish", "apply", "upload", "ok"}},
-	.Close            = {id = "close", label = i18n.later("Close the editor"), group = i18n.later("Window"), keys = {{.W, {.Ctrl}}}, icon = lucide.X, tags = {"discard", "cancel", "quit"}, scope = .Window},
-	.Keys             = {id = "shortcuts", label = i18n.later("Keyboard shortcuts"), group = i18n.later("Window"), keys = {{.F1, {}}}, icon = lucide.KEYBOARD, tags = {"help", "keys"}, scope = .Window},
-	.Nudge            = {id = "nudge", label = i18n.later("Move the selection a pixel (arrows; with Shift, ten)"), group = i18n.later("Edit"), keys = {{.Left, {}}, {.Left, {.Shift}}}, icon = lucide.MOUSE_POINTER_2, tags = {"nudge"}},
+	.Tool_Pixelate = {id = "tool_pixelate", label = i18n.later("Pixelate"), group = i18n.later("Tools"), keys = {{.B, {}}}, icon = lucide.LAYOUT_GRID, tags = {"hide", "censor", "mosaic", "redact"}},
+	.Tool_Blur = {id = "tool_blur", label = i18n.later("Blur"), group = i18n.later("Tools"), keys = {{.G, {}}}, icon = lucide.DROPLETS, tags = {"hide", "censor", "gaussian", "soft", "redact"}},
+	.Tool_Eraser = {id = "tool_eraser", label = i18n.later("Smart eraser"), group = i18n.later("Tools"), keys = {{.X, {}}}, icon = lucide.ERASER, tags = {"hide", "remove", "fill", "background", "redact"}},
+	.Tool_Magnify = {id = "tool_magnify", label = i18n.later("Magnifier"), group = i18n.later("Tools"), keys = {{.M, {}}}, icon = lucide.SEARCH, tags = {"zoom", "loupe", "enlarge", "detail"}},
+	.Tool_Step = {id = "tool_step", label = i18n.later("Step number"), group = i18n.later("Tools"), keys = {{.N, {}}}, icon = lucide.LIST_ORDERED, tags = {"counter", "badge", "numbered"}},
+	.Tool_Crop = {id = "tool_crop", label = i18n.later("Crop"), group = i18n.later("Tools"), keys = {{.C, {}}}, icon = lucide.CROP, tags = {"cut", "trim"}},
+	.Tool_Cut_Out = {id = "tool_cut_out", label = i18n.later("Cut out a band"), group = i18n.later("Tools"), keys = {{.K, {}}}, icon = lucide.SCISSORS, tags = {"remove", "strip", "join", "rows", "columns"}},
+	.Undo = {id = "undo", label = i18n.later("Undo"), group = i18n.later("Edit"), keys = {{.Z, {.Ctrl}}}, icon = lucide.UNDO_2, tags = {"back", "revert"}},
+	.Redo = {id = "redo", label = i18n.later("Redo"), group = i18n.later("Edit"), keys = {{.Z, {.Ctrl, .Shift}}, {.Y, {.Ctrl}}}, icon = lucide.REDO_2, tags = {"again", "forward"}},
+	.Paste = {id = "paste", label = i18n.later("Paste a picture or a text"), group = i18n.later("Edit"), keys = {{.V, {.Ctrl}}, {.Insert, {.Shift}}}, icon = lucide.CLIPBOARD_PASTE, tags = {"clipboard", "image", "insert"}},
+	.Select_All = {id = "select_all", label = i18n.later("Select every annotation"), group = i18n.later("Edit"), keys = {{.A, {.Ctrl}}}, icon = lucide.BOX_SELECT, tags = {"all", "everything", "pick"}},
+	.Delete = {id = "delete", label = i18n.later("Delete the selection"), group = i18n.later("Edit"), keys = {{.Delete, {}}, {.Backspace, {}}}, icon = lucide.TRASH_2, tags = {"remove", "erase"}},
+	.Delete_All = {id = "delete_all", label = i18n.later("Delete every annotation"), group = i18n.later("Edit"), keys = {{.Delete, {.Ctrl, .Shift}}}, icon = lucide.BRUSH_CLEANING, tags = {"clear", "remove", "all", "erase"}},
+	.Duplicate = {id = "duplicate", label = i18n.later("Duplicate the selection"), group = i18n.later("Edit"), keys = {{.D, {.Ctrl}}}, icon = lucide.COPY, tags = {"clone", "copy"}},
+	.Bring_To_Front = {id = "bring_to_front", label = i18n.later("Bring to front"), group = i18n.later("Edit"), keys = {{.Home, {}}}, icon = lucide.BRING_TO_FRONT, tags = {"order", "top", "raise", "above"}},
+	.Bring_Forward = {id = "bring_forward", label = i18n.later("Bring forward"), group = i18n.later("Edit"), keys = {{.Page_Up, {}}}, icon = lucide.ARROW_UP, tags = {"order", "raise", "up"}},
+	.Send_Backward = {id = "send_backward", label = i18n.later("Send backward"), group = i18n.later("Edit"), keys = {{.Page_Down, {}}}, icon = lucide.ARROW_DOWN, tags = {"order", "lower", "down"}},
+	.Send_To_Back = {id = "send_to_back", label = i18n.later("Send to back"), group = i18n.later("Edit"), keys = {{.End, {}}}, icon = lucide.SEND_TO_BACK, tags = {"order", "bottom", "lower", "below"}},
+	.Remove_Crop = {id = "remove_crop", label = i18n.later("Remove the crop"), group = i18n.later("Edit"), icon = lucide.CROP, tags = {"uncrop", "whole", "reset"}},
+	.Insert_File = {id = "insert_file", label = i18n.later("Insert a picture from a file…"), group = i18n.later("Insert"), keys = {{.I, {.Ctrl}}}, icon = lucide.IMAGE_PLUS, tags = {"image", "open", "add", "logo"}},
+	.Insert_Last = {id = "insert_last", label = i18n.later("Insert the last screenshot"), group = i18n.later("Insert"), keys = {{.I, {.Ctrl, .Shift}}}, icon = lucide.HISTORY, tags = {"image", "screen", "capture", "history", "add"}},
+	.Insert_Cursor = {id = "insert_cursor", label = i18n.later("Insert a mouse pointer"), group = i18n.later("Insert"), icon = lucide.MOUSE_POINTER, tags = {"cursor", "arrow", "click", "add"}},
+	.Rotate_Right = {id = "rotate_right", label = i18n.later("Turn the picture right"), group = i18n.later("Picture"), keys = {{.R, {.Ctrl}}}, icon = lucide.ROTATE_CW, tags = {"rotate", "clockwise", "90"}},
+	.Rotate_Left = {id = "rotate_left", label = i18n.later("Turn the picture left"), group = i18n.later("Picture"), keys = {{.R, {.Ctrl, .Shift}}}, icon = lucide.ROTATE_CCW, tags = {"rotate", "counterclockwise", "90"}},
+	.Rotate_Half = {id = "rotate_half", label = i18n.later("Turn the picture upside down"), group = i18n.later("Picture"), icon = lucide.REFRESH_CW, tags = {"rotate", "180", "half"}},
+	.Flip_Across = {id = "flip_across", label = i18n.later("Mirror the picture left to right"), group = i18n.later("Picture"), icon = lucide.FLIP_HORIZONTAL, tags = {"flip", "horizontal", "mirror"}},
+	.Flip_Down = {id = "flip_down", label = i18n.later("Mirror the picture top to bottom"), group = i18n.later("Picture"), icon = lucide.FLIP_VERTICAL, tags = {"flip", "vertical", "mirror"}},
+	.Resize = {id = "resize", label = i18n.later("Resize the picture…"), group = i18n.later("Picture"), keys = {{.R, {.Ctrl, .Alt}}}, icon = lucide.SCALING, tags = {"scale", "size", "smaller", "larger", "width", "height"}},
+	.Canvas = {id = "canvas", label = i18n.later("Add margins to the picture…"), group = i18n.later("Picture"), keys = {{.M, {.Ctrl, .Alt}}}, icon = lucide.FRAME, tags = {"canvas", "pad", "border", "space", "expand"}},
+	.Auto_Crop = {id = "auto_crop", label = i18n.later("Trim the picture's plain edges"), group = i18n.later("Picture"), keys = {{.X, {.Ctrl, .Shift}}}, icon = lucide.SHRINK, tags = {"auto crop", "trim", "border", "whitespace"}},
+	.Zoom_In = {id = "zoom_in", label = i18n.later("Zoom in"), group = i18n.later("View"), keys = ui.ZOOM_IN_KEYS[:], icon = lucide.ZOOM_IN, tags = {"larger", "magnify"}},
+	.Zoom_Out = {id = "zoom_out", label = i18n.later("Zoom out"), group = i18n.later("View"), keys = ui.ZOOM_OUT_KEYS[:], icon = lucide.ZOOM_OUT, tags = {"smaller"}},
+	.Zoom_Fit = {id = "zoom_fit", label = i18n.later("Fit the picture to the window"), group = i18n.later("View"), keys = ui.ZOOM_RESET_KEYS[:], icon = lucide.MAXIMIZE, tags = {"zoom", "whole", "reset"}},
+	.Zoom_Actual = {id = "zoom_actual", label = i18n.later("Actual size (100 %)"), group = i18n.later("View"), keys = {{.N1, {.Ctrl}}}, icon = lucide.SCAN, tags = {"zoom", "pixels", "one to one", "100"}},
+	.Copy = {id = "copy", label = i18n.later("Copy the picture"), group = i18n.later("Picture"), keys = {{.C, {.Ctrl}}}, icon = lucide.CLIPBOARD_COPY, tags = {"clipboard"}},
+	.Save = {id = "save", label = i18n.later("Save the picture"), group = i18n.later("Picture"), keys = {{.S, {.Ctrl}}}, icon = lucide.SAVE, tags = {"file", "png", "write"}},
+	.Save_As = {id = "save_as", label = i18n.later("Save the picture as…"), group = i18n.later("Picture"), keys = {{.S, {.Ctrl, .Shift}}}, icon = lucide.FILE_INPUT, tags = {"file", "folder", "name", "format", "jpeg", "webp", "png", "dialog"}},
+	.Upload = {id = "upload", label = i18n.later("Upload the picture"), group = i18n.later("Picture"), keys = {{.U, {.Ctrl}}}, icon = lucide.CLOUD_UPLOAD, tags = {"share", "host", "link", "url", "address", "imgur", "sxcu"}},
+	.Pin = {id = "pin", label = i18n.later("Pin the picture to the screen"), group = i18n.later("Picture"), keys = {{.T, {.Ctrl}}}, icon = lucide.PIN, tags = {"float", "on top", "sticky", "keep", "window"}},
+	.Print = {id = "print", label = i18n.later("Print the picture"), group = i18n.later("Picture"), keys = {{.P, {.Ctrl}}}, icon = lucide.PRINTER, tags = {"paper", "printer", "page"}},
+	.Done = {id = "done", label = i18n.later("Done: the workflow goes on"), group = i18n.later("Picture"), keys = {{.Return, {}}}, icon = lucide.CHECK, tags = {"finish", "apply", "upload", "ok"}},
+	.Close = {id = "close", label = i18n.later("Close the editor"), group = i18n.later("Window"), keys = {{.W, {.Ctrl}}}, icon = lucide.X, tags = {"discard", "cancel", "quit"}, scope = .Window},
+	.Keys = {id = "shortcuts", label = i18n.later("Keyboard shortcuts"), group = i18n.later("Window"), keys = {{.F1, {}}}, icon = lucide.KEYBOARD, tags = {"help", "keys"}, scope = .Window},
+	.Nudge = {id = "nudge", label = i18n.later("Move the selection a pixel (arrows; with Shift, ten)"), group = i18n.later("Edit"), keys = {{.Left, {}}, {.Left, {.Shift}}}, icon = lucide.MOUSE_POINTER_2, tags = {"nudge"}},
 }
 
-EDITOR_COLOR_NAMES := [8]string{i18n.later("Red"), i18n.later("Orange"), i18n.later("Yellow"), i18n.later("Green"), i18n.later("Blue"), i18n.later("Purple"), i18n.later("Black"), i18n.later("White")}
+EDITOR_COLOR_NAMES := [8]string {i18n.later("Red"), i18n.later("Orange"), i18n.later("Yellow"), i18n.later("Green"), i18n.later("Blue"), i18n.later("Purple"), i18n.later("Black"), i18n.later("White")}
 
 // Stable preference names of Edit_Tool (editor.tool, editor.styles).
 @(private = "file")
-EDIT_TOOL_NAMES := [Edit_Tool]string{
-	.Select      = "Select",
-	.Rectangle   = "Rectangle",
-	.Ellipse     = "Ellipse",
-	.Arrow       = "Arrow",
-	.Line        = "Line",
-	.Pen         = "Pen",
-	.Text        = "Text",
-	.Balloon     = "Balloon",
+EDIT_TOOL_NAMES := [Edit_Tool]string {
+	.Select = "Select",
+	.Rectangle = "Rectangle",
+	.Ellipse = "Ellipse",
+	.Arrow = "Arrow",
+	.Line = "Line",
+	.Pen = "Pen",
+	.Text = "Text",
+	.Balloon = "Balloon",
 	.Highlighter = "Highlighter",
-	.Pixelate    = "Pixelate",
-	.Blur        = "Blur",
-	.Eraser      = "Eraser",
-	.Magnify     = "Magnify",
-	.Step        = "Step",
-	.Crop        = "Crop",
-	.Cut_Out     = "Cut_Out",
+	.Pixelate = "Pixelate",
+	.Blur = "Blur",
+	.Eraser = "Eraser",
+	.Magnify = "Magnify",
+	.Step = "Step",
+	.Crop = "Crop",
+	.Cut_Out = "Cut_Out",
 }
 
 // What a filter of the picture makes: a mosaic (Pixelate), a blurred copy (Blur).
@@ -175,35 +175,35 @@ Editor_Filter_Kind :: enum u8 { Mosaic, Blur }
 // A mosaic or a blurred copy of the picture, made by a task of the chores (it reads every pixel). The task owns this
 // until `ended`.
 Editor_Filter_Work :: struct {
-	rgba:    []u8,   // the editor's picture, read only
-	size:    [2]int,
-	kind:    Editor_Filter_Kind,
-	amount:  int,    // picture pixels: a mosaic's cell, a blur's radius
-	mosaic:  Edit_Mosaic,
-	blurred: []u8,   // the blurred copy (owned), of blurred_size, each pixel `cell` picture pixels
+	rgba:         []u8, // the editor's picture, read only
+	size:         [2]int,
+	kind:         Editor_Filter_Kind,
+	amount:       int, // picture pixels: a mosaic's cell, a blur's radius
+	mosaic:       Edit_Mosaic,
+	blurred:      []u8, // the blurred copy (owned), of blurred_size, each pixel `cell` picture pixels
 	blurred_size: [2]int,
-	cell:    int,
-	cancel:  bool,   // atomic: the picture goes, the task stops early
-	ended:   sync.Futex,
-	app:     ^App,
+	cell:         int,
+	cancel:       bool, // atomic: the picture goes, the task stops early
+	ended:        sync.Futex,
+	app: ^App,
 }
 
 // A filter asked for this picture: being made (work), or made (its mosaic in Editor.mosaics, its copy in Editor.blurs).
 Editor_Filter :: struct {
 	kind:   Editor_Filter_Kind,
 	amount: int,
-	work:   ^Editor_Filter_Work,   // nil once taken
+	work:   ^Editor_Filter_Work, // nil once taken
 }
 
 // A picture of the clipboard decoded by a task of the chores (PNG, JPEG, BMP...). Who frees it is whoever comes last,
 // as for Editor_Load_Work.
 Editor_Decode_Work :: struct {
-	mime:  string,   // owned
-	data:  []u8,     // owned: the picture as its owner gave it
-	rgba:  []u8,     // owned once decoded
+	mime:  string, // owned
+	data:  []u8, // owned: the picture as its owner gave it
+	rgba:  []u8, // owned once decoded
 	size:  [2]int,
 	ok:    bool,
-	state: Load_State,   // atomic
+	state: Load_State, // atomic
 	app:   ^App,
 }
 
@@ -215,24 +215,24 @@ Editor_Decode_Work :: struct {
 //
 // A new Ctrl+V or insert starts again (the answer to an older ask has another id: it is let go); the picture going
 // stops it.
-Editor_Paste_Idle     :: struct {}
-Editor_Paste_Asking   :: struct { id: u64, format: platform.Clipboard_Format, at: Edit_Vec }   // at: picture pixels
+Editor_Paste_Idle :: struct {}
+Editor_Paste_Asking :: struct { id: u64, format: platform.Clipboard_Format, at: Edit_Vec } // at: picture pixels
 Editor_Paste_Decoding :: struct { work: ^Editor_Decode_Work, at: Edit_Vec }
-Editor_Paste_Reading  :: struct { work: ^Editor_Load_Work, at: Edit_Vec }
+Editor_Paste_Reading :: struct { work: ^Editor_Load_Work, at: Edit_Vec }
 Editor_Paste :: union #no_nil { Editor_Paste_Idle, Editor_Paste_Asking, Editor_Paste_Decoding, Editor_Paste_Reading }
 
 // The picture made from the one taken through the document's operations (turned, resized...), or the box of its plain
 // edges (auto crop), by a task of the chores: each reads every pixel. The task owns this until `ended`; the editor waits
 // for it before the pixels it reads go.
 Editor_Picture_Work :: struct {
-	trim:     bool,         // the box of the plain edges; else the picture through `ops`
-	rgba:     []u8,         // read only: the picture taken (to make), the picture now (to trim)
+	trim:     bool, // the box of the plain edges; else the picture through `ops`
+	rgba:     []u8, // read only: the picture taken (to make), the picture now (to trim)
 	size:     [2]int,
-	ops:      []Edit_Op,    // owned
-	serial:   u64,          // the picture it read (Editor.picture_serial): a trim of another is let go
-	out:      []u8,         // owned: the picture made
+	ops:      []Edit_Op, // owned
+	serial:   u64, // the picture it read (Editor.picture_serial): a trim of another is let go
+	out:      []u8, // owned: the picture made
 	out_size: [2]int,
-	box:      Edit_Box,     // the trim's
+	box:      Edit_Box, // the trim's
 	found:    bool,
 	ended:    sync.Futex,
 	app:      ^App,
@@ -240,12 +240,12 @@ Editor_Picture_Work :: struct {
 
 // What the view of the picture's size or margins (EDITOR_SIZE_VIEW) holds while it is open.
 Editor_Size_Dialog :: struct {
-	margins: bool,     // the margins' dialog; else the size's
-	focus_due: bool,   // its first field takes the keyboard at its first build
+	margins:       bool, // the margins' dialog; else the size's
+	focus_due:     bool, // its first field takes the keyboard at its first build
 	width, height: int,
-	keep_ratio: bool,
-	sides:   [4]int,   // the margins: left, top, right, bottom
-	color:   u32,      // the margins' colour, 0xAARRGGBB
+	keep_ratio:    bool,
+	sides:         [4]int, // the margins: left, top, right, bottom
+	color:         u32, // the margins' colour, 0xAARRGGBB
 }
 
 // Which colour the colour popover changes.
@@ -254,11 +254,11 @@ Editor_Color_Target :: enum u8 { None, Stroke, Fill }
 // A picture file (PNG, JPEG, WebP, BMP) read and decoded by a task of the chores (editor_open_file). Who frees it is whoever comes last: the task
 // when the editor gave it up, else the editor once it is done (Load_State).
 Editor_Load_Work :: struct {
-	path:  string,   // owned
-	rgba:  []u8,     // owned once read
+	path:  string, // owned
+	rgba:  []u8, // owned once read
 	size:  [2]int,
 	ok:    bool,
-	state: Load_State,   // atomic
+	state: Load_State, // atomic
 	app:   ^App,
 }
 
@@ -266,56 +266,56 @@ Load_State :: enum i32 { Running, Done, Given_Up }
 
 // The heap's (app.editors holds the pointers): its host must stay where it is while the window is open.
 Editor :: struct {
-	app:         ^App,
-	id:          u64,          // stable for its life: what the worker's results for it name (never 0)
-	ask:         Annotate_Ask, // the run and node its picture is for (run 0: none, as for a picture of the history)
-	name:        string,       // owned, stable for its life: the instance of each of its views (EDITOR_INSTANCE, its id)
-	host:          host.Host,
-	visible:       bool,
+	app:     ^App,
+	id:      u64, // stable for its life: what the worker's results for it name (never 0)
+	ask:     Annotate_Ask, // the run and node its picture is for (run 0: none, as for a picture of the history)
+	name:    string, // owned, stable for its life: the instance of each of its views (EDITOR_INSTANCE, its id)
+	host:    host.Host,
+	visible: bool,
 	surface_state: Host_Surface_State,
-	icons:       font.Font_Id,
-	theme_shown: ui.Theme_Shown,
+	icons:         font.Font_Id,
+	theme_shown:   ui.Theme_Shown,
 	// the palette: its commands (every action but Nudge) and the moves of the editor's views, the toolkit's sources
-	palette:     ui.Command_Palette,
-	palette_disabled: [len(Editor_Action) - 1]bool,   // what cannot act now, as the commands source was last given it
-	palette_can: bit_set[Editor_Action],               // what `palette_disabled` says
-	palette_version: u64,                              // raised when it changes
-	sheet:       ui.Shortcuts_Sheet,
-	drop_due:    bool,       // the question before the changes are dropped opens at the next build
-	close_due:   bool,       // closed in a frame: acted on after it (editor_after_frame)
+	palette: ui.Command_Palette,
+	palette_disabled: [len(Editor_Action) - 1]bool, // what cannot act now, as the commands source was last given it
+	palette_can:      bit_set[Editor_Action], // what `palette_disabled` says
+	palette_version:  u64, // raised when it changes
+	sheet:     ui.Shortcuts_Sheet,
+	drop_due:  bool, // the question before the changes are dropped opens at the next build
+	close_due: bool, // closed in a frame: acted on after it (editor_after_frame)
 	close_after_export: bool, // a close asked while a Copy/Save/Upload reads back: runs once the shot goes to the worker
-	done_due:    bool,       // Done with nothing changed, in a frame: acted on after it (what follows may open a window)
+	done_due: bool, // Done with nothing changed, in a frame: acted on after it (what follows may open a window)
 
 	model:       Edit_Model,
 	has_picture: bool,
-	shot:        Shot,       // the picture as taken (owned while has_picture)
+	shot:        Shot, // the picture as taken (owned while has_picture)
 	tex:         render.Kept_Texture,
-	font_bold:   font.Font_Id,   // the interface's font in bold (a bold text's)
+	font_bold:   font.Font_Id, // the interface's font in bold (a bold text's)
 	filters:     collections.Array(Editor_Filter),
 	mosaics:     collections.Array(Edit_Mosaic),
 	blurs:       collections.Array(Edit_Blur),
-	filters_revision: u64,        // the document's revision its shapes' filters were asked at
-	images:      collections.Array(Edit_Image),   // the pictures pasted (their textures), for the picture's life
-	image_next:  u32,
-	paste:       Editor_Paste,
-	insert_serial: u64,               // the file dialog's ask its answer must name (Ctrl+I)
+	filters_revision: u64, // the document's revision its shapes' filters were asked at
+	images:        collections.Array(Edit_Image), // the pictures pasted (their textures), for the picture's life
+	image_next:    u32,
+	paste:         Editor_Paste,
+	insert_serial: u64, // the file dialog's ask its answer must name (Ctrl+I)
 
 	// the picture through the document's operations: its pixels (owned; nil while there are none: the shot's), the
 	// operations it was made with, the task making the next one, the task trimming it (auto crop)
-	picture:      []u8,
-	picture_size: [2]int,
-	picture_ops:  collections.Array(Edit_Op),
-	picture_serial: u64,              // counts the pictures shown (a trim names the one it read)
-	picture_work: ^Editor_Picture_Work,
-	trim_work:    ^Editor_Picture_Work,
-	size_dialog:  Editor_Size_Dialog,
-	load_work:   ^Editor_Load_Work,   // a file being read (editor_open_file)
-	load_problem: string,             // why the file could not be shown (static text; "" none)
-	export_wait: bool,                // an export asked while a filter was made: it starts once they are (export_wait_for)
+	picture:         []u8,
+	picture_size:    [2]int,
+	picture_ops:     collections.Array(Edit_Op),
+	picture_serial:  u64, // counts the pictures shown (a trim names the one it read)
+	picture_work:    ^Editor_Picture_Work,
+	trim_work:       ^Editor_Picture_Work,
+	size_dialog:     Editor_Size_Dialog,
+	load_work:       ^Editor_Load_Work, // a file being read (editor_open_file)
+	load_problem:    string, // why the file could not be shown (static text; "" none)
+	export_wait:     bool, // an export asked while a filter was made: it starts once they are (export_wait_for)
 	export_wait_for: Edit_Export_Purpose,
-	save_as:     Editor_Save_As,      // editor output module
-	save_as_serial: u64,              // the ask the dialog's answer must name
-	drops:       collections.Array(string),     // the files dropped in a frame, opened after it (owned)
+	save_as:         Editor_Save_As, // editor output module
+	save_as_serial:  u64, // the ask the dialog's answer must name
+	drops: collections.Array(string), // the files dropped in a frame, opened after it (owned)
 
 	// the colour popover: which colour, the picker, the buttons it opens from (their rects, and which were built this
 	// frame), the shape it was opened for (another selected: it closes)
@@ -324,41 +324,41 @@ Editor :: struct {
 	color_anchor: [Editor_Color_Target]ui.Rect,
 	color_built:  bit_set[Editor_Color_Target],
 	color_shape:  int,
-	color_rect:   Edit_Box,   // where the popover was last laid out, window pixels (a press outside closes it)
+	color_rect:   Edit_Box, // where the popover was last laid out, window pixels (a press outside closes it)
 
-	shape_menu_due: bool,       // a right press on a shape: its menu opens at shape_menu_at in the next build
+	shape_menu_due: bool, // a right press on a shape: its menu opens at shape_menu_at in the next build
 	shape_menu_at:  Edit_Vec,
 
-	field:        ui.Text_Edit,   // the text being typed
-	field_typing: u32,             // the model's Typing count the field was filled for
-	field_rect:   Edit_Box,        // where the field was last built, window pixels
+	field:        ui.Text_Edit, // the text being typed
+	field_typing: u32, // the model's Typing count the field was filled for
+	field_rect:   Edit_Box, // where the field was last built, window pixels
 	field_shown:  bool,
 
-	pointer:     Edit_Vec,   // window pixels
-	has_pointer: bool,
-	space:       bool,       // Space held: a left drag pans
-	hover:       platform.Cursor,   // the canvas' cursor where the pointer rests
-	last_press:  time.Monotonic_Instant,
+	pointer:       Edit_Vec, // window pixels
+	has_pointer:   bool,
+	space:         bool, // Space held: a left drag pans
+	hover:         platform.Cursor, // the canvas' cursor where the pointer rests
+	last_press:    time.Monotonic_Instant,
 	last_press_at: Edit_Vec,
 
-	export:      Edit_Export,
-	exporting:   bool,
+	export:    Edit_Export,
+	exporting: bool,
 
 	// what the canvas' draw needs of the interface, taken at each build (the draw runs outside it)
-	accent:      draw.Color,
-	scale:       f32,
+	accent: draw.Color,
+	scale:  f32,
 }
 
 // Shows `shot` (taken: the editor owns it now) in `ed`. `scale`: the picture's pixels per logical pixel (2 for a
 // picture of a screen at 200 %). False: the picture cannot be held; the shot is freed.
 editor_open_shot :: proc(ed: ^Editor, shot: Shot, scale: f32 = 1) -> bool {
-	app := ed.app
+	app  := ed.app
 	shot := shot
 	render.trace_mark("editor window open")
 	editor_picture_drop(ed)
 	editor_load_stop(ed)
 	ed.load_problem = ""
-	r := &app.shared.r
+	r    := &app.shared.r
 	w, h := shot.size.x, shot.size.y
 	most := render.max_texture_size(r)
 	// Skip the fallback texture limit while resting so a wide capture wakes the device and uses the real GPU limit.
@@ -373,8 +373,8 @@ editor_open_shot :: proc(ed: ^Editor, shot: Shot, scale: f32 = 1) -> bool {
 	ed.field_typing = 0
 	ed.drop_due, ed.close_due, ed.close_after_export, ed.done_due, ed.exporting, ed.export_wait = false, false, false, false, false, false
 	ed.filters_revision = 0
-	ed.color_target = .None
-	ed.shape_menu_due = false
+	ed.color_target     = .None
+	ed.shape_menu_due   = false
 	editor_show(ed)
 	render.trace_mark("editor shown")
 	return true
@@ -396,9 +396,11 @@ editor_show :: proc(ed: ^Editor) {
 // An editor for a new picture: the one kept hidden for it, else a new window. nil: no window can open.
 editor_take :: proc(app: ^App) -> ^Editor {
 	render.trace_mark("editor asked")
+
 	for ed in collections.to_slice(&app.editors) {
 		if editor_free_for_picture(ed) { return ed }
 	}
+
 	return editor_open(app, headless = false)
 }
 
@@ -433,7 +435,7 @@ editor_load_run :: proc(data: rawptr) {
 	if bytes, read_ok := fsx.read_all(work.path, context.allocator); read_ok {
 		img, _, ok := pic.decode(bytes)
 		memory.free(bytes, context.allocator)
-		if ok { work.rgba, work.size, work.ok = img.pixels, {img.width, img.height}, true }
+		if ok { work.rgba, work.size, work.ok = img.pixels, { img.width, img.height }, true }
 	}
 	app := work.app
 	if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
@@ -456,8 +458,8 @@ editor_load_free :: proc(work: ^Editor_Load_Work) {
 editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
 	ed := (memory.new(Editor, context.allocator) or_else nil)
 	app.editor_next_id += 1
-	ed.app, ed.id = app, app.editor_next_id
-	if !host.host_open(&ed.host, &app.shared, {title = i18n.tr("Cliche editor"), size = EDITOR_SIZE, headless = headless, integrated_title = !app.settings.system_title}, editor_build, ed) {
+	ed.app, ed.id       = app, app.editor_next_id
+	if !host.host_open(&ed.host, &app.shared, { title = i18n.tr("Cliche editor"), size = EDITOR_SIZE, headless = headless, integrated_title = !app.settings.system_title }, editor_build, ed) {
 		log.error("the editor's window cannot open")
 		memory.free(ed, context.allocator)
 		return nil
@@ -466,11 +468,11 @@ editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
 	views_window(app, &ed.host)
 	// (the editors' choices in the palette, their Recent: one file for every editor)
 	ui.palette_memory_open(&ed.palette, &ed.host.state, palette_choices_path(EDITOR_PALETTE_CHOICES_FILE, headless))
-	ed.name = fmt.to_string("{}{}", EDITOR_INSTANCE, ed.id, allocator = context.allocator)   // (its views' instances: two editors' dialogs side by side)
+	ed.name       = fmt.to_string("{}{}", EDITOR_INSTANCE, ed.id, allocator = context.allocator) // (its views' instances: two editors' dialogs side by side)
 	ed.host.input = editor_input
 	ed.host.close_asked = editor_host_close
-	ed.host.params = editor_params
-	ed.icons, _ = font.load_embedded(&app.shared.fonts, lucide.DATA)
+	ed.host.params      = editor_params
+	ed.icons, _         = font.load_embedded(&app.shared.fonts, lucide.DATA)
 	ed.host.state.icon_font = ed.icons
 	// (once per window: the face is looked for, and kept by the fonts' state)
 	ed.font_bold = font.styled_face(&app.shared.fonts, app.shared.font, true, false)
@@ -484,6 +486,7 @@ editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
 // The editor of id `id`; nil: it is closed and freed (a result of the worker for it comes too late).
 editor_find :: proc(app: ^App, id: u64) -> ^Editor {
 	for ed in collections.to_slice(&app.editors) { if ed.id == id { return ed } }
+
 	return nil
 }
 
@@ -521,9 +524,9 @@ editor_after_frame :: proc(ed: ^Editor) {
 	}
 	if ed.close_due {
 		ed.close_due = false
-		ask := ed.ask
-		editor_close(ed)   // (the picture goes: nothing is copied, saved or told; the capture's flow was over already)
-		workflow_editor_closed(ed.app, ask)   // (its run's branch stops)
+		ask         := ed.ask
+		editor_close(ed) // (the picture goes: nothing is copied, saved or told; the capture's flow was over already)
+		workflow_editor_closed(ed.app, ask) // (its run's branch stops)
 	}
 }
 
@@ -532,11 +535,13 @@ editor_after_frame :: proc(ed: ^Editor) {
 // frame of an editor.
 editors_sweep :: proc(app: ^App) {
 	kept := false
+
 	for ed in collections.to_slice(&app.editors) {
 		// (closed while its file was read: the read is let go once done, without a wait here)
 		if !ed.visible { editor_load_take(ed) }
 		if editor_free_for_picture(ed) && app.shared.main == &ed.host { kept = true }
 	}
+
 	for i := app.editors.count - 1; i >= 0; i -= 1 {
 		ed := app.editors.data[i]
 		if !editor_free_for_picture(ed) || app.shared.main == &ed.host { continue }
@@ -549,9 +554,11 @@ editors_sweep :: proc(app: ^App) {
 // another window is open.
 editor_dispose :: proc(ed: ^Editor) {
 	app := ed.app
+
 	for e, i in collections.to_slice(&app.editors) {
 		if e == ed { collections.ordered_remove(&app.editors, i); break }
 	}
+
 	// (no other thread wakes a window about to go)
 	app_wake_remove(app, ed.host.win)
 	editor_destroy(ed)
@@ -570,12 +577,12 @@ editor_load_take :: proc(ed: ^Editor) {
 	ok, rgba, size := work.ok, work.rgba, work.size
 	memory.free(work, context.allocator)
 	if !ed.visible {
-		memory.free(rgba, context.allocator)   // (closed while the file was read: nobody waits for it)
+		memory.free(rgba, context.allocator) // (closed while the file was read: nobody waits for it)
 		return
 	}
 	if !ok {
 		ed.load_problem = i18n.tr("The picture cannot be read: it is not a PNG, JPEG, WebP or BMP file, or it is gone.")
-		ed.host.settle = max(ed.host.settle, 2)
+		ed.host.settle  = max(ed.host.settle, 2)
 		return
 	}
 	editor_open_shot(ed, {rgba = rgba, size = size, source = .Region})
@@ -587,7 +594,7 @@ editor_load_stop :: proc(ed: ^Editor) {
 	work := ed.load_work
 	if work == nil { return }
 	ed.load_work = nil
-	if _, given_up := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); given_up { return }   // (its task frees it)
+	if _, given_up := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); given_up { return } // (its task frees it)
 	editor_load_free(work)
 }
 
@@ -601,22 +608,22 @@ editor_saved :: proc(app: ^App, r: Result_Saved) {
 	if !announce { return }
 	window := editor_window(app, r.editor)
 	switch {
-	case r.problem != "":    app_announce(app, .Bad, i18n.tr("Not saved"), r.problem, window)
-	case r.error != .None:   app_announce(app, .Bad, i18n.tr("Not saved"), i18n.tr(FLOW_ERROR_TEXT[r.error]), window)
-	case:                    app_announce(app, .Good, i18n.tr("Saved"), r.path, window)
+	case r.problem != "": app_announce(app, .Bad, i18n.tr("Not saved"), r.problem, window)
+	case r.error != .None: app_announce(app, .Bad, i18n.tr("Not saved"), i18n.tr(FLOW_ERROR_TEXT[r.error]), window)
+	case: app_announce(app, .Good, i18n.tr("Saved"), r.path, window)
 	}
 }
 
 // Where a message for editor `id` is shown: its window while it is shown; nil (cliche's usual place) once it is not.
 editor_window :: proc(app: ^App, id: u64) -> ^host.Host {
 	ed := editor_find(app, id)
-	return ed != nil && ed.visible ? &ed.host : nil
+	return ed != nil && ed.visible ? & ed.host: nil
 }
 
 // The texture goes with the renderer, and the palette before its window's State: before the windows close.
 editor_destroy :: proc(ed: ^Editor) {
 	editor_picture_drop(ed)
-	ui.palette_destroy(&ed.palette)   // (its usage memory written)
+	ui.palette_destroy(&ed.palette) // (its usage memory written)
 }
 
 editor_free :: proc(ed: ^Editor) {
@@ -626,7 +633,9 @@ editor_free :: proc(ed: ^Editor) {
 	memory.free(ed.name, context.allocator)
 	ui.text_edit_destroy(&ed.field)
 	ui.color_pick_destroy(&ed.color_pick)
+
 	for p in collections.to_slice(&ed.drops) { memory.free(p, context.allocator) }
+
 	collections.destroy(&ed.drops)
 	collections.destroy(&ed.filters)
 	collections.destroy(&ed.mosaics)
@@ -641,7 +650,7 @@ editor_close :: proc(ed: ^Editor) {
 	ui.palette_close(&ed.palette)
 	ui.shortcuts_sheet_close(&ed.sheet)
 	ui.view_close(&ed.app.views, EDITOR_DROP_VIEW, ed.name)
-	ed.drop_due = false
+	ed.drop_due     = false
 	ed.color_target = .None
 	ed.ask = {}
 	if ed.visible {
@@ -659,7 +668,7 @@ editor_picture_drop :: proc(ed: ^Editor) {
 	editor_picture_stop(ed)
 	// (drop VRAM on hide so the hidden kept editor holds no picture texture at rest)
 	render.kept_release(&ed.tex)
-	ui.view_close(&ed.app.views, EDITOR_SIZE_VIEW, ed.name)   // (it asks about this picture)
+	ui.view_close(&ed.app.views, EDITOR_SIZE_VIEW, ed.name) // (it asks about this picture)
 	editor_save_as_stop(ed)
 	edit_export_free(&ed.export)
 	ed.exporting, ed.export_wait, ed.close_after_export = false, false, false
@@ -672,10 +681,10 @@ editor_picture_drop :: proc(ed: ^Editor) {
 // The size of a line of text in the window's font, or its bold face (the model's measure).
 @(private = "file")
 editor_measure :: proc(user: rawptr, text: string, size: f32, bold: bool) -> Edit_Vec {
-	ed := (^Editor)(user)
-	app := ed.app
-	face := bold && ed.font_bold != 0 ? ed.font_bold : app.shared.font
-	m := font.metrics(&app.shared.fonts, face, size)
+	ed   := (^Editor)(user)
+	app  := ed.app
+	face := bold && ed.font_bold != 0 ?ed.font_bold: app.shared.font
+	m    := font.metrics(&app.shared.fonts, face, size)
 	return {font.text_width(&app.shared.fonts, face, size, text), m.line_height}
 }
 
@@ -683,7 +692,7 @@ editor_measure :: proc(user: rawptr, text: string, size: f32, bold: bool) -> Edi
 // box's edge, a few thousand pixels at most, once per gesture.
 @(private = "file")
 editor_sample :: proc(user: rawptr, box: Edit_Box) -> u32 {
-	ed := (^Editor)(user)
+	ed         := (^Editor)(user)
 	rgba, size := editor_pixels(ed)
 	return edit_edge_color(rgba, size, box)
 }
@@ -727,7 +736,7 @@ editor_picture_follow :: proc(ed: ^Editor) {
 	run :: proc(data: rawptr) {
 		work := (^Editor_Picture_Work)(data)
 		work.out, work.out_size = edit_picture_make(work.rgba, work.size, work.ops)
-		app := work.app   // (read first: once ended, the editor may free the work)
+		app := work.app // (read first: once ended, the editor may free the work)
 		work.ended.store(1, .Release)
 		sync.futex_broadcast(&work.ended)
 		app_wake(app)
@@ -737,7 +746,7 @@ editor_picture_follow :: proc(ed: ^Editor) {
 		return
 	}
 	ed.picture_work = work
-	ed.host.settle = max(ed.host.settle, 2)
+	ed.host.settle  = max(ed.host.settle, 2)
 }
 
 // `pixels` (taken; nil: the picture taken) shown, made with `ops`: its texture, and the filters made again from it.
@@ -766,8 +775,8 @@ editor_picture_pending :: proc(ed: ^Editor) -> bool {
 editor_trim_begin :: proc(ed: ^Editor) {
 	if ed.trim_work != nil || editor_picture_pending(ed) { return }
 	rgba, size := editor_pixels(ed)
-	work := (memory.new(Editor_Picture_Work, context.allocator) or_else nil)
-	work^ = {trim = true, rgba = rgba, size = size, serial = ed.picture_serial, app = ed.app}
+	work       := (memory.new(Editor_Picture_Work, context.allocator) or_else nil)
+	work^       = {trim = true, rgba = rgba, size = size, serial = ed.picture_serial, app = ed.app}
 	run :: proc(data: rawptr) {
 		work := (^Editor_Picture_Work)(data)
 		work.box, work.found = edit_trim_box(work.rgba, work.size)
@@ -789,7 +798,7 @@ editor_trim_take :: proc(ed: ^Editor) {
 	if work == nil || work.ended.load(.Acquire) == 0 { return }
 	ed.trim_work = nil
 	defer editor_picture_work_free(work)
-	if work.serial != ed.picture_serial { return }   // (another picture since: its edges are not these)
+	if work.serial != ed.picture_serial { return } // (another picture since: its edges are not these)
 	if !work.found || !edit_crop_set(&ed.model, work.box) {
 		app_announce(ed.app, .Info, i18n.tr("Nothing to trim"), i18n.tr("The picture has no plain edges."), &ed.host)
 		return
@@ -803,7 +812,9 @@ editor_trim_stop :: proc(ed: ^Editor) {
 	work := ed.trim_work
 	if work == nil { return }
 	ed.trim_work = nil
+
 	for work.ended.load(.Acquire) == 0 { sync.futex_wait(&work.ended, 0) }
+
 	editor_picture_work_free(work)
 }
 
@@ -813,7 +824,9 @@ editor_picture_stop :: proc(ed: ^Editor) {
 	editor_trim_stop(ed)
 	if work := ed.picture_work; work != nil {
 		ed.picture_work = nil
+
 		for work.ended.load(.Acquire) == 0 { sync.futex_wait(&work.ended, 0) }
+
 		editor_picture_work_free(work)
 	}
 	memory.free(ed.picture, context.allocator)
@@ -838,14 +851,15 @@ editor_filters_want :: proc(ed: ^Editor) {
 	m := &ed.model
 	#partial switch m.tool {
 	case .Pixelate: editor_filter_ask(ed, .Mosaic, edit_pixel_cell(&m.doc, m.styles[.Pixelate]))
-	case .Blur:     editor_filter_ask(ed, .Blur, edit_blur_px(&m.doc, m.styles[.Blur]))
+	case .Blur: editor_filter_ask(ed, .Blur, edit_blur_px(&m.doc, m.styles[.Blur]))
 	}
 	if m.doc.revision == ed.filters_revision { return }
 	ed.filters_revision = m.doc.revision
+
 	for &s in collections.to_slice(&m.doc.shapes) {
 		#partial switch s.kind {
 		case .Pixelate: editor_filter_ask(ed, .Mosaic, edit_pixel_cell(&m.doc, s.style))
-		case .Blur:     editor_filter_ask(ed, .Blur, edit_blur_px(&m.doc, s.style))
+		case .Blur: editor_filter_ask(ed, .Blur, edit_blur_px(&m.doc, s.style))
 		}
 	}
 }
@@ -854,26 +868,27 @@ editor_filters_want :: proc(ed: ^Editor) {
 @(private = "file")
 editor_filter_ask :: proc(ed: ^Editor, kind: Editor_Filter_Kind, amount: int) {
 	for f in collections.to_slice(&ed.filters) { if f.kind == kind && f.amount == amount { return } }
-	work := (memory.new(Editor_Filter_Work, context.allocator) or_else nil)
+
+	work       := (memory.new(Editor_Filter_Work, context.allocator) or_else nil)
 	rgba, size := editor_pixels(ed)
-	work^ = {rgba = rgba, size = size, kind = kind, amount = amount, app = ed.app}
+	work^       = {rgba = rgba, size = size, kind = kind, amount = amount, app = ed.app}
 	run :: proc(data: rawptr) {
 		work := (^Editor_Filter_Work)(data)
 		switch work.kind {
 		case .Mosaic: work.mosaic = edit_mosaic_make(work.rgba, work.size, work.amount, &work.cancel)
-		case .Blur:   work.blurred, work.blurred_size, work.cell = edit_blur_make(work.rgba, work.size, work.amount, &work.cancel)
+		case .Blur: work.blurred, work.blurred_size, work.cell = edit_blur_make(work.rgba, work.size, work.amount, &work.cancel)
 		}
-		app := work.app   // (read first: once ended, the editor may free the work)
+		app := work.app // (read first: once ended, the editor may free the work)
 		work.ended.store(1, .Release)
 		sync.futex_broadcast(&work.ended)
 		app_wake(app)
 	}
 	if !tasks.add(ui.chores(), run, work) {
 		memory.free(work, context.allocator)
-		collections.append(&ed.filters, Editor_Filter{kind = kind, amount = amount})   // (the chores are stopping: its box stays grey)
+		collections.append(&ed.filters, Editor_Filter {kind = kind, amount = amount}) // (the chores are stopping: its box stays grey)
 		return
 	}
-	collections.append(&ed.filters, Editor_Filter{kind = kind, amount = amount, work = work})
+	collections.append(&ed.filters, Editor_Filter {kind = kind, amount = amount, work = work})
 }
 
 // The filters whose tasks are done: a mosaic kept, a blurred copy made a texture.
@@ -891,7 +906,7 @@ editor_filters_take :: proc(ed: ^Editor) {
 			most := render.max_texture_size(&ed.app.shared.r)
 			if w > 0 && h > 0 && w <= most && h <= most && len(work.blurred) >= w * h * 4 {
 				// (move blurred pixels without copying so Kept_Texture re-uploads them after rest or device loss)
-				collections.append(&ed.blurs, Edit_Blur{radius = work.amount, cell = work.cell, size = work.blurred_size, rgba = work.blurred})
+				collections.append(&ed.blurs, Edit_Blur {radius = work.amount, cell = work.cell, size = work.blurred_size, rgba = work.blurred})
 				work.blurred = nil
 			} else {
 				memory.free(work.blurred, context.allocator)
@@ -905,6 +920,7 @@ editor_filters_take :: proc(ed: ^Editor) {
 // Whether a filter is still being made (an export waits for it: a box would be grey in the file).
 editor_filters_busy :: proc(ed: ^Editor) -> bool {
 	for f in collections.to_slice(&ed.filters) { if f.work != nil { return true } }
+
 	return false
 }
 
@@ -919,10 +935,12 @@ editor_filters_pending :: proc(ed: ^Editor) -> bool {
 @(private = "file")
 editor_filters_stop :: proc(ed: ^Editor) {
 	editor_filters_reset(ed)
+
 	for &img in collections.to_slice(&ed.images) {
 		render.kept_release(&img.kept)
 		memory.free(img.rgba, context.allocator)
 	}
+
 	collections.clear(&ed.images)
 }
 
@@ -934,18 +952,25 @@ editor_filters_reset :: proc(ed: ^Editor) {
 		work := f.work
 		if work == nil { continue }
 		intrinsics.atomic_store(&work.cancel, true)
+
 		for work.ended.load(.Acquire) == 0 { sync.futex_wait(&work.ended, 0) }
+
 		edit_mosaic_free(&work.mosaic)
 		memory.free(work.blurred, context.allocator)
 		memory.free(work, context.allocator)
 	}
+
 	collections.clear(&ed.filters)
+
 	for &x in collections.to_slice(&ed.mosaics) { edit_mosaic_free(&x) }
+
 	collections.clear(&ed.mosaics)
+
 	for &b in collections.to_slice(&ed.blurs) {
 		render.kept_release(&b.kept)
 		memory.free(b.rgba, context.allocator)
 	}
+
 	collections.clear(&ed.blurs)
 	ed.filters_revision = 0
 }
@@ -968,11 +993,11 @@ editor_paste_begin :: proc(ed: ^Editor) {
 editor_paste_ask :: proc(ed: ^Editor, format: platform.Clipboard_Format, at: Edit_Vec) {
 	id := platform.clipboard_request(ed.host.win, format)
 	if id == 0 {
-		ed.paste = Editor_Paste_Idle{}
+		ed.paste = Editor_Paste_Idle {}
 		if format == .Image { editor_paste_ask(ed, .Text, at) } else { editor_paste_nothing(ed) }
 		return
 	}
-	ed.paste = Editor_Paste_Asking{id = id, format = format, at = at}
+	ed.paste = Editor_Paste_Asking {id = id, format = format, at = at}
 }
 
 // The clipboard's answer (its text and bytes live until the next events: what is kept is copied here).
@@ -980,7 +1005,7 @@ editor_paste_ask :: proc(ed: ^Editor, format: platform.Clipboard_Format, at: Edi
 editor_paste_reply :: proc(ed: ^Editor, r: platform.Clipboard_Reply) {
 	s, asking := ed.paste.(Editor_Paste_Asking)
 	if !asking || r.id != s.id { return }
-	ed.paste = Editor_Paste_Idle{}
+	ed.paste = Editor_Paste_Idle {}
 	switch s.format {
 	case .Image:
 		if !r.ok || len(r.data) == 0 { editor_paste_ask(ed, .Text, s.at); return }
@@ -998,7 +1023,7 @@ editor_paste_reply :: proc(ed: ^Editor, r: platform.Clipboard_Reply) {
 			editor_decode_free(work)
 		}
 		if !tasks.add(ui.chores(), run, work) { editor_decode_free(work); return }
-		ed.paste = Editor_Paste_Decoding{work = work, at = s.at}
+		ed.paste = Editor_Paste_Decoding {work = work, at = s.at}
 	case .Text:
 		if !r.ok || !edit_paste_text(&ed.model, r.text, s.at) { editor_paste_nothing(ed) }
 	case .Html, .Files:
@@ -1016,8 +1041,8 @@ editor_paste_take :: proc(ed: ^Editor) {
 	#partial switch s in ed.paste {
 	case Editor_Paste_Decoding:
 		if intrinsics.atomic_load(&s.work.state) != .Done { return }
-		ed.paste = Editor_Paste_Idle{}
-		work := s.work
+		ed.paste = Editor_Paste_Idle {}
+		work    := s.work
 		defer editor_decode_free(work)
 		if !work.ok {
 			app_announce(ed.app, .Bad, i18n.tr("The clipboard's picture cannot be read"), "", &ed.host)
@@ -1026,8 +1051,8 @@ editor_paste_take :: proc(ed: ^Editor) {
 		editor_image_add(ed, work.rgba, work.size, s.at)
 	case Editor_Paste_Reading:
 		if intrinsics.atomic_load(&s.work.state) != .Done { return }
-		ed.paste = Editor_Paste_Idle{}
-		work := s.work
+		ed.paste = Editor_Paste_Idle {}
+		work    := s.work
 		defer editor_load_free(work)
 		if !work.ok {
 			app_announce(ed.app, .Bad, i18n.tr("The picture cannot be read: it is not a PNG, JPEG, WebP or BMP file, or it is gone."), "", &ed.host)
@@ -1042,7 +1067,7 @@ editor_image_add :: proc(ed: ^Editor, rgba: []u8, size: [2]int, at: Edit_Vec) {
 	most := render.max_texture_size(&ed.app.shared.r)
 	if size.x <= 0 || size.y <= 0 || size.x > most || size.y > most || len(rgba) < size.x * size.y * 4 { return }
 	ed.image_next += 1
-	collections.append(&ed.images, Edit_Image{id = ed.image_next, size = size, rgba = (slice.clone(rgba, context.allocator) or_else nil)})
+	collections.append(&ed.images, Edit_Image {id = ed.image_next, size = size, rgba = (slice.clone(rgba, context.allocator) or_else nil)})
 	edit_paste_image(&ed.model, ed.image_next, size, at)
 	ed.host.settle = max(ed.host.settle, 2)
 }
@@ -1056,7 +1081,7 @@ editor_paste_stop :: proc(ed: ^Editor) {
 	case Editor_Paste_Reading:
 		if _, given_up := intrinsics.atomic_compare_exchange_strong(&s.work.state, .Running, .Given_Up); !given_up { editor_load_free(s.work) }
 	}
-	ed.paste = Editor_Paste_Idle{}
+	ed.paste = Editor_Paste_Idle {}
 }
 
 // Where an inserted picture, pointer or emoji lands: under the pointer when it is on the canvas, else at its centre.
@@ -1077,7 +1102,7 @@ editor_insert_path :: proc(ed: ^Editor, path: string, at: Edit_Vec) {
 		editor_load_free(work)
 		return
 	}
-	ed.paste = Editor_Paste_Reading{work = work, at = at}
+	ed.paste = Editor_Paste_Reading {work = work, at = at}
 }
 
 // Ctrl+I: the system's dialog for a picture file (on the chores: it waits for the person); the file chosen is read.
@@ -1086,28 +1111,30 @@ editor_insert_path :: proc(ed: ^Editor, path: string, at: Edit_Vec) {
 editor_insert_file :: proc(ed: ^Editor) {
 	Ask :: struct { app: ^App, editor, serial: u64, at: Edit_Vec }
 	ed.insert_serial += 1
-	patterns := [5]string{"*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"}
-	filters := [1]platform.File_Filter{{i18n.tr("Pictures"), patterns[:]}}
-	ask := (memory.new(Ask, context.allocator) or_else nil)
-	ask^ = {ed.app, ed.id, ed.insert_serial, editor_insert_at(ed)}
-	ui.file_dialog(&ed.host.state, .Open, {title = i18n.tr("Insert a picture"), filters = filters[:], remember_id = "cliche-insert"}, proc(r: platform.Dialog_Result, user: rawptr) {
-		ask := (^Ask)(user)
-		defer memory.free(ask, context.allocator)
-		ed := editor_find(ask.app, ask.editor)
-		if ed == nil || !ed.has_picture || ed.insert_serial != ask.serial { return }
-		if r.status == .Chosen && len(r.paths) > 0 { editor_insert_path(ed, r.paths[0], ask.at) }
-	}, ask)
+	patterns         := [5]string {"*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"}
+	filters := [1]platform.File_Filter {{i18n.tr("Pictures"), patterns[:]}}
+	ask     := (memory.new(Ask, context.allocator) or_else nil)
+	ask^     = {ed.app, ed.id, ed.insert_serial, editor_insert_at(ed)}
+	ui.file_dialog(&ed.host.state, .Open, { title = i18n.tr("Insert a picture"), filters = filters[:], remember_id = "cliche-insert" }, proc(r: platform.Dialog_Result, user: rawptr) {
+			ask := (^Ask)(user)
+			defer memory.free(ask, context.allocator)
+			ed := editor_find(ask.app, ask.editor)
+			if ed == nil || !ed.has_picture || ed.insert_serial != ask.serial { return }
+			if r.status == .Chosen && len(r.paths) > 0 { editor_insert_path(ed, r.paths[0], ask.at) }
+		}, ask)
 }
 
 // Ctrl+Shift+I: the newest screenshot of the history whose file is there, read and put on the picture.
 @(private = "file")
 editor_insert_last :: proc(ed: ^Editor) {
 	h := &ed.app.history_window.history
+
 	#reverse for e in collections.to_slice(&h.entries) {
 		if !history_kind_picture(e.kind) || e.path == "" || e.missing { continue }
 		editor_insert_path(ed, e.path, editor_insert_at(ed))
 		return
 	}
+
 	app_announce(ed.app, .Info, i18n.tr("No screenshot"), i18n.tr("The history has no screenshot with its file."), &ed.host)
 }
 
@@ -1125,15 +1152,15 @@ editor_decode_free :: proc(work: ^Editor_Decode_Work) {
 // Each build: the theme, as the main window has it.
 @(private = "file")
 editor_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
-	ed := (^Editor)(h.user)
-	app := ed.app
-	a := app.settings.appearance
+	ed     := (^Editor)(h.user)
+	app    := ed.app
+	a      := app.settings.appearance
 	choice := prefs_page.appearance_choice(a)
 	choice.glow = 1
 	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &ed.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !ed.theme_shown.light)
 	}
-	bp.base = ui.Style{pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = a.font_size, text_pad = 6, cursor = .Arrow}
+	bp.base = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = a.font_size, text_pad = 6, cursor = .Arrow}
 }
 
 // The window's close (its title bar's, Alt+F4): a file being read, or one that could not be, closes at once; a picture
@@ -1150,31 +1177,34 @@ editor_host_close :: proc(h: ^host.Host) {
 // dialog or menu open, and not on the text field; a release, a move or the wheel when a gesture goes on.
 @(private = "file")
 editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
-	ed := (^Editor)(h.user)
-	m := &ed.model
+	ed  := (^Editor)(h.user)
+	m   := &ed.model
 	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
+
 	// (a file dropped opens with a picture or without one: before anything else)
 	for e in events {
 		#partial switch e.kind {
 		case .Drop_Enter, .Drop_Over, .Drop_Leave, .Drop: editor_drop_event(ed, e)
 		}
 	}
+
 	if !ed.has_picture {
 		return events
 	}
-	blocked := editor_views_open(ed) || ed.drop_due || ed.exporting || ed.export_wait || ui.menu_any_open()
+	blocked   := editor_views_open(ed) || ed.drop_due || ed.exporting || ed.export_wait || ui.menu_any_open()
 	_, typing := m.mode.(Edit_Typing)
+
 	for e in events {
 		#partial switch e.kind {
 		case .Clipboard_Data:
-			editor_paste_reply(ed, e.clipboard)   // (another's ask, a field's paste, goes on to the widgets)
+			editor_paste_reply(ed, e.clipboard) // (another's ask, a field's paste, goes on to the widgets)
 		case .Key_Press:
 			if e.key == .Space && !typing && !blocked && !e.repeat { ed.space = true }
 		case .Key_Release:
 			if e.key == .Space { ed.space = false }
 		case .Mouse_Move:
 			ed.pointer, ed.has_pointer = e.pos, true
-			if !edit_idle(m) && !typing { edit_step(m, Edit_Move{at = e.pos, shift = .Shift in e.mods}) }
+			if !edit_idle(m) && !typing { edit_step(m, Edit_Move { at = e.pos, shift = .Shift in e.mods }) }
 			editor_hover(ed)
 		case .Mouse_Leave:
 			ed.has_pointer = false
@@ -1183,23 +1213,23 @@ editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Even
 			if ed.color_target != .None {
 				// (the colour popover takes its own presses; one elsewhere closes it and does nothing else on the canvas)
 				anchor := ed.color_anchor[ed.color_target]
-				if !edit_box_contains(ed.color_rect, e.pos) && !edit_box_contains({anchor.min, anchor.max}, e.pos) { ed.color_target = .None }
+				if !edit_box_contains(ed.color_rect, e.pos) && !edit_box_contains({ anchor.min, anchor.max }, e.pos) { ed.color_target = .None }
 				break
 			}
 			if blocked || !edit_box_contains(m.view.canvas, e.pos) { break }
 			if typing && edit_box_contains(ed.field_rect, e.pos) { break }
 			button: Edit_Button
 			#partial switch e.button {
-			case .Left:   button = .Left
+			case .Left: button = .Left
 			case .Middle: button = .Middle
-			case .Right:  button = .Right
-			case:         continue
+			case .Right: button = .Right
+			case: continue
 			}
 			double := button == .Left && time.monotonic_diff(ed.last_press, e.stamp) < EDITOR_DOUBLE_CLICK_MS * time.Millisecond &&
-				abs(e.pos.x - ed.last_press_at.x) <= EDITOR_DOUBLE_CLICK_PX && abs(e.pos.y - ed.last_press_at.y) <= EDITOR_DOUBLE_CLICK_PX
+			abs(e.pos.x - ed.last_press_at.x) <= EDITOR_DOUBLE_CLICK_PX && abs(e.pos.y - ed.last_press_at.y) <= EDITOR_DOUBLE_CLICK_PX
 			if button == .Left { ed.last_press, ed.last_press_at = e.stamp, e.pos }
 			was_idle := edit_idle(m)
-			took := edit_step(m, Edit_Press{at = e.pos, button = button, shift = .Shift in e.mods, pan = ed.space, double = double})
+			took     := edit_step(m, Edit_Press {at = e.pos, button = button, shift = .Shift in e.mods, pan = ed.space, double = double})
 			// (a right press that took a shape: its menu, in the next build; one that ended a text opens nothing)
 			if took && button == .Right && was_idle && edit_has_selection(m) { ed.shape_menu_due, ed.shape_menu_at = true, e.pos }
 			_, typing = m.mode.(Edit_Typing)
@@ -1209,16 +1239,17 @@ editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Even
 			if edit_idle(m) || typing { break }
 			button := Edit_Button.Left
 			if e.button == .Middle { button = .Middle } else if e.button == .Right { button = .Right }
-			edit_step(m, Edit_Release{at = e.pos, button = button, shift = .Shift in e.mods})
+			edit_step(m, Edit_Release {at = e.pos, button = button, shift = .Shift in e.mods})
 			editor_hover(ed)
 			continue
 		case .Scroll:
 			if blocked || ed.color_target != .None || !edit_box_contains(m.view.canvas, e.pos) { break }
-			edit_step(m, Edit_Wheel{at = e.pos, delta = e.delta, zoom = .Ctrl in e.mods, sideways = .Shift in e.mods})
+			edit_step(m, Edit_Wheel {at = e.pos, delta = e.delta, zoom = .Ctrl in e.mods, sideways = .Shift in e.mods})
 			continue
 		}
 		collections.append(&out, e)
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -1243,7 +1274,9 @@ editor_drop_event :: proc(ed: ^Editor, e: platform.Event) {
 		d := platform.drop_data(win)
 		if d == nil { return }
 		open, left_out := drop_pictures(collections.to_slice(&d.files))
+
 		for p in open { collections.append(&ed.drops, (strings.clone(p, context.allocator) or_else "")) }
+
 		if left_out { app_announce(ed.app, .Info, i18n.tr("Only pictures open here"), i18n.tr("PNG, JPEG, WebP and BMP files, each in an editor of its own."), &ed.host) }
 		platform.drop_data_release(win)
 	case .Drop_Leave:
@@ -1254,12 +1287,14 @@ editor_drop_event :: proc(ed: ^Editor, e: platform.Event) {
 @(private = "file")
 editor_drops_open :: proc(ed: ^Editor) {
 	if ed.drops.count == 0 { return }
-	paths := ed.drops
+	paths   := ed.drops
 	ed.drops = {}
 	defer {
 		for p in collections.to_slice(&paths) { memory.free(p, context.allocator) }
+
 		collections.destroy(&paths)
 	}
+
 	for p in collections.to_slice(&paths) { editor_open_file(ed.app, p) }
 }
 
@@ -1268,21 +1303,22 @@ editor_drops_open :: proc(ed: ^Editor) {
 editor_hover :: proc(ed: ^Editor) {
 	m := &ed.model
 	switch s in m.mode {
-	case Edit_Panning:  ed.hover = .Grabbing; return
-	case Edit_Moving:   ed.hover = .Move; return
+	case Edit_Panning: ed.hover = .Grabbing; return
+	case Edit_Moving: ed.hover = .Move; return
 	case Edit_Resizing: ed.hover = handle_cursor(s.handle); return
 	case Edit_Drawing, Edit_Cropping, Edit_Cutting, Edit_Selecting: ed.hover = .Crosshair; return
-	case Edit_Typing:   ed.hover = .Text; return
+	case Edit_Typing: ed.hover = .Text; return
 	case Edit_Idle:
 	}
 	switch {
-	case ed.space:                          ed.hover = .Grab; return
-	case !ed.has_pointer:                   ed.hover = .Arrow; return
+	case ed.space: ed.hover = .Grab; return
+	case !ed.has_pointer: ed.hover = .Arrow; return
 	}
 	p := edit_to_picture(m.view, ed.pointer)
 	if m.tool == .Crop {
-		at, has := edit_crop_handles(&m.doc)
+		at, has   := edit_crop_handles(&m.doc)
 		tolerance := EDIT_HANDLE_PX / m.view.zoom
+
 		for h in Edit_Handle {
 			if h in has && abs(p.x - at[h].x) <= tolerance && abs(p.y - at[h].y) <= tolerance { ed.hover = handle_cursor(h); return }
 		}
@@ -1297,7 +1333,7 @@ editor_hover :: proc(ed: ^Editor) {
 	}
 	switch m.tool {
 	case .Select: ed.hover = .Arrow
-	case .Text:   ed.hover = .Text
+	case .Text: ed.hover = .Text
 	case .Rectangle, .Ellipse, .Arrow, .Line, .Pen, .Balloon, .Highlighter, .Pixelate, .Blur, .Eraser, .Magnify, .Step, .Crop, .Cut_Out:
 		ed.hover = .Crosshair
 	}
@@ -1308,9 +1344,9 @@ handle_cursor :: proc(h: Edit_Handle) -> platform.Cursor {
 	switch h {
 	case .Top_Left, .Bottom_Right, .Scale: return .Resize_NWSE
 	case .Top_Right, .Bottom_Left: return .Resize_NESW
-	case .Top, .Bottom:            return .Resize_V
-	case .Left, .Right:            return .Resize_H
-	case .Start, .End, .Tail:      return .Crosshair
+	case .Top, .Bottom: return .Resize_V
+	case .Left, .Right: return .Resize_H
+	case .Start, .End, .Tail: return .Crosshair
 	case .None:
 	}
 	return .Arrow
@@ -1325,18 +1361,18 @@ editor_action_enabled :: proc(ed: ^Editor, a: Editor_Action) -> bool {
 	m := &ed.model
 	if !ed.has_picture || ed.export_wait || ed.done_due { return a == .Close || a == .Keys }
 	#partial switch a {
-	case .Undo:                         return edit_can_undo(m)
-	case .Redo:                         return edit_can_redo(m)
+	case .Undo: return edit_can_undo(m)
+	case .Redo: return edit_can_redo(m)
 	case .Paste, .Insert_File, .Insert_Last, .Insert_Cursor: return edit_idle(m)
-	case .Select_All:                   return edit_idle(m) && m.doc.shapes.count > 0
+	case .Select_All: return edit_idle(m) && m.doc.shapes.count > 0
 	case .Rotate_Right, .Rotate_Left, .Rotate_Half, .Flip_Across, .Flip_Down, .Resize, .Canvas:
 		return edit_idle(m)
-	case .Auto_Crop:                    return edit_idle(m) && ed.trim_work == nil && !editor_picture_pending(ed)
-	case .Delete, .Duplicate, .Nudge:   return edit_idle(m) && edit_has_selection(m)
-	case .Delete_All:                   return edit_idle(m) && m.doc.shapes.count > 0
+	case .Auto_Crop: return edit_idle(m) && ed.trim_work == nil && !editor_picture_pending(ed)
+	case .Delete, .Duplicate, .Nudge: return edit_idle(m) && edit_has_selection(m)
+	case .Delete_All: return edit_idle(m) && m.doc.shapes.count > 0
 	case .Bring_To_Front, .Bring_Forward, .Send_Backward, .Send_To_Back:
 		for o in EDITOR_ORDERS { if o.action == a { return edit_can_order(m, o.order) } }
-	case .Remove_Crop:                  return edit_idle(m) && m.doc.has_crop
+	case .Remove_Crop: return edit_idle(m) && m.doc.has_crop
 	case .Save_As:
 		_, idle := ed.save_as.(Editor_Save_As_Idle)
 		return idle
@@ -1350,43 +1386,43 @@ editor_action :: proc(ed: ^Editor, a: Editor_Action) {
 	if ed.exporting && a != .Close && a != .Keys { return }
 	switch a {
 	case .Tool_Select, .Tool_Rectangle, .Tool_Ellipse, .Tool_Arrow, .Tool_Line, .Tool_Pen, .Tool_Text, .Tool_Balloon, .Tool_Highlighter,
-	     .Tool_Pixelate, .Tool_Blur, .Tool_Eraser, .Tool_Magnify, .Tool_Step, .Tool_Crop, .Tool_Cut_Out:
+		.Tool_Pixelate, .Tool_Blur, .Tool_Eraser, .Tool_Magnify, .Tool_Step, .Tool_Crop, .Tool_Cut_Out:
 		edit_tool_set(m, Edit_Tool(int(a) - int(Editor_Action.Tool_Select)))
-	case .Undo:        edit_undo(m)
-	case .Redo:        edit_redo(m)
-	case .Paste:       editor_paste_begin(ed)
-	case .Select_All:  edit_select_all(m)
+	case .Undo: edit_undo(m)
+	case .Redo: edit_redo(m)
+	case .Paste: editor_paste_begin(ed)
+	case .Select_All: edit_select_all(m)
 	case .Insert_File: editor_insert_file(ed)
 	case .Insert_Last: editor_insert_last(ed)
 	case .Insert_Cursor: edit_add_cursor(m, editor_insert_at(ed))
 	case .Rotate_Right: edit_picture_change(m, {kind = .Rotate, quarters = 1})
-	case .Rotate_Left:  edit_picture_change(m, {kind = .Rotate, quarters = 3})
-	case .Rotate_Half:  edit_picture_change(m, {kind = .Rotate, quarters = 2})
-	case .Flip_Across:  edit_picture_change(m, {kind = .Flip, across = true})
-	case .Flip_Down:    edit_picture_change(m, {kind = .Flip, across = false})
-	case .Resize:       editor_size_dialog_open(ed, margins = false)
-	case .Canvas:       editor_size_dialog_open(ed, margins = true)
-	case .Auto_Crop:    editor_trim_begin(ed)
-	case .Delete:      edit_delete(m)
-	case .Delete_All:  edit_delete_all(m)
-	case .Duplicate:   edit_duplicate(m)
+	case .Rotate_Left: edit_picture_change(m, {kind = .Rotate, quarters = 3})
+	case .Rotate_Half: edit_picture_change(m, {kind = .Rotate, quarters = 2})
+	case .Flip_Across: edit_picture_change(m, {kind = .Flip, across = true})
+	case .Flip_Down: edit_picture_change(m, {kind = .Flip, across = false})
+	case .Resize: editor_size_dialog_open(ed, margins = false)
+	case .Canvas: editor_size_dialog_open(ed, margins = true)
+	case .Auto_Crop: editor_trim_begin(ed)
+	case .Delete: edit_delete(m)
+	case .Delete_All: edit_delete_all(m)
+	case .Duplicate: edit_duplicate(m)
 	case .Bring_To_Front, .Bring_Forward, .Send_Backward, .Send_To_Back:
 		for o in EDITOR_ORDERS { if o.action == a { edit_order(m, o.order) } }
 	case .Remove_Crop: edit_crop_clear(m)
-	case .Zoom_In:     edit_view_zoom_centre(m, EDIT_ZOOM_STEP)
-	case .Zoom_Out:    edit_view_zoom_centre(m, 1 / EDIT_ZOOM_STEP)
-	case .Zoom_Fit:    edit_view_fit(m)
+	case .Zoom_In: edit_view_zoom_centre(m, EDIT_ZOOM_STEP)
+	case .Zoom_Out: edit_view_zoom_centre(m, 1 / EDIT_ZOOM_STEP)
+	case .Zoom_Fit: edit_view_fit(m)
 	case .Zoom_Actual: edit_view_zoom_to(m, 1)
-	case .Copy:        editor_export_start(ed, .Copy)
-	case .Save:        editor_export_start(ed, .Save)
-	case .Save_As:     editor_save_as_begin(ed)
-	case .Upload:      editor_export_start(ed, .Upload)
-	case .Pin:         editor_export_start(ed, .Pin)
-	case .Print:       editor_export_start(ed, .Print)
-	case .Done:        editor_export_start(ed, .Done)
-	case .Close:       editor_close_asked(ed)
-	case .Keys:        ui.shortcuts_sheet_open(&ed.sheet, slice.enumerated_array(&EDITOR_ACTIONS), i18n.tr("The editor's keys"))
-	case .Nudge:       edit_nudge(m, {1, 0})
+	case .Copy: editor_export_start(ed, .Copy)
+	case .Save: editor_export_start(ed, .Save)
+	case .Save_As: editor_save_as_begin(ed)
+	case .Upload: editor_export_start(ed, .Upload)
+	case .Pin: editor_export_start(ed, .Pin)
+	case .Print: editor_export_start(ed, .Print)
+	case .Done: editor_export_start(ed, .Done)
+	case .Close: editor_close_asked(ed)
+	case .Keys: ui.shortcuts_sheet_open(&ed.sheet, slice.enumerated_array(&EDITOR_ACTIONS), i18n.tr("The editor's keys"))
+	case .Nudge: edit_nudge(m, {1, 0})
 	}
 	editor_hover(ed)
 }
@@ -1419,7 +1455,7 @@ editor_export_start :: proc(ed: ^Editor, purpose: Edit_Export_Purpose) {
 		if purpose == .Save_As { editor_save_as_stop(ed) }
 		return
 	}
-	if _, typing := m.mode.(Edit_Typing); typing { edit_step(m, Edit_Type_End{keep = true}) }
+	if _, typing := m.mode.(Edit_Typing); typing { edit_step(m, Edit_Type_End { keep = true }) }
 	if !edit_idle(m) {
 		if purpose == .Save_As { editor_save_as_stop(ed) }
 		return
@@ -1431,13 +1467,13 @@ editor_export_start :: proc(ed: ^Editor, purpose: Edit_Export_Purpose) {
 	}
 	if purpose == .Copy && !edit_changed(m) && len(ed.shot.rgba) > 0 {
 		// (unedited picture: skip GPU offscreen render and readback, encode directly off the main thread)
-		copy_shot := Shot{
-			rgba = (slice.clone(ed.shot.rgba, context.allocator) or_else nil),
-			size = ed.shot.size,
+		copy_shot := Shot {
+			rgba   = (slice.clone(ed.shot.rgba, context.allocator) or_else nil),
+			size   = ed.shot.size,
 			source = ed.shot.source,
-			scale = ed.shot.scale,
+			scale  = ed.shot.scale,
 		}
-		worker_send(&ed.app.worker, Job_Copy_Encode{editor = ed.id, shot = copy_shot})
+		worker_send(&ed.app.worker, Job_Copy_Encode {editor = ed.id, shot = copy_shot})
 		return
 	}
 	ed.color_target = .None
@@ -1448,7 +1484,7 @@ editor_export_start :: proc(ed: ^Editor, purpose: Edit_Export_Purpose) {
 		return
 	}
 	edit_export_begin(&ed.export, purpose, &m.doc)
-	ed.exporting = true
+	ed.exporting   = true
 	ed.host.settle = max(ed.host.settle, 2)
 }
 
@@ -1459,14 +1495,14 @@ editor_export_poll :: proc(ed: ^Editor) {
 	shot, status := edit_export_poll(&app.shared.r, &ed.export, ed.shot.source)
 	switch status {
 	case .Pending, .None:
-		ed.host.settle = max(ed.host.settle, 2)   // (frames go on until the copy is read)
+		ed.host.settle = max(ed.host.settle, 2) // (frames go on until the copy is read)
 		return
 	case .Failed:
 		purpose := ed.export.purpose
 		edit_export_free(&ed.export)
 		ed.exporting = false
 		if purpose == .Save_As { editor_save_as_stop(ed) }
-		app_announce(app, .Bad, i18n.tr("The picture could not be made"), purpose == .Done ? i18n.tr("Nothing was done with it.") : "", &ed.host)
+		app_announce(app, .Bad, i18n.tr("The picture could not be made"), purpose == .Done ?i18n.tr("Nothing was done with it."): "", &ed.host)
 		return
 	case .Ready:
 	}
@@ -1478,18 +1514,18 @@ editor_export_poll :: proc(ed: ^Editor) {
 		editor_done(ed, shot)
 	case .Copy:
 		// (its PNG is made on the worker: editor_copied puts it on the clipboard)
-		worker_send(&app.worker, Job_Copy_Encode{editor = ed.id, shot = shot})
+		worker_send(&app.worker, Job_Copy_Encode {editor = ed.id, shot = shot})
 	case .Save:
-		save_submit(app, Job_Save{editor = ed.id, shot = shot, folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
+		save_submit(app, Job_Save {editor = ed.id, shot = shot, folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
 	case .Save_As:
 		editor_save_as_write(ed, shot)
 	case .Upload:
 		app_announce(app, .Info, i18n.tr("Uploading…"), "", &ed.host)
-		worker_send(&app.worker, Job_Upload{editor = ed.id, shot = shot, uploader = (strings.clone(app.settings.uploader, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
+		worker_send(&app.worker, Job_Upload {editor = ed.id, shot = shot, uploader = (strings.clone(app.settings.uploader, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
 	case .Pin:
 		// (as large on the screen as the picture it came from: its pixels per logical pixel; after the frame: its window
 		// may open now)
-		pinned := shot
+		pinned      := shot
 		pinned.scale = ed.shot.scale
 		pin_open(app, pinned)
 	case .Print:
@@ -1531,6 +1567,7 @@ editor_build :: proc(h: ^host.Host, size: host.Vec2) {
 	editor_palette_feed(ed)
 	if !ui.menu_any_open() {
 		ui.palette_keys(&ed.palette)
+
 		for a in Editor_Action {
 			if EDITOR_ACTIONS[a].scope != .Window { continue }
 			if ui.command_pressed(EDITOR_ACTIONS[a], !editor_action_enabled(ed, a)) { editor_action(ed, a); break }
@@ -1544,12 +1581,13 @@ editor_build :: proc(h: ^host.Host, size: host.Vec2) {
 	// (while a text is typed, its field has the keys: no command takes a letter from it; nor while the colour popover
 	// is open: its field takes a colour's letters)
 	_, typing := m.mode.(Edit_Typing)
-	dialog := editor_views_open(ed) || ed.drop_due || ed.color_target != .None
+	dialog    := editor_views_open(ed) || ed.drop_due || ed.color_target != .None
 	if !dialog && !typing && !ed.exporting && !ed.export_wait {
 		if ui.key_press(.Escape) {
 			if !edit_deselect(m) { editor_close_asked(ed) }
 		}
 		editor_nudge_keys(ed)
+
 		for a in Editor_Action {
 			if a == .Nudge || EDITOR_ACTIONS[a].scope == .Window { continue }
 			if ui.command_pressed(EDITOR_ACTIONS[a], !editor_action_enabled(ed, a)) { editor_action(ed, a); break }
@@ -1558,14 +1596,14 @@ editor_build :: proc(h: ^host.Host, size: host.Vec2) {
 
 	canvas: ui.Rect
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
-	if ui.column(flags = {.Draw_Background}, id = "###editor") {   // (the theme's surface: the host only clears to black)
+	if ui.column(flags = { .Draw_Background }, id = "###editor") { // (the theme's surface: the host only clears to black)
 		window_title_bar(&ed.host, i18n.tr("Cliche editor"), em)
 		editor_tools_bar(ed, em)
 		ui.next({width = ui.fill(), height = ui.fill(), cursor = ed.hover, bg = ui.color("well")})
 		b := ui.build_box({.Clickable, .Clip, .Draw_Background}, "###canvas")
 		b.custom, b.custom_user = editor_canvas_draw, ed
-		_ = ui.signal(b)
-		canvas = b.rect   // (last frame's layout: where the canvas is)
+		_      = ui.signal(b)
+		canvas = b.rect // (last frame's layout: where the canvas is)
 		editor_actions_bar(ed, em)
 	}
 	// (the button the popover opened from is gone: a property the selection no longer has)
@@ -1587,14 +1625,14 @@ editor_build :: proc(h: ^host.Host, size: host.Vec2) {
 editor_waiting :: proc(ed: ^Editor, em: f32) {
 	if ui.key_press(.Escape) || ui.command_pressed(EDITOR_ACTIONS[.Close]) { ed.close_due = true }
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
-	if ui.column(flags = {.Draw_Background}, id = "###editor_waiting") {
+	if ui.column(flags = { .Draw_Background }, id = "###editor_waiting") {
 		// (its title bar while it waits too: the window moves and closes as always)
 		window_title_bar(&ed.host, i18n.tr("Cliche editor"), em)
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, cross = .Center})
 		if ui.column(id = "###waiting") {
 			ui.spacer(ui.pct(0.4))
-			text := ed.load_problem != "" ? ed.load_problem : i18n.tr("Reading the picture…")
-			if ui.tags(ed.load_problem != "" ? "bad" : "weak") {
+			text := ed.load_problem != "" ?ed.load_problem: i18n.tr("Reading the picture…")
+			if ui.tags(ed.load_problem != "" ?"bad": "weak") {
 				ui.next({width = ui.text_size(em), height = ui.px(em * 2)})
 				ui.label(fmt.temp("{}###waiting_text", text))
 			}
@@ -1606,26 +1644,27 @@ editor_waiting :: proc(ed: ^Editor, em: f32) {
 editor_nudge_keys :: proc(ed: ^Editor) {
 	m := &ed.model
 	if !edit_idle(m) || !edit_has_selection(m) { return }
-	@(static) dirs := [4]platform.Key{.Left, .Right, .Up, .Down}
-	@(static) steps := [4]Edit_Vec{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}
+	@(static) dirs := [4]platform.Key {.Left, .Right, .Up, .Down}
+	@(static) steps := [4]Edit_Vec {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}
+
 	for k, i in dirs {
 		if ui.key_press(k) { edit_nudge(m, steps[i]) }
-		if ui.key_press(k, {.Shift}) { edit_nudge(m, steps[i] * EDIT_NUDGE_FAST) }
+		if ui.key_press(k, { .Shift }) { edit_nudge(m, steps[i] * EDIT_NUDGE_FAST) }
 	}
 }
 
 // The field of the text being typed, over the canvas where the text is.
 @(private = "file")
 editor_text_field :: proc(ed: ^Editor, em: f32) {
-	app := ed.app
-	m := &ed.model
+	app       := ed.app
+	m         := &ed.model
 	s, typing := m.mode.(Edit_Typing)
 	if !typing {
 		if ed.field_shown { ui.set_focus(0) }
 		ed.field_shown = false
 		return
 	}
-	sh := &m.doc.shapes.data[s.index]
+	sh    := &m.doc.shapes.data[s.index]
 	fresh := ed.field_typing != m.typing
 	if fresh {
 		ed.field_typing = m.typing
@@ -1633,25 +1672,27 @@ editor_text_field :: proc(ed: ^Editor, em: f32) {
 		ui.text_edit_select_all(&ed.field)
 	}
 	size := max(edit_text_px(&m.doc, sh) * m.view.zoom, em * 0.8)
-	face := sh.style.bold && ed.font_bold != 0 ? ed.font_bold : app.shared.font
-	at := edit_to_window(m.view, edit_text_origin(&m.doc, sh))
-	pad := math.round(em * ui.SPACE_1)
+	face := sh.style.bold && ed.font_bold != 0 ?ed.font_bold: app.shared.font
+	at   := edit_to_window(m.view, edit_text_origin(&m.doc, sh))
+	pad  := math.round(em * ui.SPACE_1)
 	// (as wide as its longest line, as tall as its lines: the field grows with what is typed; a pass over the text
 	// typed, not over the document)
 	text := ui.text_edit_string(&ed.field)
 	text_w: f32
 	lines := 1
-	rest := text
+	rest  := text
+
 	for {
-		nl := strings.index_byte(rest, '\n')
-		text_w = max(text_w, font.text_width(&app.shared.fonts, face, size, nl < 0 ? rest : rest[:nl]))
+		nl    := strings.index_byte(rest, '\n')
+		text_w = max(text_w, font.text_width(&app.shared.fonts, face, size, nl < 0 ?rest: rest[:nl]))
 		if nl < 0 { break }
-		rest = rest[nl + 1:]
+		rest   = rest[nl + 1:]
 		lines += 1
 	}
+
 	w := max(text_w + 2 * pad + size, em * 8)
 	// (the field's own line height: text_edit's is its font's and a little more)
-	lh := math.round(font.metrics(&app.shared.fonts, face, size).line_height * 1.15)
+	lh  := math.round(font.metrics(&app.shared.fonts, face, size).line_height * 1.15)
 	hgt := f32(lines) * lh + 2 * pad
 	ed.field_rect = {at - pad, at - pad + {w, hgt}}
 	ui.next({fixed_x = at.x - pad, fixed_y = at.y - pad, width = ui.px(w), height = ui.px(hgt), font = face, font_size = size, text_pad = pad, fg = edit_color(sh.style.color)})
@@ -1659,11 +1700,11 @@ editor_text_field :: proc(ed: ^Editor, em: f32) {
 	if fresh || !ed.field_shown { ui.set_focus(res.box.key) }
 	ed.field_shown = true
 	// (what was typed in the frame of Enter is kept with it)
-	if res.changed { edit_step(m, Edit_Typed{text = ui.text_edit_string(&ed.field)}) }
+	if res.changed { edit_step(m, Edit_Typed { text = ui.text_edit_string(&ed.field) }) }
 	if res.committed {
-		edit_step(m, Edit_Type_End{keep = true})
+		edit_step(m, Edit_Type_End {keep = true})
 	} else if res.cancelled {
-		edit_step(m, Edit_Type_End{keep = false})
+		edit_step(m, Edit_Type_End {keep = false})
 	}
 }
 
@@ -1674,7 +1715,7 @@ editor_text_field :: proc(ed: ^Editor, em: f32) {
 editor_tool_buttons :: proc(ed: ^Editor, tools: []Edit_Tool) {
 	for t in tools {
 		a := Editor_Action(int(Editor_Action.Tool_Select) + int(t))
-		if ui.toolbar_tool(fmt.temp("tool{}", int(t)), {command = EDITOR_ACTIONS[a], on = ed.model.tool == t}) { editor_action(ed, a) }
+		if ui.toolbar_tool(fmt.temp("tool{}", int(t)), { command = EDITOR_ACTIONS[a], on = ed.model.tool == t }) { editor_action(ed, a) }
 	}
 }
 
@@ -1689,20 +1730,20 @@ editor_tools_bar :: proc(ed: ^Editor, em: f32) {
 	if ui.row(id = "###tools_row") {
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.fill()})
-		if ui.toolbar("editor_tools", {overflow = .Wrap, align = .Center}) {
-			if ui.toolbar_group("tools", {title = i18n.tr("Drawing")}) {
+		if ui.toolbar("editor_tools", { overflow = .Wrap, align = .Center }) {
+			if ui.toolbar_group("tools", { title = i18n.tr("Drawing") }) {
 				editor_tool_buttons(ed, {.Select, .Rectangle, .Ellipse, .Arrow, .Line, .Pen})
 			}
-			if ui.toolbar_group("annotations", {title = i18n.tr("Annotations")}) {
+			if ui.toolbar_group("annotations", { title = i18n.tr("Annotations") }) {
 				editor_tool_buttons(ed, {.Text, .Balloon, .Highlighter})
 			}
-			if ui.toolbar_group("redaction", {title = i18n.tr("Redaction")}) {
+			if ui.toolbar_group("redaction", { title = i18n.tr("Redaction") }) {
 				editor_tool_buttons(ed, {.Pixelate, .Blur, .Eraser})
 			}
-			if ui.toolbar_group("emphasis", {title = i18n.tr("Emphasis")}) {
+			if ui.toolbar_group("emphasis", { title = i18n.tr("Emphasis") }) {
 				editor_tool_buttons(ed, {.Magnify, .Step})
 			}
-			if ui.toolbar_group("picture_tools", {title = i18n.tr("Picture")}) {
+			if ui.toolbar_group("picture_tools", { title = i18n.tr("Picture") }) {
 				editor_tool_buttons(ed, {.Crop, .Cut_Out})
 				// (each opens its menu, built outside the bar: editor_menus)
 				ui.toolbar_tool("insert", {label = i18n.tr("Insert a picture, a pointer, an emoji"), icon = lucide.IMAGE_PLUS, menu = EDITOR_INSERT_MENU})
@@ -1722,28 +1763,29 @@ editor_actions_bar :: proc(ed: ^Editor, em: f32) {
 	if ui.row(id = "###actions_row") {
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.fill()})
-		if ui.toolbar("editor_actions", {overflow = .Wrap, align = .Center}) {
-			if ui.toolbar_group("zoom", {title = i18n.tr("Zoom")}) {
+		if ui.toolbar("editor_actions", { overflow = .Wrap, align = .Center }) {
+			if ui.toolbar_group("zoom", { title = i18n.tr("Zoom") }) {
 				// (its words are the zoom in percent; its menu, built outside the bar: editor_zoom_menu)
 				ui.toolbar_tool("zoom", {label = fmt.temp("{} %", int(math.round(ed.model.view.zoom * 100))), words = true, tip = i18n.tr("Zoom"), menu = EDITOR_ZOOM_MENU})
 			}
-			if ui.toolbar_group("picture", {title = i18n.tr("Picture"), separator = true}) {
-				for a in ([3]Editor_Action{.Undo, .Redo, .Copy}) {
-					if ui.toolbar_tool(fmt.temp("act{}", int(a)), {command = EDITOR_ACTIONS[a], disabled = !editor_action_enabled(ed, a)}) { editor_action(ed, a) }
+			if ui.toolbar_group("picture", { title = i18n.tr("Picture"), separator = true }) {
+				for a in ([3]Editor_Action { .Undo, .Redo, .Copy }) {
+					if ui.toolbar_tool(fmt.temp("act{}", int(a)), { command = EDITOR_ACTIONS[a], disabled = !editor_action_enabled(ed, a) }) { editor_action(ed, a) }
 				}
 			}
-			if ui.toolbar_group("output", {title = i18n.tr("Picture")}) {
-				if ui.toolbar_control("save", {label = i18n.tr(EDITOR_ACTIONS[.Save].label)}) { editor_save_button(ed) }
-				for a in ([2]Editor_Action{.Upload, .Pin}) {
-					if ui.toolbar_tool(fmt.temp("act{}", int(a)), {command = EDITOR_ACTIONS[a], disabled = !editor_action_enabled(ed, a)}) { editor_action(ed, a) }
+			if ui.toolbar_group("output", { title = i18n.tr("Picture") }) {
+				if ui.toolbar_control("save", { label = i18n.tr(EDITOR_ACTIONS[.Save].label) }) { editor_save_button(ed) }
+
+				for a in ([2]Editor_Action { .Upload, .Pin }) {
+					if ui.toolbar_tool(fmt.temp("act{}", int(a)), { command = EDITOR_ACTIONS[a], disabled = !editor_action_enabled(ed, a) }) { editor_action(ed, a) }
 				}
 			}
 			// (Cancel ends the workflow's step as given up: what hangs on its "cancelled" runs, what needs its picture does
 			// not; Cancel and Done never part)
-			if ui.toolbar_group("end", {pinned = true}) {
+			if ui.toolbar_group("end", { pinned = true }) {
 				// (their own words, their commands' act names: the palette's Shift+Enter on Close or Done comes here)
-				if ui.toolbar_tool("cancel", {label = i18n.tr("Cancel"), words = true, command = EDITOR_ACTIONS[.Close]}) { editor_action(ed, .Close) }
-				if ui.toolbar_tool("done", {label = i18n.tr("Done"), words = true, intent = .Primary, disabled = !editor_action_enabled(ed, .Done), command = EDITOR_ACTIONS[.Done]}) { editor_action(ed, .Done) }
+				if ui.toolbar_tool("cancel", { label = i18n.tr("Cancel"), words = true, command = EDITOR_ACTIONS[.Close] }) { editor_action(ed, .Close) }
+				if ui.toolbar_tool("done", { label = i18n.tr("Done"), words = true, intent = .Primary, disabled = !editor_action_enabled(ed, .Done), command = EDITOR_ACTIONS[.Done] }) { editor_action(ed, .Done) }
 			}
 		}
 		ui.space(ui.SPACE_2)
@@ -1752,10 +1794,10 @@ editor_actions_bar :: proc(ed: ^Editor, em: f32) {
 
 @(private = "file")
 editor_save_button :: proc(ed: ^Editor) {
-	save := EDITOR_ACTIONS[.Save]
+	save    := EDITOR_ACTIONS[.Save]
 	save_as := EDITOR_ACTIONS[.Save_As]
-	choices := [1]ui.Split_Choice{{command = save_as, state = {disabled = !editor_action_enabled(ed, .Save_As)}}}
-	event := ui.split_button("save_picture", save, save_as.label, choices[:], {primary_disabled = !editor_action_enabled(ed, .Save)})
+	choices := [1]ui.Split_Choice {{command = save_as, state = {disabled = !editor_action_enabled(ed, .Save_As)}}}
+	event   := ui.split_button("save_picture", save, save_as.label, choices[:], {primary_disabled = !editor_action_enabled(ed, .Save)})
 	// Shift+Enter in the palette locates the same control for either command.
 	if b := ui.parent_box().last; b != nil {
 		ui.act_command(b, save.id)
@@ -1764,7 +1806,7 @@ editor_save_button :: proc(ed: ^Editor) {
 	switch event.part {
 	case .None:
 	case .Primary: editor_action(ed, .Save)
-	case .Menu:    editor_action(ed, .Save_As)
+	case .Menu: editor_action(ed, .Save_As)
 	}
 }
 
@@ -1772,7 +1814,7 @@ editor_save_button :: proc(ed: ^Editor) {
 // menu open, the palette's Shift+Enter on the action comes to its line).
 @(private = "file")
 editor_menu_item :: proc(ed: ^Editor, a: Editor_Action) {
-	c := EDITOR_ACTIONS[a]
+	c   := EDITOR_ACTIONS[a]
 	sig := ui.menu_item(i18n.tr(c.label), ui.command_shortcut(c), icon = c.icon, disabled = !editor_action_enabled(ed, a))
 	ui.act_command(sig.box, c.id)
 	if sig.clicked { editor_action(ed, a) }
@@ -1783,7 +1825,7 @@ editor_menu_item :: proc(ed: ^Editor, a: Editor_Action) {
 @(private = "file") EDITOR_PICTURE_MENU :: "editor_picture_menu"
 
 // The stickers' names, in EDIT_STICKERS' order (the menu's search finds them by name).
-EDITOR_STICKER_NAMES := [18]string{
+EDITOR_STICKER_NAMES := [18]string {
 	i18n.later("Thumbs up"), i18n.later("Thumbs down"), i18n.later("Check mark"), i18n.later("Cross mark"), i18n.later("Warning"),
 	i18n.later("Exclamation mark"), i18n.later("Question mark"), i18n.later("Light bulb"), i18n.later("Star"), i18n.later("Heart"),
 	i18n.later("Fire"), i18n.later("Party popper"), i18n.later("Smiling face"), i18n.later("Tears of joy"), i18n.later("Thinking face"),
@@ -1831,15 +1873,16 @@ editor_menus :: proc(ed: ^Editor) {
 editor_zoom_menu :: proc(ed: ^Editor) {
 	m := &ed.model
 	if ui.menu(EDITOR_ZOOM_MENU) {
-		c := EDITOR_ACTIONS[.Zoom_Fit]
+		c   := EDITOR_ACTIONS[.Zoom_Fit]
 		fit := ui.menu_item(i18n.tr(c.label), ui.command_shortcut(c), checked = m.view.fit)
-		ui.act_command(fit.box, c.id)   // (what the Zoom_Fit action does)
+		ui.act_command(fit.box, c.id) // (what the Zoom_Fit action does)
 		if fit.clicked { edit_view_fit(m) }
 		ui.menu_separator()
+
 		for z in EDIT_ZOOMS {
-			keys := z == 1 ? ui.command_shortcut(EDITOR_ACTIONS[.Zoom_Actual]) : ""
+			keys := z == 1 ?ui.command_shortcut(EDITOR_ACTIONS[.Zoom_Actual]): ""
 			zoom := ui.menu_item(fmt.temp("{} %", int(z * 100)), keys, checked = !m.view.fit && abs(m.view.zoom - z) < 0.001)
-			if z == 1 { ui.act_command(zoom.box, EDITOR_ACTIONS[.Zoom_Actual].id) }   // (what the Zoom_Actual action does)
+			if z == 1 { ui.act_command(zoom.box, EDITOR_ACTIONS[.Zoom_Actual].id) } // (what the Zoom_Actual action does)
 			if zoom.clicked { edit_view_zoom_to(m, z) }
 		}
 	}
@@ -1849,7 +1892,9 @@ editor_zoom_menu :: proc(ed: ^Editor) {
 @(private = "file")
 nearest :: proc(values: []f32, v: f32) -> int {
 	at := 0
+
 	for x, i in values { if abs(x - v) < abs(values[at] - v) { at = i } }
+
 	return at
 }
 
@@ -1862,129 +1907,136 @@ editor_properties :: proc(ed: ^Editor, em: f32, side: f32) {
 	style, props := edit_style_shown(m)
 	if props == {} { return }
 	before := style
-	if .Color in props { if ui.toolbar_group("colours", {title = i18n.tr("Colour"), separator = true}) {
-		if ui.toolbar_control("colours", {label = i18n.tr("Colours")}) {
-			for c, i in EDIT_COLORS {
-				if swatch(fmt.temp("swatch{}", i), c, i18n.tr(EDITOR_COLOR_NAMES[i]), style.color == c, math.round(side * 0.62)) { style.color = c }
-				ui.space(ui.TOOL_GAP)
+	if .Color in props { if ui.toolbar_group("colours", { title = i18n.tr("Colour"), separator = true }) {
+			if ui.toolbar_control("colours", { label = i18n.tr("Colours") }) {
+				for c, i in EDIT_COLORS {
+					if swatch(fmt.temp("swatch{}", i), c, i18n.tr(EDITOR_COLOR_NAMES[i]), style.color == c, math.round(side * 0.62)) { style.color = c }
+					ui.space(ui.TOOL_GAP)
+				}
+
+				// (another colour: the colour picker, in a popover anchored on this disc; the disc shows the colour when it is
+				// none of the swatches)
+				custom := !slice.contains(EDIT_COLORS[:], style.color)
+				if color_button(ed, "color_more", .Stroke, custom ?style.color: 0, custom, i18n.tr("Another colour…"), math.round(side * 0.62)) {
+					editor_color_toggle(ed, .Stroke, rgb_srgba(style.color, 1))
+				}
 			}
-			// (another colour: the colour picker, in a popover anchored on this disc; the disc shows the colour when it is
-			// none of the swatches)
-			custom := !slice.contains(EDIT_COLORS[:], style.color)
-			if color_button(ed, "color_more", .Stroke, custom ? style.color : 0, custom, i18n.tr("Another colour…"), math.round(side * 0.62)) {
-				editor_color_toggle(ed, .Stroke, rgb_srgba(style.color, 1))
+		}}
+	if .Fill in props { if ui.toolbar_group("fill", { title = i18n.tr("Fill"), separator = true }) {
+			if ui.toolbar_control("fill", { label = i18n.tr("Fill"), labelled = true }) {
+				rgb, filled := edit_fill(style)
+				tip         := filled ?i18n.tr("Fill colour"): i18n.tr("Fill colour: none")
+				if color_button(ed, "fill", .Fill, rgb, filled, tip, math.round(side * 0.62)) {
+					editor_color_toggle(ed, .Fill, rgb_srgba(rgb, filled ?f32(style.fill_color >> 24) / 255: 1))
+				}
 			}
-		}
-	} }
-	if .Fill in props { if ui.toolbar_group("fill", {title = i18n.tr("Fill"), separator = true}) {
-		if ui.toolbar_control("fill", {label = i18n.tr("Fill"), labelled = true}) {
-			rgb, filled := edit_fill(style)
-			tip := filled ? i18n.tr("Fill colour") : i18n.tr("Fill colour: none")
-			if color_button(ed, "fill", .Fill, rgb, filled, tip, math.round(side * 0.62)) {
-				editor_color_toggle(ed, .Fill, rgb_srgba(rgb, filled ? f32(style.fill_color >> 24) / 255 : 1))
+		}}
+	if props - { .Color, .Fill } != {} { if ui.toolbar_group("style", { title = i18n.tr("Style"), separator = true }) {
+			if .Width in props { if ui.toolbar_control("width", { label = i18n.tr("Width") }) {
+					// (a slider for the feel, its field for the exact width)
+					// (narrower than the shadow's: at 1180 px the colours, the fill and the width share the bar with the tools)
+					ui.next({width = ui.px(math.round(em * 10)), height = ui.px(math.round(side * 0.85))})
+					ui.number("###width", &style.width, lo = f32(EDIT_WIDTH_MIN), hi = f32(EDIT_WIDTH_MAX), step = 1, unit = "px", slider = true)
+				}}
+			if .Heads in props { if ui.toolbar_control("heads", { label = i18n.tr("Arrow heads") }) {
+					// (in Edit_Heads' order)
+					labels := [len(Edit_Heads)]string {"—", "→", "←", "↔"}
+					tips   := [len(Edit_Heads)]string {i18n.tr("No head"), i18n.tr("A head at the end"), i18n.tr("A head at the start"), i18n.tr("A head at both ends")}
+					at     := int(style.heads)
+					ui.next({height = ui.px(math.round(side * 0.85))}) // (as wide as its labels: none is cut, in any language)
+					if ui.segmented("###heads", labels[:], &at, tips[:]) { style.heads = Edit_Heads(at) }
+				}}
+			if .Dash in props { if ui.toolbar_control("dash", { label = i18n.tr("Line style") }) {
+					// (in Edit_Dash's order)
+					labels := [len(Edit_Dash)]string {"──", "╌╌", "┈┈"}
+					tips   := [len(Edit_Dash)]string {i18n.tr("A solid line"), i18n.tr("A dashed line"), i18n.tr("A dotted line")}
+					at     := int(style.dash)
+					ui.next({height = ui.px(math.round(side * 0.85))}) // (as wide as its labels: none is cut, in any language)
+					if ui.segmented("###dash", labels[:], &at, tips[:]) { style.dash = Edit_Dash(at) }
+				}}
+			if .Radius in props { if ui.toolbar_control("radius", { label = i18n.tr("Corners"), labelled = true }) {
+					ui.next({width = ui.px(math.round(em * 11)), height = ui.px(math.round(side * 0.85))})
+					ui.number("###radius", &style.radius, lo = f32(0), hi = f32(EDIT_RADIUS_MAX), step = 1, unit = "px", slider = true)
+				}}
+			if .Text_Size in props { if ui.toolbar_control("text_size", { label = i18n.tr("Text size") }) {
+					labels := [len(EDIT_TEXT_SIZES)]string {i18n.tr("text size, short", "S"), i18n.tr("text size, short", "M"), i18n.tr("text size, short", "L"), i18n.tr("text size, short", "XL")}
+					tips   := [len(EDIT_TEXT_SIZES)]string {i18n.tr("Small text"), i18n.tr("Medium text"), i18n.tr("Large text"), i18n.tr("Very large text")}
+					at     := nearest(EDIT_TEXT_SIZES[:], style.text_size)
+					ui.next({height = ui.px(math.round(side * 0.85))}) // (as wide as its labels: none is cut, in any language)
+					if ui.segmented("###text_size", labels[:], &at, tips[:]) { style.text_size = EDIT_TEXT_SIZES[at] }
+				}}
+			if .Bold in props {
+				if ui.toolbar_tool("bold", { label = i18n.tr("Bold"), icon = lucide.BOLD, on = style.bold }) { style.bold = !style.bold }
 			}
-		}
-	} }
-	if props - {.Color, .Fill} != {} { if ui.toolbar_group("style", {title = i18n.tr("Style"), separator = true}) {
-		if .Width in props { if ui.toolbar_control("width", {label = i18n.tr("Width")}) {
-			// (a slider for the feel, its field for the exact width)
-			// (narrower than the shadow's: at 1180 px the colours, the fill and the width share the bar with the tools)
-			ui.next({width = ui.px(math.round(em * 10)), height = ui.px(math.round(side * 0.85))})
-			ui.number("###width", &style.width, lo = f32(EDIT_WIDTH_MIN), hi = f32(EDIT_WIDTH_MAX), step = 1, unit = "px", slider = true)
-		} }
-		if .Heads in props { if ui.toolbar_control("heads", {label = i18n.tr("Arrow heads")}) {
-			// (in Edit_Heads' order)
-			labels := [len(Edit_Heads)]string{"—", "→", "←", "↔"}
-			tips := [len(Edit_Heads)]string{i18n.tr("No head"), i18n.tr("A head at the end"), i18n.tr("A head at the start"), i18n.tr("A head at both ends")}
-			at := int(style.heads)
-			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
-			if ui.segmented("###heads", labels[:], &at, tips[:]) { style.heads = Edit_Heads(at) }
-		} }
-		if .Dash in props { if ui.toolbar_control("dash", {label = i18n.tr("Line style")}) {
-			// (in Edit_Dash's order)
-			labels := [len(Edit_Dash)]string{"──", "╌╌", "┈┈"}
-			tips := [len(Edit_Dash)]string{i18n.tr("A solid line"), i18n.tr("A dashed line"), i18n.tr("A dotted line")}
-			at := int(style.dash)
-			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
-			if ui.segmented("###dash", labels[:], &at, tips[:]) { style.dash = Edit_Dash(at) }
-		} }
-		if .Radius in props { if ui.toolbar_control("radius", {label = i18n.tr("Corners"), labelled = true}) {
-			ui.next({width = ui.px(math.round(em * 11)), height = ui.px(math.round(side * 0.85))})
-			ui.number("###radius", &style.radius, lo = f32(0), hi = f32(EDIT_RADIUS_MAX), step = 1, unit = "px", slider = true)
-		} }
-		if .Text_Size in props { if ui.toolbar_control("text_size", {label = i18n.tr("Text size")}) {
-			labels := [len(EDIT_TEXT_SIZES)]string{i18n.tr("text size, short", "S"), i18n.tr("text size, short", "M"), i18n.tr("text size, short", "L"), i18n.tr("text size, short", "XL")}
-			tips := [len(EDIT_TEXT_SIZES)]string{i18n.tr("Small text"), i18n.tr("Medium text"), i18n.tr("Large text"), i18n.tr("Very large text")}
-			at := nearest(EDIT_TEXT_SIZES[:], style.text_size)
-			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
-			if ui.segmented("###text_size", labels[:], &at, tips[:]) { style.text_size = EDIT_TEXT_SIZES[at] }
-		} }
-		if .Bold in props {
-			if ui.toolbar_tool("bold", {label = i18n.tr("Bold"), icon = lucide.BOLD, on = style.bold}) { style.bold = !style.bold }
-		}
-		if .Text_Look in props { if ui.toolbar_control("text_look", {label = i18n.tr("Text look")}) {
-			// (in Edit_Text_Look's order)
-			labels := [len(Edit_Text_Look)]string{i18n.tr("text look", "Plain"), i18n.tr("text look", "Outline"), i18n.tr("text look", "Box")}
-			tips := [len(Edit_Text_Look)]string{i18n.tr("The letters alone"), i18n.tr("The letters with an outline (the fill colour, else black or white)"), i18n.tr("The letters on a box (the fill colour, else black or white)")}
-			at := int(style.text_look)
-			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
-			if ui.segmented("###text_look", labels[:], &at, tips[:]) { style.text_look = Edit_Text_Look(at) }
-		} }
-		if .Step_Format in props { if ui.toolbar_control("step_format", {label = i18n.tr("Number style")}) {
-			// (in Edit_Step_Format's order)
-			labels := [len(Edit_Step_Format)]string{"1", "a", "A", "i"}
-			tips := [len(Edit_Step_Format)]string{i18n.tr("Numbers: 1, 2, 3"), i18n.tr("Small letters: a, b, c"), i18n.tr("Capital letters: A, B, C"), i18n.tr("Roman numerals: i, ii, iii")}
-			at := int(style.step_format)
-			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
-			if ui.segmented("###step_format", labels[:], &at, tips[:]) { style.step_format = Edit_Step_Format(at) }
-		} }
-		// (the selected step's number; with none selected, the number the next step starts at)
-		if .Step_Number in props { if ui.toolbar_control("step_number", {label = edit_has_selection(m) ? i18n.tr("Number") : i18n.tr("Next"), labelled = true}) {
-			n := edit_step_number_shown(m)
-			ui.next({width = ui.px(math.round(em * 6)), height = ui.px(math.round(side * 0.85))})
-			if ui.number("###step_number", &n, lo = 1, hi = 9999, step = 1) { edit_step_number_set(m, n) }
-		} }
-		if .Zoom in props { if ui.toolbar_control("magnify_zoom", {label = i18n.tr("Magnifier")}) {
-			labels: [len(EDIT_MAGNIFY_ZOOMS)]string
-			tips: [len(EDIT_MAGNIFY_ZOOMS)]string
-			for v, i in EDIT_MAGNIFY_ZOOMS {
-				labels[i] = fmt.temp("{}×", v)
-				tips[i] = fmt.temp(i18n.tr("{} times larger"), v)
-			}
-			at := nearest(EDIT_MAGNIFY_ZOOMS[:], style.zoom)
-			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
-			if ui.segmented("###magnify_zoom", labels[:], &at, tips[:]) { style.zoom = EDIT_MAGNIFY_ZOOMS[at] }
-		} }
-		if .Lens in props { if ui.toolbar_control("lens", {label = i18n.tr("Lens shape")}) {
-			// (in Edit_Lens' order)
-			labels := [len(Edit_Lens)]string{i18n.tr("lens shape", "Circle"), i18n.tr("lens shape", "Box")}
-			tips := [len(Edit_Lens)]string{i18n.tr("A round magnifier"), i18n.tr("A rectangular magnifier")}
-			at := int(style.lens)
-			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
-			if ui.segmented("###lens", labels[:], &at, tips[:]) { style.lens = Edit_Lens(at) }
-		} }
-		if .Blur_Radius in props { if ui.toolbar_control("blur_radius", {label = i18n.tr("Blur"), labelled = true}) {
-			labels := [len(EDIT_BLUR_RADII)]string{i18n.tr("text size, short", "S"), i18n.tr("text size, short", "M"), i18n.tr("text size, short", "L"), i18n.tr("text size, short", "XL")}
-			tips: [len(EDIT_BLUR_RADII)]string
-			for v, i in EDIT_BLUR_RADII { tips[i] = fmt.temp(i18n.tr("A blur of {} px"), int(v)) }
-			at := nearest(EDIT_BLUR_RADII[:], style.blur_radius)
-			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
-			if ui.segmented("###blur_radius", labels[:], &at, tips[:]) { style.blur_radius = EDIT_BLUR_RADII[at] }
-		} }
-		if .Pixel_Size in props { if ui.toolbar_control("pixel_size", {label = i18n.tr("Pixel size"), labelled = true}) {
-			labels := [len(EDIT_PIXEL_SIZES)]string{i18n.tr("text size, short", "S"), i18n.tr("text size, short", "M"), i18n.tr("text size, short", "L"), i18n.tr("text size, short", "XL")}
-			tips: [len(EDIT_PIXEL_SIZES)]string
-			for v, i in EDIT_PIXEL_SIZES { tips[i] = fmt.temp(i18n.tr("Pixels of {} px"), int(v)) }
-			at := nearest(EDIT_PIXEL_SIZES[:], style.pixel_size)
-			ui.next({height = ui.px(math.round(side * 0.85))})   // (as wide as its labels: none is cut, in any language)
-			if ui.segmented("###pixel_size", labels[:], &at, tips[:]) { style.pixel_size = EDIT_PIXEL_SIZES[at] }
-		} }
-		// (its softness: 0, none)
-		if .Shadow in props { if ui.toolbar_control("shadow", {label = i18n.tr("Shadow"), labelled = true}) {
-			ui.next({width = ui.px(math.round(em * 12)), height = ui.px(math.round(side * 0.85))})
-			ui.number("###shadow", &style.shadow, lo = f32(0), hi = f32(EDIT_SHADOW_MAX), step = 1, unit = "px", slider = true)
-		} }
-	} }   // (the group "style")
+			if .Text_Look in props { if ui.toolbar_control("text_look", { label = i18n.tr("Text look") }) {
+					// (in Edit_Text_Look's order)
+					labels := [len(Edit_Text_Look)]string {i18n.tr("text look", "Plain"), i18n.tr("text look", "Outline"), i18n.tr("text look", "Box")}
+					tips   := [len(Edit_Text_Look)]string {i18n.tr("The letters alone"), i18n.tr("The letters with an outline (the fill colour, else black or white)"), i18n.tr("The letters on a box (the fill colour, else black or white)")}
+					at     := int(style.text_look)
+					ui.next({height = ui.px(math.round(side * 0.85))}) // (as wide as its labels: none is cut, in any language)
+					if ui.segmented("###text_look", labels[:], &at, tips[:]) { style.text_look = Edit_Text_Look(at) }
+				}}
+			if .Step_Format in props { if ui.toolbar_control("step_format", { label = i18n.tr("Number style") }) {
+					// (in Edit_Step_Format's order)
+					labels := [len(Edit_Step_Format)]string {"1", "a", "A", "i"}
+					tips   := [len(Edit_Step_Format)]string {i18n.tr("Numbers: 1, 2, 3"), i18n.tr("Small letters: a, b, c"), i18n.tr("Capital letters: A, B, C"), i18n.tr("Roman numerals: i, ii, iii")}
+					at     := int(style.step_format)
+					ui.next({height = ui.px(math.round(side * 0.85))}) // (as wide as its labels: none is cut, in any language)
+					if ui.segmented("###step_format", labels[:], &at, tips[:]) { style.step_format = Edit_Step_Format(at) }
+				}}
+			// (the selected step's number; with none selected, the number the next step starts at)
+			if .Step_Number in props { if ui.toolbar_control("step_number", { label = edit_has_selection(m) ?i18n.tr("Number"): i18n.tr("Next"), labelled = true }) {
+					n := edit_step_number_shown(m)
+					ui.next({width = ui.px(math.round(em * 6)), height = ui.px(math.round(side * 0.85))})
+					if ui.number("###step_number", &n, lo = 1, hi = 9999, step = 1) { edit_step_number_set(m, n) }
+				}}
+			if .Zoom in props { if ui.toolbar_control("magnify_zoom", { label = i18n.tr("Magnifier") }) {
+					labels: [len(EDIT_MAGNIFY_ZOOMS)]string
+					tips: [len(EDIT_MAGNIFY_ZOOMS)]string
+
+					for v, i in EDIT_MAGNIFY_ZOOMS {
+						labels[i] = fmt.temp("{}×", v)
+						tips[i]   = fmt.temp(i18n.tr("{} times larger"), v)
+					}
+
+					at := nearest(EDIT_MAGNIFY_ZOOMS[:], style.zoom)
+					ui.next({height = ui.px(math.round(side * 0.85))}) // (as wide as its labels: none is cut, in any language)
+					if ui.segmented("###magnify_zoom", labels[:], &at, tips[:]) { style.zoom = EDIT_MAGNIFY_ZOOMS[at] }
+				}}
+			if .Lens in props { if ui.toolbar_control("lens", { label = i18n.tr("Lens shape") }) {
+					// (in Edit_Lens' order)
+					labels := [len(Edit_Lens)]string {i18n.tr("lens shape", "Circle"), i18n.tr("lens shape", "Box")}
+					tips   := [len(Edit_Lens)]string {i18n.tr("A round magnifier"), i18n.tr("A rectangular magnifier")}
+					at     := int(style.lens)
+					ui.next({height = ui.px(math.round(side * 0.85))}) // (as wide as its labels: none is cut, in any language)
+					if ui.segmented("###lens", labels[:], &at, tips[:]) { style.lens = Edit_Lens(at) }
+				}}
+			if .Blur_Radius in props { if ui.toolbar_control("blur_radius", { label = i18n.tr("Blur"), labelled = true }) {
+					labels := [len(EDIT_BLUR_RADII)]string {i18n.tr("text size, short", "S"), i18n.tr("text size, short", "M"), i18n.tr("text size, short", "L"), i18n.tr("text size, short", "XL")}
+					tips: [len(EDIT_BLUR_RADII)]string
+
+					for v, i in EDIT_BLUR_RADII { tips[i] = fmt.temp(i18n.tr("A blur of {} px"), int(v)) }
+
+					at := nearest(EDIT_BLUR_RADII[:], style.blur_radius)
+					ui.next({height = ui.px(math.round(side * 0.85))}) // (as wide as its labels: none is cut, in any language)
+					if ui.segmented("###blur_radius", labels[:], &at, tips[:]) { style.blur_radius = EDIT_BLUR_RADII[at] }
+				}}
+			if .Pixel_Size in props { if ui.toolbar_control("pixel_size", { label = i18n.tr("Pixel size"), labelled = true }) {
+					labels := [len(EDIT_PIXEL_SIZES)]string {i18n.tr("text size, short", "S"), i18n.tr("text size, short", "M"), i18n.tr("text size, short", "L"), i18n.tr("text size, short", "XL")}
+					tips: [len(EDIT_PIXEL_SIZES)]string
+
+					for v, i in EDIT_PIXEL_SIZES { tips[i] = fmt.temp(i18n.tr("Pixels of {} px"), int(v)) }
+
+					at := nearest(EDIT_PIXEL_SIZES[:], style.pixel_size)
+					ui.next({height = ui.px(math.round(side * 0.85))}) // (as wide as its labels: none is cut, in any language)
+					if ui.segmented("###pixel_size", labels[:], &at, tips[:]) { style.pixel_size = EDIT_PIXEL_SIZES[at] }
+				}}
+			// (its softness: 0, none)
+			if .Shadow in props { if ui.toolbar_control("shadow", { label = i18n.tr("Shadow"), labelled = true }) {
+					ui.next({width = ui.px(math.round(em * 12)), height = ui.px(math.round(side * 0.85))})
+					ui.number("###shadow", &style.shadow, lo = f32(0), hi = f32(EDIT_SHADOW_MAX), step = 1, unit = "px", slider = true)
+				}}
+		}} // (the group "style")
 	if style != before { edit_style_set(m, style) }
 }
 
@@ -1993,10 +2045,10 @@ editor_properties :: proc(ed: ^Editor, em: f32, side: f32) {
 @(private = "file")
 color_button :: proc(ed: ^Editor, id: string, target: Editor_Color_Target, rgb: u32, shown: bool, tip: string, side: f32) -> bool {
 	mark := Swatch_Mark.None
-	if !shown { mark = target == .Fill ? .Slash : .Plus }
+	if !shown { mark = target == .Fill ? .Slash: .Plus }
 	b, clicked := swatch_box(id, rgb, tip, ed.color_target == target || (target == .Stroke && shown), side, mark)
 	ed.color_anchor[target] = b.rect
-	ed.color_built += {target}
+	ed.color_built         += {target}
 	return clicked
 }
 
@@ -2017,13 +2069,13 @@ editor_color_toggle :: proc(ed: ^Editor, target: Editor_Color_Target, c: ui.Srgb
 @(private = "file")
 editor_color_popover :: proc(ed: ^Editor) {
 	if ed.color_target == .None { return }
-	m := &ed.model
+	m        := &ed.model
 	style, _ := edit_style_shown(m)
-	before := style
-	em := ui.font_size()
+	before   := style
+	em       := ui.font_size()
 	// (rounded as ui.space rounds its step: the popover's width holds the picker and the two insets exactly)
 	pad := math.round(em * ui.SPACE_2)
-	w := ui.color_picker_width() + 2 * pad
+	w   := ui.color_picker_width() + 2 * pad
 	if ui.popover(EDITOR_COLOR_POPOVER, ed.color_anchor[ed.color_target], w, .Below, align_right = false) {
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.px(w), height = ui.children_sum(), axis = .X})
@@ -2038,6 +2090,7 @@ editor_color_popover :: proc(ed: ^Editor) {
 						_, filled := edit_fill(style)
 						if _, clicked := swatch_box("fill_none", 0, i18n.tr("No fill"), !filled, side, .Slash); clicked { style.fill_color = 0 }
 						ui.space(ui.SPACE_1)
+
 						for c, i in EDIT_COLORS {
 							if swatch(fmt.temp("fill_swatch{}", i), c, i18n.tr(EDITOR_COLOR_NAMES[i]), filled && style.fill_color & 0xFFFFFF == c, side) {
 								style.fill_color = EDIT_OPAQUE | c
@@ -2049,11 +2102,11 @@ editor_color_popover :: proc(ed: ^Editor) {
 					ui.space(ui.LINE_GAP)
 				}
 				if ui.color_picker("###picker", &ed.color_pick) {
-					c := ui.color_pick_rgba(&ed.color_pick)
+					c   := ui.color_pick_rgba(&ed.color_pick)
 					rgb := u32(math.round(clamp(c.r, 0, 1) * 255)) << 16 | u32(math.round(clamp(c.g, 0, 1) * 255)) << 8 | u32(math.round(clamp(c.b, 0, 1) * 255))
 					switch ed.color_target {
 					case .Stroke: style.color = rgb
-					case .Fill:   style.fill_color = u32(math.round(clamp(c.a, 0, 1) * 255)) << 24 | rgb   // (alpha 0: no fill)
+					case .Fill: style.fill_color = u32(math.round(clamp(c.a, 0, 1) * 255)) << 24 | rgb // (alpha 0: no fill)
 					case .None:
 					}
 				}
@@ -2061,7 +2114,7 @@ editor_color_popover :: proc(ed: ^Editor) {
 		}
 		ui.space(ui.SPACE_2)
 	}
-	if r, ok := ui.popover_rect(EDITOR_COLOR_POPOVER); ok { ed.color_rect = {r.min, r.max} }
+	if r, ok := ui.popover_rect(EDITOR_COLOR_POPOVER); ok { ed.color_rect = { r.min, r.max } }
 	if style != before { edit_style_set(m, style) }
 }
 
@@ -2083,7 +2136,9 @@ editor_shape_menu :: proc(ed: ^Editor) {
 		item(ed, .Duplicate)
 		item(ed, .Delete)
 		ui.menu_separator()
+
 		for o in EDITOR_ORDERS { item(ed, o.action) }
+
 		ui.menu_separator()
 		item(ed, .Delete_All)
 	}
@@ -2109,26 +2164,26 @@ swatch_box :: proc(id: string, rgb: u32, name: string, chosen: bool, side: f32, 
 	d^ = {color = edit_color(rgb), ring = ui.color("text"), ink = ui.color("text"), chosen = chosen, mark = mark, scale = ui.scale()}
 	ui.next({width = ui.px(side), height = ui.px(side)})
 	b := ui.custom(fmt.temp("###{}", id), proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-		d := (^Swatch_Draw)(user)
-		r := b.rect
-		half := (r.max.x - r.min.x) * 0.5
-		inner := draw.rect_pad(r, -math.round(2 * d.scale))
-		line := max(math.round(1.5 * d.scale), 1)
-		switch d.mark {
-		case .None:
-			draw.rect(dc, inner, d.color, half)
-		case .Plus:
-			c, l := draw.rect_center(inner), (inner.max.x - inner.min.x) * 0.28
-			draw.line(dc, c - {l, 0}, c + {l, 0}, line, d.ink)
-			draw.line(dc, c - {0, l}, c + {0, l}, line, d.ink)
-		case .Slash:
-			k := (inner.max.x - inner.min.x) * 0.2
-			draw.line(dc, {inner.max.x - k, inner.min.y + k}, {inner.min.x + k, inner.max.y - k}, line, {0.9, 0.22, 0.21, 1})
-		}
-		// (a hairline: black and white swatches show on any theme)
-		draw.rect(dc, inner, {0.5, 0.5, 0.5, 0.6}, half, max(d.scale, 1))
-		if d.chosen { draw.rect(dc, r, d.ring, half, line) }
-	}, d, {.Clickable, .Draw_Hot_Effects})
+			d     := (^Swatch_Draw)(user)
+			r     := b.rect
+			half  := (r.max.x - r.min.x) * 0.5
+			inner := draw.rect_pad(r, -math.round(2 * d.scale))
+			line  := max(math.round(1.5 * d.scale), 1)
+			switch d.mark {
+			case .None:
+				draw.rect(dc, inner, d.color, half)
+			case .Plus:
+				c, l := draw.rect_center(inner), (inner.max.x - inner.min.x) * 0.28
+				draw.line(dc, c - {l, 0}, c + {l, 0}, line, d.ink)
+				draw.line(dc, c - {0, l}, c + {0, l}, line, d.ink)
+			case .Slash:
+				k := (inner.max.x - inner.min.x) * 0.2
+				draw.line(dc, {inner.max.x - k, inner.min.y + k}, {inner.min.x + k, inner.max.y - k}, line, {0.9, 0.22, 0.21, 1})
+			}
+			// (a hairline: black and white swatches show on any theme)
+			draw.rect(dc, inner, {0.5, 0.5, 0.5, 0.6}, half, max(d.scale, 1))
+			if d.chosen { draw.rect(dc, r, d.ring, half, line) }
+		}, d, {.Clickable, .Draw_Hot_Effects})
 	sig := ui.signal(b)
 	if ui.hovered_for(sig) { if ui.tooltip() { ui.tooltip_text(name) } }
 	return b, sig.clicked
@@ -2136,9 +2191,9 @@ swatch_box :: proc(id: string, rgb: u32, name: string, chosen: bool, side: f32, 
 
 // Once, at the start: the editors' own view, the size dialog (an instance per editor: Editor.name).
 editor_views_register :: proc(app: ^App) {
-	ui.view_register(&app.views, EDITOR_SIZE_VIEW, editor_size_view, ui.View_Options{title = i18n.later("Resize the picture"), icon = lucide.SCALING,
-		panel = {size_em = {24, 0}},
-		dialog = {width_em = 24}})
+	ui.view_register(&app.views, EDITOR_SIZE_VIEW, editor_size_view, ui.View_Options {title = i18n.later("Resize the picture"), icon = lucide.SCALING,
+			panel = {size_em = {24, 0}},
+			dialog = {width_em = 24}})
 }
 
 // Whether one of the editor's views is open, wherever the user put it: its palette, its sheet, the question before its
@@ -2146,7 +2201,7 @@ editor_views_register :: proc(app: ^App) {
 editor_views_open :: proc(ed: ^Editor) -> bool {
 	vs := &ed.app.views
 	return ui.palette_is_open(&ed.palette) || ui.shortcuts_sheet_is_open(&ed.sheet) ||
-		ui.view_is_open(vs, EDITOR_DROP_VIEW, ed.name) || ui.view_is_open(vs, EDITOR_SIZE_VIEW, ed.name)
+	ui.view_is_open(vs, EDITOR_DROP_VIEW, ed.name) || ui.view_is_open(vs, EDITOR_SIZE_VIEW, ed.name)
 }
 
 // What the palette lists: every action but Nudge (its keys are the arrows), the toolkit's commands source, with the moves
@@ -2157,16 +2212,18 @@ editor_views_open :: proc(ed: ^Editor) -> bool {
 @(private = "file")
 editor_palette_feed :: proc(ed: ^Editor) {
 	can: bit_set[Editor_Action]
-	for a in Editor_Action { if editor_action_enabled(ed, a) { can += {a} } }
+
+	for a in Editor_Action { if editor_action_enabled(ed, a) { can += { a } } }
+
 	if can != ed.palette_can || ed.palette_version == 0 {
-		ed.palette_can = can
+		ed.palette_can      = can
 		ed.palette_version += 1
+
 		for &d, i in ed.palette_disabled { d = Editor_Action(i) not_in can }
 	}
 	all := slice.enumerated_array(&EDITOR_ACTIONS)
 	ui.palette_commands(&ed.palette, all[:len(all) - 1], ed.palette_disabled[:], {version = ed.palette_version})
 }
-
 
 // The answers of the editor's views (the question before the changes are dropped, the size dialog), and the question
 // opened when a close asked for it. (The palette's choice is taken before the content: editor_build.)
@@ -2187,7 +2244,7 @@ editor_dialogs :: proc(ed: ^Editor) {
 editor_size_dialog_open :: proc(ed: ^Editor, margins: bool) {
 	m := &ed.model
 	if !edit_idle(m) { return }
-	ed.size_dialog = {margins = margins, focus_due = true, width = int(m.doc.size.x), height = int(m.doc.size.y), keep_ratio = true, sides = {16, 16, 16, 16}, color = EDIT_OPAQUE | 0xFFFFFF}
+	ed.size_dialog  = {margins = margins, focus_due = true, width = int(m.doc.size.x), height = int(m.doc.size.y), keep_ratio = true, sides = {16, 16, 16, 16}, color = EDIT_OPAQUE | 0xFFFFFF}
 	ed.color_target = .None
 	ui.view_open(&ed.app.views, EDITOR_SIZE_VIEW, ed, instance = ed.name, owner = &ed.host.state)
 }
@@ -2198,8 +2255,8 @@ editor_size_dialog_open :: proc(ed: ^Editor, margins: bool) {
 // it is: what is typed at once goes in.
 @(private = "file")
 editor_size_view :: proc(v: ^ui.View, ed: ^Editor) {
-	d := &ed.size_dialog
-	m := &ed.model
+	d  := &ed.size_dialog
+	m  := &ed.model
 	em := ui.font_size()
 	if d.margins {
 		ui.view_title(v, i18n.tr("Add margins to the picture"))
@@ -2218,18 +2275,21 @@ editor_size_view :: proc(v: ^ui.View, ed: ^Editor) {
 		ui.space(ui.LINE_GAP)
 		return
 	}
-	focus := d.focus_due
+	focus      := d.focus_due
 	d.focus_due = false
 	if ui.dialog_body("size_body") {
 		if d.margins {
-			names := [4]string{i18n.tr("Left"), i18n.tr("Top"), i18n.tr("Right"), i18n.tr("Bottom")}
+			names := [4]string {i18n.tr("Left"), i18n.tr("Top"), i18n.tr("Right"), i18n.tr("Bottom")}
+
 			for &x, i in d.sides { field(fmt.temp("side{}", i), names[i], &x, em, focus && i == 0) }
+
 			side := math.round(em * 1.6)
 			ui.next({width = ui.fill(), height = ui.px(side), axis = .X, cross = .Center})
 			if ui.row(.Center, id = "###margin_colors") {
 				transparent := d.color >> 24 == 0
 				if _, clicked := swatch_box("margin_none", 0, i18n.tr("Transparent"), transparent, side, .Slash); clicked { d.color = 0 }
 				ui.space(ui.SPACE_1)
+
 				for c, i in EDIT_COLORS {
 					if swatch(fmt.temp("margin_swatch{}", i), c, i18n.tr(EDITOR_COLOR_NAMES[i]), !transparent && d.color & 0xFFFFFF == c, side) { d.color = EDIT_OPAQUE | c }
 					ui.space(ui.SPACE_1)
@@ -2250,8 +2310,8 @@ editor_size_view :: proc(v: ^ui.View, ed: ^Editor) {
 	}
 	if ui.dialog_buttons("size_buttons") {
 		if ui.button("size_cancel", i18n.tr("Cancel"), lucide.X).clicked { ui.view_end(v, ui.VIEW_CANCELLED) }
-		act := d.margins ? i18n.tr("Add the margins") : i18n.tr("Resize")
-		if ui.button("size_apply", fmt.temp(i18n.tr("{} (Enter)"), act), lucide.CHECK, {intent = .Primary}).clicked || ui.key_press(.Return) {
+		act := d.margins ?i18n.tr("Add the margins"): i18n.tr("Resize")
+		if ui.button("size_apply", fmt.temp(i18n.tr("{} (Enter)"), act), lucide.CHECK, { intent = .Primary }).clicked || ui.key_press(.Return) {
 			ui.view_end(v, 0)
 		}
 	}
@@ -2262,9 +2322,9 @@ editor_size_view :: proc(v: ^ui.View, ed: ^Editor) {
 @(private = "file")
 editor_size_apply :: proc(ed: ^Editor) {
 	if !ed.has_picture { return }
-	d := &ed.size_dialog
-	op := Edit_Op{kind = .Resize, size = {d.width, d.height}}
-	if d.margins { op = {kind = .Canvas, margins = d.sides, color = d.color} }
+	d  := &ed.size_dialog
+	op := Edit_Op {kind = .Resize, size = {d.width, d.height}}
+	if d.margins { op = { kind = .Canvas, margins = d.sides, color = d.color } }
 	if !edit_picture_change(&ed.model, op) && !d.margins { app_announce(ed.app, .Info, i18n.tr("The picture keeps its size"), "", &ed.host) }
 }
 
@@ -2274,29 +2334,32 @@ editor_size_apply :: proc(ed: ^Editor) {
 // The canvas' draw: the picture and its shapes, the crop, the selection's handles; then the export, when one is due.
 @(private = "file")
 editor_canvas_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	ed := (^Editor)(user)
+	ed  := (^Editor)(user)
 	app := ed.app
-	m := &ed.model
+	m   := &ed.model
 	if !ed.has_picture { return }
 	rgba, pic_size := editor_pixels(ed)
 	// (mips: a picture shown smaller than its pixels stays sharp, not grainy; Kept_Texture re-uploads after rest or device loss)
 	tex := render.kept_texture(dc.renderer, &ed.tex, rgba, pic_size.x, pic_size.y, mips = true)
 	if tex == 0 { return }
+
 	for &b in collections.to_slice(&ed.blurs) {
 		if len(b.rgba) > 0 { b.tex = render.kept_texture(dc.renderer, &b.kept, b.rgba, b.size.x, b.size.y) }
 	}
+
 	for &img in collections.to_slice(&ed.images) {
 		if len(img.rgba) > 0 { img.tex = render.kept_texture(dc.renderer, &img.kept, img.rgba, img.size.x, img.size.y, mips = true) }
 	}
+
 	// (the view follows the canvas of this frame: the next input is placed by it)
 	edit_view_place(m, {b.rect.min, b.rect.max})
 	skip := -1
 	if s, typing := m.mode.(Edit_Typing); typing { skip = s.index }
-	paint := Edit_Paint{
+	paint := Edit_Paint {
 		doc = &m.doc, picture = tex,
 		mosaics = collections.to_slice(&ed.mosaics),
-		blurs = collections.to_slice(&ed.blurs),
-		images = collections.to_slice(&ed.images),
+		blurs   = collections.to_slice(&ed.blurs),
+		images  = collections.to_slice(&ed.images),
 		font_id = app.shared.font, font_bold = ed.font_bold, fonts = &app.shared.fonts,
 		zoom = m.view.zoom, origin = m.view.canvas.min + m.view.offset, skip = skip,
 	}
@@ -2312,9 +2375,9 @@ editor_canvas_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 @(private = "file")
 canvas_crop :: proc(dc: ^draw.Context, m: ^Edit_Model) {
 	if !m.doc.has_crop { return }
-	pic := draw.Rect{edit_to_window(m.view, {0, 0}), edit_to_window(m.view, m.doc.size)}
-	c := draw.Rect{edit_to_window(m.view, m.doc.crop.min), edit_to_window(m.view, m.doc.crop.max)}
-	dim := draw.Color{0, 0, 0, EDITOR_CROP_DIM}
+	pic := draw.Rect {edit_to_window(m.view, {0, 0}), edit_to_window(m.view, m.doc.size)}
+	c   := draw.Rect {edit_to_window(m.view, m.doc.crop.min), edit_to_window(m.view, m.doc.crop.max)}
+	dim := draw.Color {0, 0, 0, EDITOR_CROP_DIM}
 	draw.rect(dc, {pic.min, {pic.max.x, c.min.y}}, dim)
 	draw.rect(dc, {{pic.min.x, c.max.y}, pic.max}, dim)
 	draw.rect(dc, {{pic.min.x, c.min.y}, {c.min.x, c.max.y}}, dim)
@@ -2326,7 +2389,7 @@ canvas_crop :: proc(dc: ^draw.Context, m: ^Edit_Model) {
 // cut out, the box being drawn to select.
 @(private = "file")
 canvas_selection :: proc(dc: ^draw.Context, m: ^Edit_Model, accent: draw.Color, scale: f32) {
-	px := max(math.round(scale), 1)
+	px   := max(math.round(scale), 1)
 	half := f32(EDITOR_HANDLE_SIDE) * 0.5 * scale
 	handles :: proc(dc: ^draw.Context, m: ^Edit_Model, at: [Edit_Handle]Edit_Vec, has: Edit_Handles, half, px: f32, accent: draw.Color) {
 		for h in Edit_Handle {
@@ -2336,14 +2399,15 @@ canvas_selection :: proc(dc: ^draw.Context, m: ^Edit_Model, accent: draw.Color, 
 			draw.rect(dc, {c - half, c + half}, accent, 1.5, px)
 		}
 	}
-	window_box :: proc(m: ^Edit_Model, r: Edit_Box) -> draw.Rect { return {edit_to_window(m.view, r.min), edit_to_window(m.view, r.max)} }
+
+	window_box :: proc(m: ^Edit_Model, r: Edit_Box) -> draw.Rect { return { edit_to_window(m.view, r.min), edit_to_window(m.view, r.max) } }
 	if band, cutting := edit_cut_shown(m); cutting {
 		draw.rect(dc, window_box(m, band), {0.9, 0.22, 0.21, 0.35})
 		draw.rect(dc, draw.rect_pad(window_box(m, band), px), {0.9, 0.22, 0.21, 1}, 0, px)
 	}
 	if box, selecting := edit_selecting_shown(m); selecting {
-		r := window_box(m, box)
-		fill := accent
+		r     := window_box(m, box)
+		fill  := accent
 		fill.a = 0.15
 		draw.rect(dc, r, fill)
 		draw.rect(dc, r, accent, 0, px)
@@ -2356,12 +2420,14 @@ canvas_selection :: proc(dc: ^draw.Context, m: ^Edit_Model, accent: draw.Color, 
 	if m.doc.picked_count == 0 { return }
 	// (a frame around each shape picked but a line or an arrow, whose two handles say where it is when it is alone)
 	alone := m.doc.picked_count == 1
+
 	for &s in collections.to_slice(&m.doc.shapes) {
 		if !s.picked || (alone && (s.kind == .Arrow || s.kind == .Line)) { continue }
-		r := edit_shape_box(&m.doc, &s)
+		r   := edit_shape_box(&m.doc, &s)
 		pad := edit_stroke_px(&m.doc, &s) * 0.5 * m.view.zoom + 3
 		draw.rect(dc, draw.rect_pad(window_box(m, r), pad), accent, 0, px)
 	}
+
 	if s := edit_selected_shape(m); s != nil && alone {
 		at, has := edit_handles(&m.doc, s)
 		handles(dc, m, at, has, half, px, accent)
@@ -2374,7 +2440,7 @@ canvas_selection :: proc(dc: ^draw.Context, m: ^Edit_Model, accent: draw.Color, 
 editor_copied :: proc(app: ^App, r: Result_Copy_Encoded) {
 	r := r
 	defer { shot_free(&r.shot); memory.free(r.png, context.allocator) }
-	ok := len(r.png) > 0 && platform.clipboard_set_image(app.anchor, {rgba = r.shot.rgba, size = r.shot.size, png = r.png})
+	ok     := len(r.png) > 0 && platform.clipboard_set_image(app.anchor, {rgba = r.shot.rgba, size = r.shot.size, png = r.png})
 	window := editor_window(app, r.editor)
 	if ok { app_announce(app, .Good, i18n.tr("Copied to the clipboard"), "", window) } else { app_announce(app, .Bad, i18n.tr("The picture cannot go to the clipboard"), "", window) }
 }
@@ -2393,7 +2459,7 @@ editor_choices_load :: proc(app: ^App, m: ^Edit_Model) {
 
 // The model's tool and styles in the preferences, when they changed (written by the worker: app_prefs_changed).
 editor_choices_keep :: proc(app: ^App, m: ^Edit_Model) {
-	if !app.worker.started { return }   // (an editor of clichetool shots: the user's preferences are not its)
+	if !app.worker.started { return } // (an editor of clichetool shots: the user's preferences are not its)
 	tool, styles := edit_choices_text(m)
 	if tool == config.string_of(&app.prefs, "editor.tool") && styles == config.string_of(&app.prefs, "editor.styles") { return }
 	config.set_from_string(&app.prefs, "editor.tool", tool, .User)
@@ -2404,13 +2470,15 @@ editor_choices_keep :: proc(app: ^App, m: ^Edit_Model) {
 // The tool and the styles of `m` as editor.tool and editor.styles say them. Temp allocator.
 edit_choices_text :: proc(m: ^Edit_Model) -> (tool, styles: string) {
 	b := strings.builder_make(0, context.temp_allocator)
+
 	for t in Edit_Tool {
 		s := m.styles[t]
 		if t != .Select { strings.builder_write_string(&b, ";") }
 		_ = fmt.write(&b, "{} {:06x} {} {} {:08x} {} {} {} {} {} {} {} {} {} {} {}",
 			EDIT_TOOL_NAMES[t], s.color, s.width, s.shadow, s.fill_color, s.text_size,
-			int(s.text_look), s.bold ? 1 : 0, int(s.step_format), s.blur_radius, s.pixel_size, int(s.dash), s.radius, int(s.heads), s.zoom, int(s.lens))
+			int(s.text_look), s.bold ?1: 0, int(s.step_format), s.blur_radius, s.pixel_size, int(s.dash), s.radius, int(s.heads), s.zoom, int(s.lens))
 	}
+
 	return EDIT_TOOL_NAMES[m.tool], strings.to_string(&b)
 }
 
@@ -2418,24 +2486,25 @@ edit_choices_text :: proc(m: ^Edit_Model) -> (tool, styles: string) {
 edit_choices_read :: proc(m: ^Edit_Model, tool, styles: string) {
 	if t, ok := edit_tool_named(tool); ok { m.tool = t }
 	rest := styles
+
 	for part in strings.split_iterator(&rest, ";") {
 		f, _ := strings.fields(part, context.temp_allocator)
 		if len(f) != 16 { continue }
-		t, known := edit_tool_named(f[0])
-		color, c_ok := strconv.parse_u64(f[1], 16)
-		width, w_ok := strconv.parse_f32(f[2])
+		t, known      := edit_tool_named(f[0])
+		color, c_ok   := strconv.parse_u64(f[1], 16)
+		width, w_ok   := strconv.parse_f32(f[2])
 		shadow, sh_ok := strconv.parse_f32(f[3])
-		fill, fi_ok := strconv.parse_u64(f[4], 16)
-		size, s_ok := strconv.parse_f32(f[5])
-		look, l_ok := strconv.parse_int(f[6])
+		fill, fi_ok   := strconv.parse_u64(f[4], 16)
+		size, s_ok    := strconv.parse_f32(f[5])
+		look, l_ok    := strconv.parse_int(f[6])
 		format, fo_ok := strconv.parse_int(f[8])
-		blur, b_ok := strconv.parse_f32(f[9])
-		pixel, p_ok := strconv.parse_f32(f[10])
-		dash, d_ok := strconv.parse_int(f[11])
-		radius, r_ok := strconv.parse_f32(f[12])
-		heads, h_ok := strconv.parse_int(f[13])
-		zoom, z_ok := strconv.parse_f32(f[14])
-		lens, le_ok := strconv.parse_int(f[15])
+		blur, b_ok    := strconv.parse_f32(f[9])
+		pixel, p_ok   := strconv.parse_f32(f[10])
+		dash, d_ok    := strconv.parse_int(f[11])
+		radius, r_ok  := strconv.parse_f32(f[12])
+		heads, h_ok   := strconv.parse_int(f[13])
+		zoom, z_ok    := strconv.parse_f32(f[14])
+		lens, le_ok   := strconv.parse_int(f[15])
 		if !known || !c_ok || !w_ok || !sh_ok || !fi_ok || !s_ok || !l_ok || !fo_ok || !b_ok || !p_ok || !d_ok || !r_ok || !h_ok || !z_ok || !le_ok { continue }
 		if color > 0xFFFFFF || fill > 0xFFFFFFFF || size <= 0 || look < 0 || look >= len(Edit_Text_Look) || format < 0 || format >= len(Edit_Step_Format) { continue }
 		if dash < 0 || dash >= len(Edit_Dash) || heads < 0 || heads >= len(Edit_Heads) || lens < 0 || lens >= len(Edit_Lens) { continue }
@@ -2455,5 +2524,6 @@ edit_choices_read :: proc(m: ^Edit_Model, tool, styles: string) {
 @(private = "file")
 edit_tool_named :: proc(name: string) -> (Edit_Tool, bool) {
 	for t in Edit_Tool { if EDIT_TOOL_NAMES[t] == name { return t, true } }
+
 	return {}, false
 }

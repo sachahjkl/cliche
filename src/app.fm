@@ -41,7 +41,7 @@ crash_bar :: #import "trame:crash_bar"
 #import "trame:ui"
 
 // cliche's own texts in each language it has (i18n/<language>.txt, written by `clichetool i18n <language>`).
-PROGRAM_CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
+PROGRAM_CATALOGUES := [1]i18n.Catalog {{"fr", #load("../i18n/fr.txt", string)}}
 
 // The tray menu's items. The first eleven are Shortcut_Action's, in its order.
 Tray_Item :: enum { None, Screen, Region, Record, Record_Gif, Window, Ocr, Qr, All_Screens, Last_Region, Color, Ruler, Edit, Record_Start, Record_Stop, Record_Cancel, History, Workflows, Settings, About, Quit, Upload_Clipboard, Upload_File, Auto_Capture, Scrolling_Capture }
@@ -58,113 +58,113 @@ TRAY_RECENT_ID :: 1000
 Inbox_Item :: struct { verb: Verb, token: string, auto_generation: u64 }
 
 App :: struct {
-	prefs:      config.Prefs,
-	prefs_writer: config.User_Writer,                      // the preferences' file, written off this thread
-	settings:   Settings,
-	crash_settings: Crash_Settings,                        // what a crash report says of the preferences
-	anchor:     ^platform.Window,
+	prefs:        config.Prefs,
+	prefs_writer: config.User_Writer, // the preferences' file, written off this thread
+	settings:     Settings,
+	crash_settings: Crash_Settings, // what a crash report says of the preferences
+	anchor:         ^platform.Window,
 	tray:       ^platform.Tray,
 	server:     ^instance.Server,
 	worker:     Worker,
 	saves:      Saves,
 	inbox_lock: sync.Mutex,
-	inbox:      collections.Array(Inbox_Item),             // guarded by `inbox_lock`
+	inbox:      collections.Array(Inbox_Item), // guarded by `inbox_lock`
 	wake_lock:  sync.Mutex,
-	wakes:      collections.Array(^platform.Window),       // guarded by `wake_lock`: every open window (app_wake)
-	shared:     host.Shared,                               // the renderer, from the first window that needs it
-	views:      ui.Views,                                  // views module: the dialogs and panes of every window
-	overlay:    Overlay,                                   // overlay module
-	history_window: History_Window,                        // history view module: the main window, with the settings
-	editors:    collections.Array(^Editor),                // editor module: one per picture, and one kept hidden for the next
+	wakes:      collections.Array(^platform.Window), // guarded by `wake_lock`: every open window (app_wake)
+	shared:     host.Shared, // the renderer, from the first window that needs it
+	views:      ui.Views, // views module: the dialogs and panes of every window
+	overlay:    Overlay, // overlay module
+	history_window: History_Window, // history view module: the main window, with the settings
+	editors:        collections.Array(^Editor), // editor module: one per picture, and one kept hidden for the next
 	editor_next_id: u64,
-	record_overlay: Record_Overlay,                        // record overlay module
-	pins:       collections.Array(^Pin),                   // pin module: the pictures pinned over the other windows
-	pin_loads:  collections.Array(^Pin_Load),              // the files being read for a pin (pin_picture)
-	pin_fallback_said: bool,                               // said once: no window stays on top on this desktop
-	ahead:      host.Ahead,                                // an editor opened ahead (app_prewarm)
-	notice_entry: u64,                                     // the history's entry of the last notification (a click shows it)
+	record_overlay: Record_Overlay, // record overlay module
+	pins:      collections.Array(^Pin), // pin module: the pictures pinned over the other windows
+	pin_loads: collections.Array(^Pin_Load), // the files being read for a pin (pin_picture)
+	pin_fallback_said: bool, // said once: no window stays on top on this desktop
+	ahead:        host.Ahead, // an editor opened ahead (app_prewarm)
+	notice_entry: u64, // the history's entry of the last notification (a click shows it)
 
-	flow:       Flow,                                      // flow module
-	desktop:    Result_Desktop,                            // the region's desktop, from Selecting to its cut (owned)
+	flow:        Flow, // flow module
+	desktop:     Result_Desktop, // the region's desktop, from Selecting to its cut (owned)
 	has_desktop: bool,
-	capture_target: Capture_Target,                        // what started this capture: its workflow runs on its picture
-	capture_use: Region_Use,                               // what this capture's rectangle is for
-	last_region: Rect,                                     // the rectangle chosen last on the overlay (Source.Last_Region)
-	has_last_region: bool,
-	countdown_shown: bool,                                 // a capture's countdown is said now (Result_Countdown)
-	workflows:  Workflows,                                 // workflow module, workflow store module
-	workflows_loaded: bool,
-	workflows_problem: string,                             // why the file was not used (owned; "" none)
-	workflows_save_due: bool,                              // a change is not written yet
-	runs:       collections.Array(^Run),                   // the runs in flight
+	capture_target:    Capture_Target, // what started this capture: its workflow runs on its picture
+	capture_use:       Region_Use, // what this capture's rectangle is for
+	last_region:       Rect, // the rectangle chosen last on the overlay (Source.Last_Region)
+	has_last_region:   bool,
+	countdown_shown:   bool, // a capture's countdown is said now (Result_Countdown)
+	workflows:         Workflows, // workflow module, workflow store module
+	workflows_loaded:  bool,
+	workflows_problem: string, // why the file was not used (owned; "" none)
+	workflows_save_due: bool, // a change is not written yet
+	runs:        collections.Array(^Run), // the runs in flight
 	run_next_id: u64,
-	desk:       Workflow_Desk,                             // the runs' questions, the clipboard's read, the files chosen
-	record:     Record_Flow,                               // the recording's state
-	recorder:   Recorder,                                  // its thread, while one runs
-	record_region: Rect,                                   // its region, logical
-	record_output: Rect,                                   // the output that holds it, logical (the record overlay covers it)
-	uploaders:  Result_Uploaders,                          // the uploaders found, for the settings (owned)
-	token:      string,                                    // the activation token of the next window shown (owned)
-	backend:    capture.Backend,                           // the session's, once open
-	announcer:  ui.Announcer,                              // where cliche says what it did (general.messages): app_announce
-	standards:  collections.Array(^prefs_page.Standard_Watch), // the toolkit's standard settings on each open window (app_standard_follow)
-	keymap:     ui.Keymap,                                 // the person's keys and aliases, every window's (keys.custom, keys.aliases)
-	themes_file: prefs_page.Themes_File,                   // cliche's themes, then the user's own (themes.txt beside the preferences)
-	licence:    prefs_page.Licence,                        // licence module: the settings' Licence page
-	shortcuts:  ^shortcuts.Service,                        // shortcuts module
-	shortcuts_bound: [Shortcut_Action]string,              // the keys the service was given last (owned)
+	desk:        Workflow_Desk, // the runs' questions, the clipboard's read, the files chosen
+	record:      Record_Flow, // the recording's state
+	recorder:    Recorder, // its thread, while one runs
+	record_region: Rect, // its region, logical
+	record_output: Rect, // the output that holds it, logical (the record overlay covers it)
+	uploaders:     Result_Uploaders, // the uploaders found, for the settings (owned)
+	token:         string, // the activation token of the next window shown (owned)
+	backend:       capture.Backend, // the session's, once open
+	announcer:     ui.Announcer, // where cliche says what it did (general.messages): app_announce
+	standards:     collections.Array(^prefs_page.Standard_Watch), // the toolkit's standard settings on each open window (app_standard_follow)
+	keymap:        ui.Keymap, // the person's keys and aliases, every window's (keys.custom, keys.aliases)
+	themes_file:   prefs_page.Themes_File, // cliche's themes, then the user's own (themes.txt beside the preferences)
+	licence:       prefs_page.Licence, // licence module: the settings' Licence page
+	shortcuts:     ^shortcuts.Service, // shortcuts module
+	shortcuts_bound:     [Shortcut_Action]string, // the keys the service was given last (owned)
 	shortcuts_workflows: collections.Array(Bound_Workflow), // the workflows' own keys the service was given last (owned)
-	shortcuts_workflows_version: u64,                      // the workflows' version they were read at
-	tray_keys:  [Shortcut_Action]string,                   // the keys the tray's menu shows (owned): built again when they change
-	tray_edit_keys: string,                                // the keys of "Capture a region and edit": its workflow's own (owned)
-	tray_menu:  Tray_Menu,                                 // the menu shown
-	tray_auto:  Tray_Auto,                                 // its auto capture's item as shown
-	auto_capture: Auto_Capture,                            // auto capture module: its current run and generation
-	scroll:     Scroll_Run,                                // scrolling capture module: the scrolling capture's state
-	scroll_rect: Rect,                                     // its page, logical
-	scroll_escape: bool,                                   // Escape is its hotkey now (SCROLL_ESCAPE_HOTKEY)
-	scroll_wheel_known, scroll_wheel_ok: bool,             // whether the wheel can be turned here, once a start asked
-	tray_scroll: bool,                                     // the tray's item shows a scrolling capture going
-	tray_language: u32,                                    // i18n.version() of its texts: the system keeps what it was given
-	tray_recent: [TRAY_RECENT_MAX]u64,                     // the history's entries its Recent submenu shows (0: none), newest first
-	tray_recent_version: u64,                              // the history's version they were read at (+1: 0 is "never")
-	default_folder: string,                                // where screenshots go when save.folder is empty (the worker's, owned)
-	integrated: [2]bool,                                   // general.menu and general.autostart as applied last
-	install:    prefs_page.Install,                        // the install: its offer, its dialog, the settings' page
-	changelog:  prefs_page.Changelog,                      // What's new: CHANGELOG.md on a page of the settings, said once after an update
-	crash_bar:  crash_bar.Bar,                             // the last session's crash, said at the top of the main window
-	updates:    Updates,                                   // the Updater and the restart it asks
+	shortcuts_workflows_version: u64, // the workflows' version they were read at
+	tray_keys:      [Shortcut_Action]string, // the keys the tray's menu shows (owned): built again when they change
+	tray_edit_keys: string, // the keys of "Capture a region and edit": its workflow's own (owned)
+	tray_menu:      Tray_Menu, // the menu shown
+	tray_auto:      Tray_Auto, // its auto capture's item as shown
+	auto_capture:   Auto_Capture, // auto capture module: its current run and generation
+	scroll:         Scroll_Run, // scrolling capture module: the scrolling capture's state
+	scroll_rect:    Rect, // its page, logical
+	scroll_escape:  bool, // Escape is its hotkey now (SCROLL_ESCAPE_HOTKEY)
+	scroll_wheel_known, scroll_wheel_ok: bool, // whether the wheel can be turned here, once a start asked
+	tray_scroll:         bool, // the tray's item shows a scrolling capture going
+	tray_language:       u32, // i18n.version() of its texts: the system keeps what it was given
+	tray_recent:         [TRAY_RECENT_MAX]u64, // the history's entries its Recent submenu shows (0: none), newest first
+	tray_recent_version: u64, // the history's version they were read at (+1: 0 is "never")
+	default_folder:      string, // where screenshots go when save.folder is empty (the worker's, owned)
+	integrated: [2]bool, // general.menu and general.autostart as applied last
+	install:    prefs_page.Install, // the install: its offer, its dialog, the settings' page
+	changelog:  prefs_page.Changelog, // What's new: CHANGELOG.md on a page of the settings, said once after an update
+	crash_bar:  crash_bar.Bar, // the last session's crash, said at the top of the main window
+	updates:    Updates, // the Updater and the restart it asks
 	quit:       bool,
 }
 
 // False: no window can be opened here, nothing ran.
 app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> bool {
 	heap := os.heap_allocator()
-	app := (memory.new(App, heap) or_else nil)
+	app  := (memory.new(App, heap) or_else nil)
 	defer memory.free(app, heap)
-	app.inbox.allocator = heap
-	app.wakes.allocator = heap
-	app.editors.allocator = heap
-	app.pins.allocator = heap
+	app.inbox.allocator     = heap
+	app.wakes.allocator     = heap
+	app.editors.allocator   = heap
+	app.pins.allocator      = heap
 	app.pin_loads.allocator = heap
-	app.runs.allocator = heap
+	app.runs.allocator      = heap
 	app.standards.allocator = heap
 	app.shortcuts_workflows.allocator = heap
-	app.prefs = prefs^
-	prefs^ = {}
+	app.prefs    = prefs^
+	prefs^       = {}
 	app.settings = prefs_read(&app.prefs)
 	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
-	app.flow = Flow_Idle{}
-	app.record = Record_Idle{}
+	app.flow   = Flow_Idle {}
+	app.record = Record_Idle {}
 	app_keymap_start(app)
 
 	// (this process is the one that runs: its log and its crash reports, before any thread starts, so that each has them;
 	// the settings a report gives are read first)
 	crash_settings_keep(&app.crash_settings, &app.prefs)
-	program := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION, quiet = !#config(DEBUG, false), settings = {crash_settings_text, &app.crash_settings}})
-	ctx := context
+	program   := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION, quiet = !#config(DEBUG, false), settings = {crash_settings_text, &app.crash_settings}})
+	ctx       := context
 	ctx.logger = program.logger
-	context = ctx
+	context    = ctx
 	// (here: the language is a setting, read above, and its unreadable lines go to the log, installed above; every text
 	// shown, the tray's menu and the default workflows' names included, is made below)
 	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES[:])
@@ -177,16 +177,16 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	if app.anchor == nil {
 		log.error("no window can be opened here")
 		app_free(app)
-		ctx_err := context
+		ctx_err       := context
 		ctx_err.logger = {}
-		context = ctx_err
+		context        = ctx_err
 		host.program_end(&program)
 		return false
 	}
 	app_wake_add(app, app.anchor)
 	worker_start(&app.worker, app_wake, app)
 	// (opened now, on the worker: the first capture does not wait for the compositor's protocols)
-	worker_send(&app.worker, Job_Open{})
+	worker_send(&app.worker, Job_Open {})
 	config.user_writer_start(&app.prefs_writer, &app.prefs, prefs_file())
 	prefs_page.themes_file_init(&app.themes_file, themes_file(), themes())
 	licence_init(app)
@@ -194,7 +194,7 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	views_start(app, views_path())
 	history_start(app)
 	workflows_start(app)
-	app.server = instance.serve_start(owner, app_message, app)
+	app.server    = instance.serve_start(owner, app_message, app)
 	app.announcer = {mode = prefs_page.announce_mode(&app.prefs), window = app.anchor}
 	app_tray_open(app)
 	app_shortcuts_start(app)
@@ -222,13 +222,13 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	// and the app may go while it ends by itself)
 	auto_capture_stop(&app.auto_capture)
 	instance.serve_stop(app.server)
-	updates_stop(app)   // (its news wakes the windows: before they go)
+	updates_stop(app) // (its news wakes the windows: before they go)
 	app_shortcuts_stop(app)
-	recorder_join(&app.recorder)   // (a recording running is stopped, its file closed)
-	workflows_save(app)   // (a change still waiting for the end of its gesture)
-	worker_stop(&app.worker)   // (before the desktop goes: a cut may be reading it)
+	recorder_join(&app.recorder) // (a recording running is stopped, its file closed)
+	workflows_save(app) // (a change still waiting for the end of its gesture)
+	worker_stop(&app.worker) // (before the desktop goes: a cut may be reading it)
 	saves_destroy(&app.saves)
-	workflows_stop(app)   // (after the worker: its jobs held the runs' pictures)
+	workflows_stop(app) // (after the worker: its jobs held the runs' pictures)
 	if !config.user_writer_stop(&app.prefs_writer, &app.prefs) { log.errorf("{} cannot be written", prefs_file()) }
 	if app.has_desktop { desktop_free(&app.desktop) }
 	app_windows_close(app)
@@ -239,13 +239,13 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	// (no task holds them any more)
 	prefs_page.themes_file_destroy(&app.themes_file)
 	licence_destroy(app)
-	platform.destroy_window(app.anchor)   // (its tray icon with it)
+	platform.destroy_window(app.anchor) // (its tray icon with it)
 	// (the instance is let go, the tray icon gone: the new cliche, an update or Restart now, takes their place)
 	updates_launch(app)
 	app_free(app)
-	ctx_end := context
+	ctx_end       := context
 	ctx_end.logger = {}
-	context = ctx_end
+	context        = ctx_end
 	host.program_end(&program)
 	return true
 }
@@ -253,11 +253,16 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 @(private = "file")
 app_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
+
 	for item in collections.to_slice(&app.inbox) { memory.free(item.token, heap) }
+
 	collections.destroy(&app.inbox)
 	memory.free(app.token, context.allocator)
+
 	for k in app.shortcuts_bound { memory.free(k, context.allocator) }
+
 	for k in app.tray_keys { memory.free(k, context.allocator) }
+
 	memory.free(app.tray_edit_keys, context.allocator)
 	uploaders_result_free(&app.uploaders)
 	memory.free(app.default_folder, context.allocator)
@@ -289,9 +294,13 @@ app_prewarm :: proc(app: ^App) {
 @(private = "file")
 app_wait :: proc(app: ^App) {
 	shown := collections.array_make(^host.Host, 4, context.temp_allocator)
+
 	for w in collections.to_slice(&app.overlay.windows) { if w.visible { collections.append(&shown, &w.host) } }
+
 	if app.history_window.visible { collections.append(&shown, &app.history_window.host) }
+
 	for ed in collections.to_slice(&app.editors) { if ed.visible { collections.append(&shown, &ed.host) } }
+
 	if app.record_overlay.visible { collections.append(&shown, &app.record_overlay.host) }
 	pins_shown(app, &shown)
 	if shown.count > 0 { host.hosts_wait(collections.to_slice(&shown)) } else { platform.wait_event(app.anchor, 0) }
@@ -303,13 +312,16 @@ app_wait :: proc(app: ^App) {
 app_frames :: proc(app: ^App) {
 	if app.overlay.visible {
 		overlay_prepare(app)
+
 		for w in collections.to_slice(&app.overlay.windows) { if w.visible { host.host_frame(&w.host) } }
+
 		overlay_after_frame(app)
 	}
 	if app.history_window.visible {
 		host.host_frame(&app.history_window.host)
 		history_after_frame(app)
 	}
+
 	// (by index: an editor's Done may open another editor, appended meanwhile; the pointers stay)
 	for i := 0; i < app.editors.count; i += 1 {
 		ed := app.editors.data[i]
@@ -318,7 +330,8 @@ app_frames :: proc(app: ^App) {
 		render.trace_mark("editor frame")
 		editor_after_frame(ed)
 	}
-	editors_sweep(app)   // (after every frame: none of them is inside its own)
+
+	editors_sweep(app) // (after every frame: none of them is inside its own)
 	if app.record_overlay.visible {
 		host.host_frame(&app.record_overlay.host)
 		record_overlay_after_frame(app)
@@ -343,19 +356,30 @@ app_windows_close :: proc(app: ^App) {
 	// (textures go while the renderer is there: before any host closes; the pins are never the renderer's own window)
 	pins_close_all(app)
 	history_window_free(app)
+
 	for ed in collections.to_slice(&app.editors) { editor_destroy(ed) }
+
 	hosts := collections.array_make(^host.Host, 2 + app.overlay.windows.count + app.editors.count, context.temp_allocator)
+
 	for w in collections.to_slice(&app.overlay.windows) { collections.append(&hosts, &w.host) }
+
 	if app.history_window.opened { collections.append(&hosts, &app.history_window.host) }
+
 	for ed in collections.to_slice(&app.editors) { collections.append(&hosts, &ed.host) }
+
 	if app.record_overlay.opened { collections.append(&hosts, &app.record_overlay.host) }
+
 	for h in collections.to_slice(&hosts) { if app.shared.main != h { app_host_close(app, h) } }
+
 	for h in collections.to_slice(&hosts) { if app.shared.main == h { app_host_close(app, h) } }
+
 	overlay_free(app)
+
 	for ed in collections.to_slice(&app.editors) {
 		editor_free(ed)
 		memory.free(ed, context.allocator)
 	}
+
 	collections.destroy(&app.editors)
 	collections.destroy(&app.standards)
 }
@@ -365,7 +389,7 @@ app_windows_close :: proc(app: ^App) {
 app_standard_follow :: proc(app: ^App, h: ^host.Host) {
 	ui.keymap_use(&h.state, &app.keymap)
 	// (the title bar and the About modal draw it; three sizes cover the em sizes the settings allow)
-	logos := [3][]u8{ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png}
+	logos := [3][]u8 {ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png}
 	ui.set_logo(&h.state, logos[:])
 	w := (memory.new(prefs_page.Standard_Watch, context.allocator) or_else nil)
 	prefs_page.standard_watch(w, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
@@ -381,6 +405,7 @@ app_host_close :: proc(app: ^App, h: ^host.Host) {
 		collections.unordered_remove(&app.standards, i)
 		break
 	}
+
 	host.host_close(h)
 }
 
@@ -395,7 +420,7 @@ Host_Surface_State :: enum u8 {
 
 // Pure transition when hiding a window: .Dropped when host_hide drops the renderer surface.
 host_surface_on_hide :: proc(was_visible, offscreen: bool) -> Host_Surface_State {
-	return was_visible && !offscreen ? .Dropped : .Ready
+	return was_visible && !offscreen ? .Dropped: .Ready
 }
 
 // Pure transition when showing a window: bumps `shown_again` once when a dropped surface must be remade.
@@ -431,6 +456,7 @@ app_wake :: proc(user: rawptr) {
 	app := (^App)(user)
 	sync.mutex_lock(&app.wake_lock)
 	defer sync.mutex_unlock(&app.wake_lock)
+
 	for w in collections.to_slice(&app.wakes) { platform.wake(w) }
 }
 
@@ -445,6 +471,7 @@ app_wake_add :: proc(app: ^App, w: ^platform.Window) {
 app_wake_remove :: proc(app: ^App, w: ^platform.Window) {
 	sync.mutex_lock(&app.wake_lock)
 	defer sync.mutex_unlock(&app.wake_lock)
+
 	for x, i in collections.to_slice(&app.wakes) {
 		if x == w { collections.unordered_remove(&app.wakes, i); return }
 	}
@@ -453,11 +480,11 @@ app_wake_remove :: proc(app: ^App, w: ^platform.Window) {
 // A message of another start, or an installer's ping or quit (instance.MESSAGE_*), on the instance's thread: queued
 // for the interface's, where a quit ends the loop as the Quit action does (a recording running is stopped at its end).
 app_message :: proc(user: rawptr, message: []byte) {
-	app := (^App)(user)
+	app   := (^App)(user)
 	c, ok := command_parse(string(message))
 	if !ok { return }
 	sync.mutex_lock(&app.inbox_lock)
-	collections.append(&app.inbox, Inbox_Item{verb = c.verb, token = (strings.clone(c.token, os.heap_allocator()) or_else "")})
+	collections.append(&app.inbox, Inbox_Item {verb = c.verb, token = (strings.clone(c.token, os.heap_allocator()) or_else "")})
 	sync.mutex_unlock(&app.inbox_lock)
 	app_wake(app)
 }
@@ -469,6 +496,7 @@ app_inbox :: proc(app: ^App) {
 	collections.clear(&app.inbox)
 	sync.mutex_unlock(&app.inbox_lock)
 	heap := os.heap_allocator()
+
 	for item in items {
 		// (a tick queued just before its run was stopped or replaced: the stop has the last word)
 		stale := item.auto_generation != 0 && !auto_capture_current(&app.auto_capture, item.auto_generation)
@@ -485,33 +513,33 @@ app_command :: proc(app: ^App, verb: Verb, token: string) {
 	}
 	switch verb {
 	case .Ping:
-	case .Region:   app_trigger(app, .Region)
-	case .Screen:   app_trigger(app, .Screen)
-	case .Window:   app_trigger(app, .Window)
+	case .Region: app_trigger(app, .Region)
+	case .Screen: app_trigger(app, .Screen)
+	case .Window: app_trigger(app, .Window)
 	case .All_Screens: app_trigger(app, .All_Screens)
 	case .Last_Region: app_trigger(app, .Last_Region)
-	case .Color:    app_color_pick(app)
-	case .Ruler:    app_ruler(app)
+	case .Color: app_color_pick(app)
+	case .Ruler: app_ruler(app)
 	case .Auto_Capture: app_auto_capture_toggle(app)
 	case .Scrolling_Capture: app_scroll_toggle(app)
-	case .Qr:       app_trigger(app, .Qr)
-	case .Ocr:      app_trigger(app, .Ocr)
-	case .Record:     app_record_trigger(app, .Mp4)
+	case .Qr: app_trigger(app, .Qr)
+	case .Ocr: app_trigger(app, .Ocr)
+	case .Record: app_record_trigger(app, .Mp4)
 	case .Record_Gif: app_record_trigger(app, .Gif)
-	case .Edit:     app_trigger(app, .Edit)
+	case .Edit: app_trigger(app, .Edit)
 	case .Upload_Clipboard: workflow_from_clipboard(app)
 	case .Upload_File: workflow_from_files(app)
 	case .Workflows: workflows_show(app)
-	case .History:  history_window_show(app)
+	case .History: history_window_show(app)
 	case .Settings: settings_show(app)
-	case .Setup:    setup_show(app)
-	case .Quit:     app.quit = true
+	case .Setup: setup_show(app)
+	case .Quit: app.quit = true
 	}
 }
 
 // The activation token for a window shown now ("" none; the caller owns it).
 app_take_token :: proc(app: ^App) -> string {
-	t := app.token
+	t        := app.token
 	app.token = ""
 	return t
 }
@@ -553,12 +581,12 @@ app_capture_start :: proc(app: ^App, asked: Source, target: Capture_Target, use:
 	if use != .Scroll && scroll_busy(&app.scroll) { return false }
 	// (the last region asked before there is one: the region overlay)
 	source := source_resolve(asked, app.has_last_region)
-	if !app_step(app, Flow_Trigger{source}) { return false }
+	if !app_step(app, Flow_Trigger { source }) { return false }
 	render.trace_start(SOURCE_NAMES[source])
 	app.capture_target, app.capture_use = target, use
 	// (a recording's region, a scrolling capture's page, a colour and the ruler: no workflow's options; a colour is read
 	// without the pointer over it)
-	wf := use == .Picture && source != .Color && source != .Ruler ? workflows_target(&app.workflows, target) : nil
+	wf := use == .Picture && source != .Color && source != .Ruler ?workflows_target(&app.workflows, target): nil
 	// (the renderer's device made while the desktop is read: the overlay's or editor's first show does not wait for the driver)
 	if source in SOURCES_SELECTED || (wf != nil && workflow_has(wf, .Annotate)) {
 		if app.shared.main == nil && render.device_preload_state() == .Not_Started {
@@ -567,8 +595,8 @@ app_capture_start :: proc(app: ^App, asked: Source, target: Capture_Target, use:
 			render.wake(&app.shared.r)
 		}
 	}
-	o := wf != nil ? capture_options(wf) : Capture_Options{}
-	worker_send(&app.worker, Job_Grab{source = source, delay_ms = o.delay_s * 1000, cursor = o.cursor, rect = app.last_region})
+	o := wf != nil ?capture_options(wf): Capture_Options {}
+	worker_send(&app.worker, Job_Grab {source = source, delay_ms = o.delay_s * 1000, cursor = o.cursor, rect = app.last_region})
 	return true
 }
 
@@ -648,20 +676,20 @@ app_desktop :: proc(app: ^App, d: Result_Desktop) {
 		return
 	}
 	if d.error != .None {
-		error := flow_error_of(d.error)   // (read before desktop_free, which clears d)
+		error := flow_error_of(d.error) // (read before desktop_free, which clears d)
 		desktop_free(&d)
-		app_step(app, Flow_Capture_Failed{error})
+		app_step(app, Flow_Capture_Failed {error})
 		app_desktop_failed(app)
 		return
 	}
 	app.desktop, app.has_desktop = d, true
-	app_step(app, Flow_Captured{})
+	app_step(app, Flow_Captured {})
 	mode := Overlay_Mode.Region
 	if s, selecting := app.flow.(Flow_Selecting); selecting { mode = overlay_mode_of(s.source) }
 	if !overlay_show(app, mode) {
 		log.warnf("overlay cannot show (outputs={}, frame={}x{})", len(app.desktop.outputs), app.desktop.frame.width, app.desktop.frame.height)
 		app_desktop_drop(app)
-		app_step(app, Flow_Capture_Failed{.Failed})
+		app_step(app, Flow_Capture_Failed {.Failed})
 		app_desktop_failed(app)
 	}
 }
@@ -675,7 +703,7 @@ app_desktop_failed :: proc(app: ^App) {
 	switch app.capture_use {
 	case .Record:
 		app_record_abandoned(app, failed = true)
-		app_step(app, Flow_Reset{})
+		app_step(app, Flow_Reset {})
 		return
 	case .Scroll:
 		app_scroll_unchosen(app)
@@ -700,26 +728,26 @@ app_region_confirmed :: proc(app: ^App, r: Rect) {
 		return
 	case .Scroll:
 		// (the capture flow is done with the frozen desktop: the scrolling capture reads the live one)
-		app_step(app, Flow_Cancelled{})
+		app_step(app, Flow_Cancelled {})
 		overlay_hide(app)
 		app_desktop_drop(app)
 		app_scroll_chosen(app, r)
 		return
 	case .Picture:
 	}
-	if !app_step(app, Flow_Confirmed{}) { return }
+	if !app_step(app, Flow_Confirmed {}) { return }
 	overlay_hide(app)
 	// (the desktop stays until the cut comes back: the worker reads it)
-	worker_send(&app.worker, Job_Crop{app.desktop.frame, r})
+	worker_send(&app.worker, Job_Crop {app.desktop.frame, r})
 }
 
 // The colour picker's click: the colour's words on the clipboard ("#rrggbb", or "rgb(r, g, b)" with `rgb`), and said.
 app_color_picked :: proc(app: ^App, c: [4]u8, rgb: bool) {
-	if !app_step(app, Flow_Picked{}) { return }
+	if !app_step(app, Flow_Picked {}) { return }
 	overlay_hide(app)
 	app_desktop_drop(app)
 	text := color_pick_text(c, rgb)
-	if !platform.clipboard_set(app.anchor, {text = text}) {
+	if !platform.clipboard_set(app.anchor, { text = text }) {
 		app_announce(app, .Bad, i18n.tr("The colour cannot go to the clipboard"), text)
 		return
 	}
@@ -727,12 +755,12 @@ app_color_picked :: proc(app: ^App, c: [4]u8, rgb: bool) {
 }
 
 app_region_cancelled :: proc(app: ^App) {
-	app_step(app, Flow_Cancelled{})
+	app_step(app, Flow_Cancelled {})
 	overlay_hide(app)
 	app_desktop_drop(app)
 	switch app.capture_use {
-	case .Record:  app_record_abandoned(app, failed = false)
-	case .Scroll:  app_scroll_unchosen(app)
+	case .Record: app_record_abandoned(app, failed = false)
+	case .Scroll: app_scroll_unchosen(app)
 	case .Picture:
 	}
 }
@@ -745,17 +773,17 @@ app_shot :: proc(app: ^App, r: Result_Shot) {
 	case Flow_Capturing:
 		if r.error != .None {
 			if app.shared.main != nil && render.resting(&app.shared.r) { render.release_preloaded_device() }
-			app_step(app, Flow_Capture_Failed{r.error})
+			app_step(app, Flow_Capture_Failed {r.error})
 			app_outcome(app)
 			return
 		}
-		app_step(app, Flow_Captured{})
+		app_step(app, Flow_Captured {})
 		app_chain(app, r.shot)
 	case Flow_Encoding:
 		if s.source == .Region { app_desktop_drop(app) }
 		if r.error != .None {
 			shot_free(&r.shot)
-			app_step(app, Flow_Save_Failed{r.error})
+			app_step(app, Flow_Save_Failed {r.error})
 			app_outcome(app)
 			return
 		}
@@ -776,10 +804,10 @@ app_chain :: proc(app: ^App, shot: Shot) {
 		return
 	}
 	if workflow_capture(app, app.capture_target, shot) {
-		app_step(app, Flow_Handed{})
+		app_step(app, Flow_Handed {})
 		return
 	}
-	app_step(app, Flow_Save_Failed{.No_Workflow})
+	app_step(app, Flow_Save_Failed {.No_Workflow})
 	app_outcome(app)
 }
 
@@ -791,10 +819,10 @@ app_announce :: proc(app: ^App, kind: ui.Toast_Kind, title: string, body: string
 	workflow_notice_forget(app)
 	h := window
 	if h == nil && app.history_window.visible { h = &app.history_window.host }
-	if h == nil { h = app.shared.main }   // (hidden: a toast there waits for it; the system's notification is what is seen)
+	if h == nil { h = app.shared.main } // (hidden: a toast there waits for it; the system's notification is what is seen)
 	if h == nil {
 		// (no window at all yet, so no toast: the system's notification alone, and the console)
-		log.infof("{}{}{}", title, body != "" ? ": " : "", body)
+		log.infof("{}{}{}", title, body != "" ?": ": "", body)
 		if app.announcer.mode == .Off && kind != .Bad { return }
 		if app.announcer.mode != .Window && !app.announcer.missing {
 			platform.notify_async(app.anchor, {title = title, body = body, silent = true, replace = app.announcer.last})
@@ -817,14 +845,14 @@ app_outcome :: proc(app: ^App) {
 		case s.source == .Color: title = i18n.tr("No colour")
 		case s.source == .Ruler: title = i18n.tr("No ruler")
 		case app.capture_target.workflow != 0:
-		case app.capture_target.trigger == .Qr:  title = i18n.tr("No QR code")
+		case app.capture_target.trigger == .Qr: title = i18n.tr("No QR code")
 		case app.capture_target.trigger == .Ocr: title = i18n.tr("No text")
 		}
 		body := FLOW_ERROR_TEXT[s.error]
 		log.warn(body)
 		app_announce(app, .Bad, title, i18n.tr(body))
 	}
-	app_step(app, Flow_Reset{})
+	app_step(app, Flow_Reset {})
 }
 
 // The anchor's events: the shortcuts' presses (Windows: a hotkey is a window's event).
@@ -851,7 +879,7 @@ app_anchor_events :: proc(app: ^App) {
 @(private = "file")
 app_tray_open :: proc(app: ^App) {
 	app.tray = platform.tray_create(app.anchor, nil, APP_TITLE)
-	if app.tray == nil { return }   // (no notification area: the commands still work)
+	if app.tray == nil { return } // (no notification area: the commands still work)
 	app_tray_icon(app, recording = false)
 	app_tray_menu(app)
 }
@@ -859,7 +887,7 @@ app_tray_open :: proc(app: ^App) {
 // The tray's icon: the corners of a selection, with a red dot while the recorder runs.
 app_tray_icon :: proc(app: ^App, recording: bool) {
 	if app.tray == nil { return }
-	icon := recording ? tray_icon_recording_rgba(TRAY_ICON_SIZE, context.temp_allocator) : tray_icon_rgba(TRAY_ICON_SIZE, context.temp_allocator)
+	icon := recording ?tray_icon_recording_rgba(TRAY_ICON_SIZE, context.temp_allocator): tray_icon_rgba(TRAY_ICON_SIZE, context.temp_allocator)
 	platform.tray_set_icon_rgba(app.tray, icon, {TRAY_ICON_SIZE, TRAY_ICON_SIZE})
 }
 
@@ -867,7 +895,7 @@ app_tray_icon :: proc(app: ^App, recording: bool) {
 Tray_Menu :: enum u8 { Rest, Ready, Recording }
 
 @(private = "file")
-TRAY_SHORTCUT_TEXT := [Shortcut_Action]string{
+TRAY_SHORTCUT_TEXT := [Shortcut_Action]string {
 	.Screen = i18n.later("Capture the screen"), .Region = i18n.later("Capture a region"), .Record = i18n.later("Record a video"), .Record_Gif = i18n.later("Record a GIF"),
 	.Window = i18n.later("Capture the window in front"), .Ocr = i18n.later("Read the text"), .Qr = i18n.later("Read a QR code"),
 	.All_Screens = i18n.later("Capture all the screens"), .Last_Region = i18n.later("Capture the last region again"), .Color = i18n.later("Pick a colour"),
@@ -877,49 +905,51 @@ TRAY_SHORTCUT_TEXT := [Shortcut_Action]string{
 // The tray's menu for the recording's state, each command with the keys that run it (tray_keys).
 app_tray_menu :: proc(app: ^App) {
 	app.tray_language = i18n.version()
-	app.tray_auto = tray_auto_now(app)
-	app.tray_scroll = scroll_busy(&app.scroll)
+	app.tray_auto     = tray_auto_now(app)
+	app.tray_scroll   = scroll_busy(&app.scroll)
 	if app.tray == nil { return }
 	switch {
 	case record_running(app.record): app.tray_menu = .Recording
-	case record_ready(app.record):   app.tray_menu = .Ready
-	case:                            app.tray_menu = .Rest
+	case record_ready(app.record): app.tray_menu = .Ready
+	case: app.tray_menu = .Rest
 	}
 	items := collections.array_make(platform.Tray_Menu_Item, 16, context.temp_allocator)
 	switch app.tray_menu {
 	case .Ready:
-		keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif : .Record]
-		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Start), text = i18n.tr("Start recording"), default = true, shortcut = keys})
-		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel")})
+		keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif: .Record]
+		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Start), text = i18n.tr("Start recording"), default = true, shortcut = keys})
+		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel")})
 	case .Recording:
-		keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif : .Record]
-		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Stop), text = i18n.tr("Stop recording"), default = true, shortcut = keys})
-		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel recording")})
+		keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif: .Record]
+		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Stop), text = i18n.tr("Stop recording"), default = true, shortcut = keys})
+		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel recording")})
 	case .Rest:
 		default_item := tray_item_of_click(app.settings.tray_click)
+
 		for a in Shortcut_Action {
 			item := Tray_Item(int(Tray_Item.Screen) + int(a))
-			collections.append(&items, platform.Tray_Menu_Item{id = int(item), text = i18n.tr(TRAY_SHORTCUT_TEXT[a]), default = item == default_item, shortcut = app.tray_keys[a]})
+			collections.append(&items, platform.Tray_Menu_Item {id = int(item), text = i18n.tr(TRAY_SHORTCUT_TEXT[a]), default = item == default_item, shortcut = app.tray_keys[a]})
 		}
-		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Edit), text = i18n.tr("Capture a region and edit"), shortcut = app.tray_edit_keys})
+
+		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Edit), text = i18n.tr("Capture a region and edit"), shortcut = app.tray_edit_keys})
 		// (a check item: its mark says whether it runs; its words, the interval it takes)
-		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Auto_Capture), kind = .Check, checked = app.tray_auto.running, text = fmt.temp(i18n.tr("Auto capture every {} s"), app.tray_auto.seconds)})
+		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Auto_Capture), kind = .Check, checked = app.tray_auto.running, text = fmt.temp(i18n.tr("Auto capture every {} s"), app.tray_auto.seconds)})
 		// (checked while one runs: a click then cancels it)
-		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Scrolling_Capture), kind = .Check, checked = app.tray_scroll, text = i18n.tr("Scrolling capture")})
-		collections.append(&items, platform.Tray_Menu_Item{kind = .Separator})
-		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Upload_Clipboard), text = i18n.tr("Upload the clipboard")})
-		collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Upload_File), text = i18n.tr("Upload files…")})
+		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Scrolling_Capture), kind = .Check, checked = app.tray_scroll, text = i18n.tr("Scrolling capture")})
+		collections.append(&items, platform.Tray_Menu_Item {kind = .Separator})
+		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Upload_Clipboard), text = i18n.tr("Upload the clipboard")})
+		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Upload_File), text = i18n.tr("Upload files…")})
 	}
-	collections.append(&items, platform.Tray_Menu_Item{kind = .Separator})
+	collections.append(&items, platform.Tray_Menu_Item {kind = .Separator})
 	if recent := tray_recent_items(app); len(recent) > 0 {
-		collections.append(&items, platform.Tray_Menu_Item{text = i18n.tr("Recent"), children = recent})
+		collections.append(&items, platform.Tray_Menu_Item {text = i18n.tr("Recent"), children = recent})
 	}
-	collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.History), text = i18n.tr("History"), default = app.tray_menu == .Rest && app.settings.tray_click == .History})
-	collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Workflows), text = i18n.tr("Workflows")})
-	collections.append(&items, platform.Tray_Menu_Item{kind = .Separator})
-	collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Settings), text = i18n.tr("Settings"), default = app.tray_menu == .Rest && app.settings.tray_click == .Settings})
-	collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.About), text = i18n.tr("About Cliche")})
-	collections.append(&items, platform.Tray_Menu_Item{id = int(Tray_Item.Quit), text = i18n.tr("Quit Cliche")})
+	collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.History), text = i18n.tr("History"), default = app.tray_menu == .Rest && app.settings.tray_click == .History})
+	collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Workflows), text = i18n.tr("Workflows")})
+	collections.append(&items, platform.Tray_Menu_Item {kind = .Separator})
+	collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Settings), text = i18n.tr("Settings"), default = app.tray_menu == .Rest && app.settings.tray_click == .Settings})
+	collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.About), text = i18n.tr("About Cliche")})
+	collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Quit), text = i18n.tr("Quit Cliche")})
 	platform.tray_set_menu(app.tray, collections.to_slice(&items))
 }
 
@@ -927,13 +957,13 @@ app_tray_menu :: proc(app: ^App) {
 @(private = "file")
 tray_item_of_click :: proc(c: Tray_Click) -> Tray_Item {
 	switch c {
-	case .Region:   return .Region
-	case .Screen:   return .Screen
-	case .Window:   return .Window
-	case .Qr:       return .Qr
-	case .Ocr:      return .Ocr
-	case .Record:   return .Record
-	case .History:  return .History
+	case .Region: return .Region
+	case .Screen: return .Screen
+	case .Window: return .Window
+	case .Qr: return .Qr
+	case .Ocr: return .Ocr
+	case .Record: return .Record
+	case .History: return .History
 	case .Settings: return .Settings
 	}
 	return .None
@@ -946,6 +976,7 @@ tray_item_of_click :: proc(c: Tray_Click) -> Tray_Item {
 app_tray_follow :: proc(app: ^App) {
 	if app.tray == nil { return }
 	changed := false
+
 	for a in Shortcut_Action {
 		keys := shortcut_keys(app, a)
 		if keys == app.tray_keys[a] { continue }
@@ -953,6 +984,7 @@ app_tray_follow :: proc(app: ^App) {
 		app.tray_keys[a] = (strings.clone(keys, context.allocator) or_else "")
 		changed = true
 	}
+
 	// ("Capture a region and edit" has no fixed keys: its workflow's own, when that workflow has some)
 	edit_keys := ""
 	if wf := workflows_for(&app.workflows, .Edit); wf != nil { edit_keys = workflow_shortcut_keys(app, wf.id) }
@@ -975,6 +1007,7 @@ tray_auto_now :: proc(app: ^App) -> Tray_Auto {
 @(private = "file")
 app_tray :: proc(app: ^App) {
 	if app.tray == nil { return }
+
 	for e in platform.tray_poll(app.tray) {
 		#partial switch e.kind {
 		case .Click:
@@ -982,13 +1015,13 @@ app_tray :: proc(app: ^App) {
 			if record_ready(app.record) { app_record_start(app); continue }
 			if record_running(app.record) { app_record_stop(app); continue }
 			switch app.settings.tray_click {
-			case .Region:   app_trigger(app, .Region)
-			case .Screen:   app_trigger(app, .Screen)
-			case .Window:   app_trigger(app, .Window)
-			case .Qr:       app_trigger(app, .Qr)
-			case .Ocr:      app_trigger(app, .Ocr)
-			case .Record:   app_record_trigger(app, .Mp4)
-			case .History:  history_window_show(app)
+			case .Region: app_trigger(app, .Region)
+			case .Screen: app_trigger(app, .Screen)
+			case .Window: app_trigger(app, .Window)
+			case .Qr: app_trigger(app, .Qr)
+			case .Ocr: app_trigger(app, .Ocr)
+			case .Record: app_record_trigger(app, .Mp4)
+			case .History: history_window_show(app)
 			case .Settings: settings_show(app)
 			}
 		case .Menu_Item:
@@ -999,19 +1032,19 @@ app_tray :: proc(app: ^App) {
 			switch Tray_Item(e.item) {
 			case .Screen, .Region, .Record, .Record_Gif, .Window, .Ocr, .Qr, .All_Screens, .Last_Region, .Color, .Ruler:
 				app_shortcut_run(app, Shortcut_Action(e.item - int(Tray_Item.Screen)))
-			case .Edit:          app_trigger(app, .Edit)
-			case .Auto_Capture:  app_auto_capture_toggle(app)
+			case .Edit: app_trigger(app, .Edit)
+			case .Auto_Capture: app_auto_capture_toggle(app)
 			case .Scrolling_Capture: app_scroll_toggle(app)
 			case .Upload_Clipboard: workflow_from_clipboard(app)
-			case .Upload_File:   workflow_from_files(app)
-			case .Workflows:     workflows_show(app)
-			case .Record_Start:  app_record_start(app)
-			case .Record_Stop:   app_record_stop(app)
+			case .Upload_File: workflow_from_files(app)
+			case .Workflows: workflows_show(app)
+			case .Record_Start: app_record_start(app)
+			case .Record_Stop: app_record_stop(app)
 			case .Record_Cancel: app_record_cancel(app)
-			case .History:       history_window_show(app)
-			case .Settings:      settings_show(app)
-			case .About:         about_show(app)
-			case .Quit:          app.quit = true
+			case .History: history_window_show(app)
+			case .Settings: settings_show(app)
+			case .About: about_show(app)
+			case .Quit: app.quit = true
 			case .None:
 			}
 		}
@@ -1023,7 +1056,7 @@ app_tray :: proc(app: ^App) {
 app_prefs_changed :: proc(app: ^App) {
 	crash_settings_keep(&app.crash_settings, &app.prefs)
 	settings_free(&app.settings)
-	app.settings = prefs_read(&app.prefs)
+	app.settings       = prefs_read(&app.prefs)
 	app.announcer.mode = prefs_page.announce_mode(&app.prefs)
 	app_shortcuts_follow_prefs(app)
 	app_auto_capture_follow_prefs(app)
@@ -1045,37 +1078,37 @@ app_pick_folder :: proc(app: ^App, start: string, workflow: u64 = 0, node: u64 =
 	Pick :: struct { app: ^App, workflow, node: u64 }
 	pick := (memory.new(Pick, context.allocator) or_else nil)
 	pick^ = {app, workflow, node}
-	ui.file_dialog(&app.history_window.host.state, .Folder, {title = i18n.tr("The folder of the screenshots"), start_dir = start}, proc(r: platform.Dialog_Result, user: rawptr) {
-		pick := (^Pick)(user)
-		defer memory.free(pick, context.allocator)
-		app := pick.app
-		path := r.status == .Chosen && len(r.paths) > 0 ? r.paths[0] : ""
-		if pick.node != 0 {
-			workflow_folder_chosen(app, pick.workflow, pick.node, path)
-		} else if path != "" && config.set_from_string(&app.prefs, "save.folder", path, .User) == .None {
-			app_prefs_changed(app)
-		}
-	}, pick)
+	ui.file_dialog(&app.history_window.host.state, .Folder, { title = i18n.tr("The folder of the screenshots"), start_dir = start }, proc(r: platform.Dialog_Result, user: rawptr) {
+			pick := (^Pick)(user)
+			defer memory.free(pick, context.allocator)
+			app  := pick.app
+			path := r.status == .Chosen && len(r.paths) > 0 ?r.paths[0]: ""
+			if pick.node != 0 {
+				workflow_folder_chosen(app, pick.workflow, pick.node, path)
+			} else if path != "" && config.set_from_string(&app.prefs, "save.folder", path, .User) == .None {
+				app_prefs_changed(app)
+			}
+		}, pick)
 }
 
 // The system's dialog for a ShareX uploader; the file chosen is copied in on the worker.
 app_import_uploader :: proc(app: ^App) {
-	patterns := [1]string{"*.sxcu"}
-	filters := [1]platform.File_Filter{{i18n.tr("ShareX uploaders"), patterns[:]}}
-	ui.file_dialog(&app.history_window.host.state, .Open, {title = i18n.tr("A ShareX uploader"), filters = filters[:]}, proc(r: platform.Dialog_Result, user: rawptr) {
-		app := (^App)(user)
-		if r.status != .Chosen || len(r.paths) == 0 { return }
-		worker_send(&app.worker, Job_Import_Uploader{path = (strings.clone(r.paths[0], context.allocator) or_else "")})
-	}, app)
+	patterns := [1]string {"*.sxcu"}
+	filters  := [1]platform.File_Filter {{i18n.tr("ShareX uploaders"), patterns[:]}}
+	ui.file_dialog(&app.history_window.host.state, .Open, { title = i18n.tr("A ShareX uploader"), filters = filters[:] }, proc(r: platform.Dialog_Result, user: rawptr) {
+			app := (^App)(user)
+			if r.status != .Chosen || len(r.paths) == 0 { return }
+			worker_send(&app.worker, Job_Import_Uploader {path = (strings.clone(r.paths[0], context.allocator) or_else "")})
+		}, app)
 }
 
 // cliche's launcher and its start with the session as the preferences say: at the start (the files may have gone),
 // then when one of the two changes.
 app_integrate :: proc(app: ^App, force: bool) {
-	want := [2]bool{app.settings.menu, app.settings.autostart}
+	want := [2]bool {app.settings.menu, app.settings.autostart}
 	if !force && want == app.integrated { return }
 	app.integrated = want
-	worker_send(&app.worker, Job_Integrate{menu = want[0], autostart = want[1]})
+	worker_send(&app.worker, Job_Integrate {menu = want[0], autostart = want[1]})
 }
 
 // The uploaders found (the settings' list); one just imported or saved becomes the one used, when it is a host (a

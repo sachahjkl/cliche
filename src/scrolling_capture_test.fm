@@ -11,32 +11,34 @@ pic :: #import "trame:image"
 // is unique, so a join at a wrong place shows in the picture.
 @(private = "file")
 Page :: struct {
-	pixels:         []u8,
-	width, height:  int,
-	view:           int,
+	pixels:        []u8,
+	width, height: int,
+	view: int,
 	rows_per_notch: int,
-	offset:         int,    // the first row the page stands at
-	before:         int,    // where it stood before the last turn
-	lag:            int,    // captures after a turn that still show the old screen (a slow repaint)
-	stale:          int,    // how many of those are left
-	wheel_ok:       bool,
-	wheels:         collections.Array(int),   // the turns asked (0, the probe, not kept)
-	captures:       int,
-	cancel_after:   int,    // the person presses Escape once this many screens are in (0: never)
-	thumb:          int,    // columns at the right edge drawn as a scroll bar, its thumb where the offset says (0: none)
+	offset:         int, // the first row the page stands at
+	before:         int, // where it stood before the last turn
+	lag:      int, // captures after a turn that still show the old screen (a slow repaint)
+	stale:    int, // how many of those are left
+	wheel_ok: bool,
+	wheels:   collections.Array(int), // the turns asked (0, the probe, not kept)
+	captures: int,
+	cancel_after: int, // the person presses Escape once this many screens are in (0: never)
+	thumb:        int, // columns at the right edge drawn as a scroll bar, its thumb where the offset says (0: none)
 }
 
 @(private = "file")
 page_make :: proc(height, view, rows_per_notch: int) -> Page {
-	width := 8
-	p := Page{width = width, height = height, view = view, rows_per_notch = rows_per_notch, wheel_ok = true}
+	width   := 8
+	p       := Page {width = width, height = height, view = view, rows_per_notch = rows_per_notch, wheel_ok = true}
 	p.pixels = (memory.make_slice(u8, width * height * 4, context.allocator) or_else nil)
-	for y in 0 ..< height {
-		for x in 0 ..< width {
+
+	for y in 0..<height {
+		for x in 0..<width {
 			i := (y * width + x) * 4
 			p.pixels[i], p.pixels[i + 1], p.pixels[i + 2], p.pixels[i + 3] = u8(y), u8(y >> 8), u8(x), 255
 		}
 	}
+
 	return p
 }
 
@@ -51,20 +53,22 @@ page_destroy :: proc(p: ^Page) {
 page_grab :: proc(user: rawptr) -> (shot: Shot, error: Flow_Error) {
 	p := (^Page)(user)
 	p.captures += 1
-	at := p.offset
+	at         := p.offset
 	if p.stale > 0 {
 		p.stale -= 1
-		at = p.before
+		at       = p.before
 	}
-	stride := p.width * 4
+	stride  := p.width * 4
 	rgba, _ := slice.clone(p.pixels[at * stride:][:p.view * stride], context.allocator)
 	if p.thumb > 0 {
 		// The bar does not scroll with the page: its track is the same on every screen, its thumb moves down a step.
-		top := at * p.view / p.height
+		top  := at * p.view / p.height
 		size := max(p.view * p.view / p.height, 1)
-		for y in 0 ..< p.view {
-			shade: u8 = y >= top && y < top + size ? 200 : 60
-			for x in p.width - p.thumb ..< p.width {
+
+		for y in 0..<p.view {
+			shade: u8 = y >= top && y < top + size ?200: 60
+
+			for x in p.width - p.thumb..<p.width {
 				i := (y * p.width + x) * 4
 				rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3] = shade, shade, shade, 255
 			}
@@ -81,7 +85,7 @@ page_wheel :: proc(p: ^Page, notches: int) -> bool {
 	collections.append(&p.wheels, notches)
 	p.before = p.offset
 	p.offset = clamp(p.offset + notches * p.rows_per_notch, 0, p.height - p.view)
-	p.stale = p.lag
+	p.stale  = p.lag
 	return true
 }
 
@@ -94,7 +98,7 @@ page_top :: proc(p: ^Page, img: pic.Image, rows: int) -> bool {
 
 @(private = "file")
 Driven :: struct {
-	img:  pic.Image,   // the picture kept (none when dropped)
+	img:  pic.Image, // the picture kept (none when dropped)
 	kept: bool,
 	why:  Scroll_End,
 }
@@ -102,36 +106,37 @@ Driven :: struct {
 // The app's loop, with the page in place of the worker's capture and of send_wheel: each act of scroll_step is done at
 // once, its answer stepped in.
 @(private = "file")
-drive :: proc(t: ^testing.T, p: ^Page, notches, max_frames: int, o: pic.Stitch_Options = pic.Stitch_Options{}, bound: time.Duration = time.Duration(0)) -> (d: Driven) {
+drive :: proc(t: ^testing.T, p: ^Page, notches, max_frames: int, o: pic.Stitch_Options = pic.Stitch_Options {}, bound: time.Duration = time.Duration(0)) -> (d: Driven) {
 	run: Scroll_Run
-	act, _ := scroll_step(&run, Scroll_Start{notches = notches, max_frames = max_frames, can_wheel = page_wheel(p, 0)})
-	if act.kind == .Unavailable { return {why = .Unavailable} }
+	act, _ := scroll_step(&run, Scroll_Start {notches = notches, max_frames = max_frames, can_wheel = page_wheel(p, 0)})
+	if act.kind == .Unavailable { return { why = .Unavailable } }
 	testing.expect_value(t, act.kind, Scroll_Act_Kind.Choose)
-	act, _ = scroll_step(&run, Scroll_Chosen{})
-	st := pic.stitch_begin(o)
+	act, _ = scroll_step(&run, Scroll_Chosen {})
+	st    := pic.stitch_begin(o)
 	last: []u8
 	defer memory.free(last, context.allocator)
+
 	for {
 		switch act.kind {
 		case .Capture:
 			shot, err := scroll_settle(last, last == nil, bound, page_grab, p)
 			if err != .None {
-				act, _ = scroll_step(&run, Scroll_Frame{error = err})
+				act, _ = scroll_step(&run, Scroll_Frame {error = err})
 				continue
 			}
 			_, result := pic.stitch_add(&st, {pixels = shot.rgba, width = shot.size.x, height = shot.size.y})
 			memory.free(last, context.allocator)
-			last = shot.rgba
-			act, _ = scroll_step(&run, Scroll_Frame{result = result})
+			last   = shot.rgba
+			act, _ = scroll_step(&run, Scroll_Frame {result = result})
 			if p.cancel_after > 0 && run.frames >= p.cancel_after {
-				if next, ok := scroll_step(&run, Scroll_Cancel{}); ok { act = next }
+				if next, ok := scroll_step(&run, Scroll_Cancel {}); ok { act = next }
 			}
 		case .Wheel:
-			act, _ = scroll_step(&run, Scroll_Wheeled{page_wheel(p, act.notches)})
+			act, _ = scroll_step(&run, Scroll_Wheeled {page_wheel(p, act.notches)})
 		case .Keep, .Drop:
-			d.why = run.state.(Scroll_Ending).why
+			d.why    = run.state.(Scroll_Ending).why
 			img, ok := pic.stitch_end(&st)
-			scroll_step(&run, Scroll_Ended{})
+			scroll_step(&run, Scroll_Ended {})
 			testing.expect(t, !scroll_busy(&run), "Idle once the stitch ended")
 			if act.kind == .Drop || !ok {
 				pic.destroy(&img)
@@ -154,6 +159,7 @@ scrolling_stops_at_the_end_of_the_page :: proc(t: ^testing.T) {
 	defer pic.destroy(&d.img)
 	testing.expect(t, d.kept && d.why == .Done)
 	testing.expect(t, page_top(&p, d.img, 600), "the picture is the page")
+
 	for n in collections.to_slice(&p.wheels) { testing.expect_value(t, n, 3) }
 }
 
@@ -183,13 +189,14 @@ scrolling_stops_when_full :: proc(t: ^testing.T) {
 // A step of more than a screen: the run backs up to half the step once, keeps that step, and the page joins whole.
 @(test)
 scrolling_retries_a_smaller_step_once :: proc(t: ^testing.T) {
-	p := page_make(600, 100, 40)   // (3 notches: 120 rows, more than the view)
+	p := page_make(600, 100, 40) // (3 notches: 120 rows, more than the view)
 	defer page_destroy(&p)
 	d := drive(t, &p, 3, 50)
 	defer pic.destroy(&d.img)
 	testing.expect(t, d.kept && d.why == .Done)
 	testing.expect(t, page_top(&p, d.img, 600), "the picture is the page")
 	testing.expect(t, p.wheels.count > 2 && p.wheels.data[0] == 3 && p.wheels.data[1] == -2, "back by the difference to one notch")
+
 	for n in collections.to_slice(&p.wheels)[2:] { testing.expect_value(t, n, 1) }
 
 	// A smaller step that still moves more than a screen: no second retry; what was gathered is kept.
@@ -199,7 +206,7 @@ scrolling_retries_a_smaller_step_once :: proc(t: ^testing.T) {
 	defer pic.destroy(&e.img)
 	testing.expect(t, e.kept && e.why == .Done)
 	testing.expect(t, page_top(&q, e.img, 100), "the first screen alone")
-	testing.expect(t, slice.equal(collections.to_slice(&q.wheels), []int{3, -2}), "one retry")
+	testing.expect(t, slice.equal(collections.to_slice(&q.wheels), []int {3, -2}), "one retry")
 
 	// A step of one notch has nothing smaller to try.
 	r := page_make(600, 100, 120)
@@ -207,7 +214,7 @@ scrolling_retries_a_smaller_step_once :: proc(t: ^testing.T) {
 	f := drive(t, &r, 1, 50)
 	defer pic.destroy(&f.img)
 	testing.expect(t, f.kept && page_top(&r, f.img, 100))
-	testing.expect(t, slice.equal(collections.to_slice(&r.wheels), []int{1}), "no retry")
+	testing.expect(t, slice.equal(collections.to_slice(&r.wheels), []int {1}), "no retry")
 }
 
 // Escape: the run drops what it gathered.
@@ -221,21 +228,21 @@ scrolling_cancel_keeps_nothing :: proc(t: ^testing.T) {
 
 	// Escape while the worker takes a frame: its late frame means nothing, the end comes, then Idle.
 	run: Scroll_Run
-	scroll_step(&run, Scroll_Start{notches = 3, max_frames = 50, can_wheel = true})
-	scroll_step(&run, Scroll_Chosen{})
-	act, ok := scroll_step(&run, Scroll_Cancel{})
+	scroll_step(&run, Scroll_Start {notches = 3, max_frames = 50, can_wheel = true})
+	scroll_step(&run, Scroll_Chosen {})
+	act, ok := scroll_step(&run, Scroll_Cancel {})
 	testing.expect(t, ok && act.kind == .Drop)
-	_, late := scroll_step(&run, Scroll_Frame{result = .Added})
+	_, late := scroll_step(&run, Scroll_Frame {result = .Added})
 	testing.expect(t, !late, "a frame after the cancel is refused")
-	_, again := scroll_step(&run, Scroll_Cancel{})
+	_, again := scroll_step(&run, Scroll_Cancel {})
 	testing.expect(t, !again, "a second cancel means nothing")
-	scroll_step(&run, Scroll_Ended{})
+	scroll_step(&run, Scroll_Ended {})
 	testing.expect(t, !scroll_busy(&run))
 
 	// Escape on the overlay: nothing was taken, nothing to end.
 	run = {}
-	scroll_step(&run, Scroll_Start{notches = 3, max_frames = 50, can_wheel = true})
-	act, ok = scroll_step(&run, Scroll_Cancel{})
+	scroll_step(&run, Scroll_Start {notches = 3, max_frames = 50, can_wheel = true})
+	act, ok = scroll_step(&run, Scroll_Cancel {})
 	testing.expect(t, ok && act.kind == .None && !scroll_busy(&run))
 }
 
@@ -246,28 +253,28 @@ scrolling_unavailable_where_the_wheel_cannot_turn :: proc(t: ^testing.T) {
 	p := page_make(600, 100, 10)
 	defer page_destroy(&p)
 	p.wheel_ok = false
-	d := drive(t, &p, 3, 50)
+	d         := drive(t, &p, 3, 50)
 	testing.expect(t, !d.kept && d.why == .Unavailable)
 	testing.expect_value(t, p.captures, 0)
 
 	run: Scroll_Run
-	act, _ := scroll_step(&run, Scroll_Start{notches = 3, max_frames = 50, can_wheel = false})
+	act, _ := scroll_step(&run, Scroll_Start {notches = 3, max_frames = 50, can_wheel = false})
 	testing.expect(t, act.kind == .Unavailable && !scroll_busy(&run), "it stays Idle")
 
-	scroll_step(&run, Scroll_Start{notches = 3, max_frames = 50, can_wheel = true})
-	scroll_step(&run, Scroll_Chosen{})
-	act, _ = scroll_step(&run, Scroll_Frame{result = .Added})
+	scroll_step(&run, Scroll_Start {notches = 3, max_frames = 50, can_wheel = true})
+	scroll_step(&run, Scroll_Chosen {})
+	act, _ = scroll_step(&run, Scroll_Frame {result = .Added})
 	testing.expect_value(t, act.kind, Scroll_Act_Kind.Wheel)
-	act, _ = scroll_step(&run, Scroll_Wheeled{ok = false})
+	act, _ = scroll_step(&run, Scroll_Wheeled {ok = false})
 	testing.expect(t, act.kind == .Drop && run.state.(Scroll_Ending).why == .Unavailable)
-	scroll_step(&run, Scroll_Ended{})
+	scroll_step(&run, Scroll_Ended {})
 
-	scroll_step(&run, Scroll_Start{notches = 3, max_frames = 50, can_wheel = true})
-	scroll_step(&run, Scroll_Chosen{})
-	scroll_step(&run, Scroll_Frame{result = .Added})
-	scroll_step(&run, Scroll_Wheeled{ok = true})
-	scroll_step(&run, Scroll_Frame{result = .Added})
-	act, _ = scroll_step(&run, Scroll_Wheeled{ok = false})
+	scroll_step(&run, Scroll_Start {notches = 3, max_frames = 50, can_wheel = true})
+	scroll_step(&run, Scroll_Chosen {})
+	scroll_step(&run, Scroll_Frame {result = .Added})
+	scroll_step(&run, Scroll_Wheeled {ok = true})
+	scroll_step(&run, Scroll_Frame {result = .Added})
+	act, _ = scroll_step(&run, Scroll_Wheeled {ok = false})
 	testing.expect(t, act.kind == .Keep && run.state.(Scroll_Ending).why == .Done, "two screens are a picture")
 }
 
@@ -278,7 +285,7 @@ scrolling_waits_for_the_page_to_move :: proc(t: ^testing.T) {
 	p := page_make(300, 100, 10)
 	defer page_destroy(&p)
 	p.lag = 1
-	d := drive(t, &p, 3, 50, bound = 300 * time.Millisecond)
+	d    := drive(t, &p, 3, 50, bound = 300 * time.Millisecond)
 	defer pic.destroy(&d.img)
 	testing.expect(t, d.kept && d.why == .Done)
 	testing.expect(t, page_top(&p, d.img, 300), "the picture is the page")
@@ -288,11 +295,13 @@ scrolling_waits_for_the_page_to_move :: proc(t: ^testing.T) {
 @(private = "file")
 page_top_left :: proc(p: ^Page, img: pic.Image, rows, ignored: int) -> bool {
 	if img.width != p.width || img.height != rows { return false }
-	stride := p.width * 4
+	stride   := p.width * 4
 	compared := (p.width - ignored) * 4
-	for y in 0 ..< rows {
+
+	for y in 0..<rows {
 		if !slice.equal(img.pixels[y * stride:][:compared], p.pixels[y * stride:][:compared]) { return false }
 	}
+
 	return true
 }
 
@@ -304,7 +313,7 @@ scrolling_leaves_the_scroll_bar_out :: proc(t: ^testing.T) {
 	p := page_make(600, 100, 10)
 	defer page_destroy(&p)
 	p.thumb = 2
-	d := drive(t, &p, 3, 50, {ignore_right = 2})
+	d      := drive(t, &p, 3, 50, {ignore_right = 2})
 	defer pic.destroy(&d.img)
 	testing.expect(t, d.kept && d.why == .Done)
 	testing.expect(t, page_top_left(&p, d.img, 600, 2), "the page, joined left of the bar")
@@ -312,11 +321,11 @@ scrolling_leaves_the_scroll_bar_out :: proc(t: ^testing.T) {
 	q := page_make(600, 100, 10)
 	defer page_destroy(&q)
 	q.thumb = 2
-	e := drive(t, &q, 3, 50)
+	e      := drive(t, &q, 3, 50)
 	defer pic.destroy(&e.img)
 	testing.expect(t, e.kept && e.why == .Done)
 	testing.expect(t, page_top_left(&q, e.img, 100, 2), "the first screen alone")
-	testing.expect(t, slice.equal(collections.to_slice(&q.wheels), []int{3, -2}), "No_Overlap, the smaller step, No_Overlap again")
+	testing.expect(t, slice.equal(collections.to_slice(&q.wheels), []int {3, -2}), "No_Overlap, the smaller step, No_Overlap again")
 }
 
 // The preference's logical pixels in the frame's pixels: rounded up, none for 0.
@@ -324,18 +333,18 @@ scrolling_leaves_the_scroll_bar_out :: proc(t: ^testing.T) {
 scrolling_scroll_bar_in_frame_pixels :: proc(t: ^testing.T) {
 	testing.expect_value(t, scroll_ignore_columns(20, 1), 20)
 	testing.expect_value(t, scroll_ignore_columns(20, 1.5), 30)
-	testing.expect_value(t, scroll_ignore_columns(17, 1.25), 22)   // (21.25: the column half covered counts)
+	testing.expect_value(t, scroll_ignore_columns(17, 1.25), 22) // (21.25: the column half covered counts)
 	testing.expect_value(t, scroll_ignore_columns(0, 2), 0)
-	testing.expect_value(t, scroll_ignore_columns(20, 0), 20)      // (a frame with no scale: 1)
+	testing.expect_value(t, scroll_ignore_columns(20, 0), 20) // (a frame with no scale: 1)
 }
 
 // A capture that fails ends the run with nothing.
 @(test)
 scrolling_capture_failure_keeps_nothing :: proc(t: ^testing.T) {
 	run: Scroll_Run
-	scroll_step(&run, Scroll_Start{notches = 3, max_frames = 50, can_wheel = true})
-	scroll_step(&run, Scroll_Chosen{})
-	act, _ := scroll_step(&run, Scroll_Frame{error = .Gone})
-	e := run.state.(Scroll_Ending)
+	scroll_step(&run, Scroll_Start {notches = 3, max_frames = 50, can_wheel = true})
+	scroll_step(&run, Scroll_Chosen {})
+	act, _ := scroll_step(&run, Scroll_Frame {error = .Gone})
+	e      := run.state.(Scroll_Ending)
 	testing.expect(t, act.kind == .Drop && e.why == .Failed && e.error == .Gone)
 }

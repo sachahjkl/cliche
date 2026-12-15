@@ -15,7 +15,7 @@ about_info_and_whats_new_jump :: proc(t: ^testing.T) {
 	app.prefs = config.prefs_make()
 	prefs_register(&app.prefs, context.temp_allocator)
 	app.settings = prefs_read(&app.prefs)
-	app.backend = .Wayland_Image_Copy
+	app.backend  = .Wayland_Image_Copy
 	defer {
 		settings_mode_free(app)
 		prefs_page.changelog_destroy(&app.changelog)

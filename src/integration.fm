@@ -12,7 +12,7 @@ fmt :: #import "std:format"
 desktop :: #import "trame:desktop"
 setup :: #import "trame:setup"
 
-ICON_PNGS := [5]desktop.Icon{
+ICON_PNGS := [5]desktop.Icon {
 	{16, #load("../assets/logo_16.png")},
 	{32, #load("../assets/logo_32.png")},
 	{64, #load("../assets/logo_64.png")},
@@ -20,13 +20,13 @@ ICON_PNGS := [5]desktop.Icon{
 	{256, #load("../assets/logo_256.png")},
 }
 
-ENTRY_EXTRA := [1][2]string{
+ENTRY_EXTRA := [1][2]string {
 	// (KWin gives its window management protocol, where the windows are, only to a program that names it)
 	{"X-KDE-Wayland-Interfaces", "org_kde_plasma_window_management"},
 }
 
 // What a launcher's right click offers besides cliche.
-ENTRY_ACTIONS := [11]desktop.Desktop_Action{
+ENTRY_ACTIONS := [11]desktop.Desktop_Action {
 	{id = "region", name = "Capture a region", arguments = "--region"},
 	{id = "screen", name = "Capture the screen", arguments = "--screen"},
 	{id = "window", name = "Capture the window in front", arguments = "--window"},
@@ -51,13 +51,13 @@ cliche_identity :: proc() -> desktop.Identity {
 	if sync.once_begin(&identity_once) {
 		defer sync.once_complete(&identity_once)
 		id := desktop.identity_of("Froment Software", APP_TITLE, APP_NAME, os.heap_allocator())
-		id.description = "Screenshots and screen recorder"
+		id.description  = "Screenshots and screen recorder"
 		id.generic_name = "Screenshot Tool"
-		id.categories = "Utility;Graphics;"
-		id.keywords = "screenshot;screen;capture;record;gif;qr;"
-		id.entry_extra = ENTRY_EXTRA[:]
-		id.actions = ENTRY_ACTIONS[:]
-		id.uninstall_arguments = "--setup"   // (Settings > Apps: the install's dialog, its Uninstall)
+		id.categories   = "Utility;Graphics;"
+		id.keywords     = "screenshot;screen;capture;record;gif;qr;"
+		id.entry_extra  = ENTRY_EXTRA[:]
+		id.actions      = ENTRY_ACTIONS[:]
+		id.uninstall_arguments = "--setup" // (Settings > Apps: the install's dialog, its Uninstall)
 		identity = id
 	}
 	return identity
@@ -67,9 +67,9 @@ cliche_identity :: proc() -> desktop.Identity {
 // --install): the copy in a folder of its own, its launcher and icons, and the start with the session in the
 // notification area as general.autostart says. The places of a test (CLICHE_DESKTOP_*) come from the environment.
 setup_options :: proc() -> setup.Setup_Options {
-	return setup.Setup_Options{
+	return setup.Setup_Options {
 		identity = cliche_identity(), version = APP_VERSION, icons = ICON_PNGS[:], running = cliche_running,
-		quit = cliche_quit,
+		quit       = cliche_quit,
 		vendor_url = "https://froment.software",
 		prepare = proc(o: ^desktop.Integration_Options, choices: []bool, user: rawptr) {
 			desktop.roots_from_env(o, proc(name: string) -> string { return os.get_env(name, context.temp_allocator) })
@@ -87,10 +87,10 @@ setup_show :: proc(app: ^App) {
 // The launcher and the start with the session as asked, on the worker. "" when it went well, else why not.
 integration_apply :: proc(menu, autostart: bool) -> string {
 	if !desktop.supported() { return "" }
-	o := desktop.options_make(cliche_identity())
+	o      := desktop.options_make(cliche_identity())
 	o.icons = ICON_PNGS[:]
-	o.start_menu = menu
-	o.autostart = autostart
+	o.start_menu    = menu
+	o.autostart     = autostart
 	o.notify_system = true
 	if !menu && !autostart {
 		st := desktop.status(&o, context.temp_allocator)

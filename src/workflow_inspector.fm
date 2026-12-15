@@ -19,7 +19,7 @@ i18n :: #import "trame:i18n"
 
 // The folder chosen in the system's dialog for a Save node (app_pick_folder).
 workflow_folder_chosen :: proc(app: ^App, workflow, node: u64, path: string) {
-	m := &app.history_window.workflow_mode
+	m  := &app.history_window.workflow_mode
 	wf := workflows_find(&app.workflows, workflow)
 	if wf == nil || path == "" { return }
 	n := flowgraph.graph_node(&wf.graph, node)
@@ -28,10 +28,10 @@ workflow_folder_chosen :: proc(app: ^App, workflow, node: u64, path: string) {
 	if i < 0 { return }
 	// (the undo steps are the graph shown's: another workflow's change is not one of them)
 	if workflow == m.shown { workflow_undo_push(app, wf) }
-	value := n.params[i]
+	value     := n.params[i]
 	value.text = path
 	flowgraph.param_set(n, i, value)
-	m.inspector.node = 0   // (its field shows the new folder)
+	m.inspector.node = 0 // (its field shows the new folder)
 	workflows_changed(app, now = true)
 }
 
@@ -43,6 +43,7 @@ workflow_capture_show :: proc(app: ^App, id: u64) {
 	workflow_mode_enter(app)
 	workflow_show(app, id)
 	m := &app.history_window.workflow_mode
+
 	for n in collections.to_slice(&wf.graph.nodes) {
 		if Node_Kind(n.kind) != .Capture { continue }
 		collections.clear(&m.selection)
@@ -79,15 +80,18 @@ workflow_list_body :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	if ui.scroll_y("###wf_list_scroll") {
 		for &wf in collections.to_slice(&app.workflows.set.list) { workflow_list_item(app, &wf, em) }
+
 		unbound := workflows_unbound(&app.workflows)
 		if unbound != {} {
 			ui.space(ui.LINE_GAP)
 			b := strings.builder_make(0, context.temp_allocator)
+
 			for t in Trigger {
 				if t not_in unbound { continue }
 				if strings.builder_len(&b) > 0 { strings.builder_write_string(&b, ", ") }
 				strings.builder_write_string(&b, i18n.tr(TRIGGER_WORDS[t]))
 			}
+
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), font_size = math.round(em * 0.84), text_pad = em * ui.SPACE_3})
 				ui.paragraph(fmt.temp("{}###wf_unbound", fmt.temp(i18n.tr("No workflow runs for: {}. Choose one in a workflow's triggers."), strings.to_string(&b))))
@@ -104,11 +108,11 @@ workflow_list_item :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, em: f32) {
 
 @(private = "file")
 workflow_list_item_body :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, em: f32) {
-	m := &app.history_window.workflow_mode
+	m     := &app.history_window.workflow_mode
 	shown := wf.id == m.shown
 	if m.renaming == wf.id {
 		ui.next({width = ui.fill(), height = ui.px(math.round(em * 2))})
-		r := ui.line_edit("###wf_rename", &m.rename)
+		r         := ui.line_edit("###wf_rename", &m.rename)
 		m.typing ||= r.focused
 		if m.rename_focus && r.box != nil {
 			ui.set_focus(r.box.key)
@@ -123,7 +127,7 @@ workflow_list_item_body :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, em: f32) 
 			m.renaming = 0
 		}
 	} else {
-		sig := ui.button("wf_name", wf.name, o = {face = shown ? .Toggled : .Ghost, width = ui.fill(), height = math.round(em * 2.1), left = true})
+		sig := ui.button("wf_name", wf.name, o = {face = shown ? .Toggled: .Ghost, width = ui.fill(), height = math.round(em * 2.1), left = true})
 		if sig.clicked { workflow_show(app, wf.id) }
 		if sig.double_clicked { workflow_rename_start(app, wf.id) }
 		if ui.hovered_for(sig) {
@@ -144,7 +148,7 @@ workflow_duplicate :: proc(app: ^App, id: u64) {
 	copy_wf := flowgraph.entry_clone(wf^)
 	memory.free(copy_wf.name, context.allocator)
 	copy_wf.name = fmt.to_string(i18n.tr("{} (copy)"), wf.name, allocator = context.allocator)
-	new_id := workflows_add(&app.workflows, copy_wf)
+	new_id      := workflows_add(&app.workflows, copy_wf)
 	workflow_show(app, new_id)
 	workflows_changed(app, now = true)
 }
@@ -197,7 +201,7 @@ workflow_inspector_body :: proc(app: ^App, em: f32) {
 		ui.paragraph(fmt.temp("{}###wf_node_group", node_what(n)))
 	}
 	if l, has := collections.get(&m.last, n.id); has && l.message != "" {
-		if ui.tags(l.state == .Failed ? "bad" : "weak") {
+		if ui.tags(l.state == .Failed ?"bad": "weak") {
 			ui.next({width = ui.fill(), font_size = math.round(em * 0.84), text_pad = em * ui.SPACE_3})
 			ui.paragraph(fmt.temp("{}###wf_node_last", fmt.temp(i18n.tr("Last run: {}"), l.message)))
 		}
@@ -210,18 +214,18 @@ workflow_inspector_body :: proc(app: ^App, em: f32) {
 		ui.space(ui.SPACE_3)
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
 		res = ui.node_inspector("###wf_params", &m.inspector, &CATALOG, n, {
-			user = app,
-			// (the Lists: the Upload node's host, the Shorten URL node's shortener, the Share URL node's service)
-			lists = proc(user: rawptr, n: ^flowgraph.Node, param: flowgraph.Param_Def) -> []string {
-				u := &(^App)(user).uploaders
-				#partial switch Node_Kind(n.kind) {
-				case .Shorten_Url: return u.shorteners
-				case .Share_Url:   return u.sharers
-				}
-				return u.names
-			},
-			default_text = fmt.temp(i18n.tr("The default: {}"), node_list_default(app, n)),
-		})
+				user = app,
+				// (the Lists: the Upload node's host, the Shorten URL node's shortener, the Share URL node's service)
+				lists = proc(user: rawptr, n: ^flowgraph.Node, param: flowgraph.Param_Def) -> []string {
+					u := &(^App)(user).uploaders
+					#partial switch Node_Kind(n.kind) {
+					case .Shorten_Url: return u.shorteners
+					case .Share_Url: return u.sharers
+					}
+					return u.names
+				},
+				default_text = fmt.temp(i18n.tr("The default: {}"), node_list_default(app, n)),
+			})
 		ui.space(ui.SPACE_3)
 	}
 	m.typing ||= res.typing
@@ -234,7 +238,7 @@ workflow_inspector_body :: proc(app: ^App, em: f32) {
 	}
 	if res.pick_folder >= 0 {
 		folder := n.params[res.pick_folder].text
-		app_pick_folder(app, folder != "" ? folder : app.settings.folder, wf.id, n.id)
+		app_pick_folder(app, folder != "" ?folder: app.settings.folder, wf.id, n.id)
 	}
 	ui.space(ui.ITEM_GAP)
 	ui.next({width = ui.children_sum(), height = ui.children_sum(), axis = .X})
@@ -272,13 +276,13 @@ node_list_default :: proc(app: ^App, n: ^flowgraph.Node) -> string {
 node_what :: proc(n: ^flowgraph.Node) -> string {
 	def := &CATALOG.nodes[n.kind]
 	#partial switch Node_Kind(n.kind) {
-	case .Capture:        return i18n.tr("Where the workflow starts: the picture of the capture; for an upload of the clipboard or of files, its picture, its file or its text, on the output of its kind. Its own shortcut captures what it says, then runs this workflow; the delay (counted down in a notification) and the pointer apply to every capture that runs it.")
-	case .Annotate:       return i18n.tr("Opens the picture in the editor. Done sends its picture on and fires \"done\"; Cancel stops this branch and fires \"cancelled\".")
-	case .Ask:            return i18n.tr("Asks its question in a notification. Yes, or a click on it, fires \"yes\"; No, or the notification closed, fires \"no\". Link an effect's \"when\" to one of them.")
-	case .Upload:         return i18n.tr("Sends a picture as a PNG file, a file as it is, a text as a .txt file, to the host. \"done\" fires once it is online: link a Delete file's \"when\" to it. Off in a preview.")
-	case .Share_Url:      return i18n.tr("Sends the address to a ShareX URL sharing service (a .sxcu file whose DestinationType is URLSharingService), then passes the same address on. Off in a preview.")
-	case .Condition:      return i18n.tr("Sends the picture to \"yes\" or to \"no\".")
-	case .Notify:         return i18n.tr("One notification at the end of the run: its title, and what comes in or a summary. Linked to \"when\", it waits for that action.")
+	case .Capture: return i18n.tr("Where the workflow starts: the picture of the capture; for an upload of the clipboard or of files, its picture, its file or its text, on the output of its kind. Its own shortcut captures what it says, then runs this workflow; the delay (counted down in a notification) and the pointer apply to every capture that runs it.")
+	case .Annotate: return i18n.tr("Opens the picture in the editor. Done sends its picture on and fires \"done\"; Cancel stops this branch and fires \"cancelled\".")
+	case .Ask: return i18n.tr("Asks its question in a notification. Yes, or a click on it, fires \"yes\"; No, or the notification closed, fires \"no\". Link an effect's \"when\" to one of them.")
+	case .Upload: return i18n.tr("Sends a picture as a PNG file, a file as it is, a text as a .txt file, to the host. \"done\" fires once it is online: link a Delete file's \"when\" to it. Off in a preview.")
+	case .Share_Url: return i18n.tr("Sends the address to a ShareX URL sharing service (a .sxcu file whose DestinationType is URLSharingService), then passes the same address on. Off in a preview.")
+	case .Condition: return i18n.tr("Sends the picture to \"yes\" or to \"no\".")
+	case .Notify: return i18n.tr("One notification at the end of the run: its title, and what comes in or a summary. Linked to \"when\", it waits for that action.")
 	case .Add_To_History: return i18n.tr("Keeps the file, the address or the text that comes in, in the history.")
 	}
 	if def.effect { return fmt.temp(i18n.tr("{}. Off in a preview. Linked to \"when\", it waits for that action: an editor's Done or Cancel, an answer, another step's end. Its \"done\" fires once it has acted."), i18n.tr(def.group)) }
@@ -294,6 +298,7 @@ workflow_triggers_edit :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, em: f32) {
 		ui.next({width = ui.fill(), font_size = math.round(em * 0.84), text_pad = em * ui.SPACE_3})
 		ui.paragraph(fmt.temp("{}###wf_triggers_note", i18n.tr("The captures that run this workflow. Each capture runs one workflow: one chosen here leaves the workflow that had it.")))
 	}
+
 	for t in Trigger {
 		ui.space(ui.LINE_GAP)
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .Y})
@@ -305,7 +310,7 @@ workflow_triggers_edit :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, em: f32) {
 @(private = "file")
 workflow_trigger :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, t: Trigger, em: f32) {
 	was := t in workflow_triggers(wf)
-	on := was
+	on  := was
 	ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.9)), text_pad = em * ui.SPACE_3})
 	ui.toggle("###on", i18n.tr(TRIGGER_TEXT[t]), &on)
 	if on != was {
@@ -331,12 +336,12 @@ trigger_keys_text :: proc(app: ^App, t: Trigger) -> string {
 	case .Region: action = .Region
 	case .Screen: action = .Screen
 	case .Window: action = .Window
-	case .Qr:     action = .Qr
-	case .Ocr:    action = .Ocr
+	case .Qr: action = .Qr
+	case .Ocr: action = .Ocr
 	case .All_Screens: action = .All_Screens
 	case .Last_Region: action = .Last_Region
-	case .Edit:   return command   // (no fixed keys: a workflow's own shortcut takes its place)
-	case .Clipboard, .Upload_File: return command   // (the tray and the command: no shortcut of their own)
+	case .Edit: return command // (no fixed keys: a workflow's own shortcut takes its place)
+	case .Clipboard, .Upload_File: return command // (the tray and the command: no shortcut of their own)
 	}
 	if keys := shortcut_keys(app, action); keys != "" { return fmt.temp("{}, {}", keys, command) }
 	return command

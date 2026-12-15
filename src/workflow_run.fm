@@ -29,11 +29,11 @@ i18n :: #import "trame:i18n"
 
 // What a value holds (flowgraph.Value's data): a picture, or a text (an address, a file's path).
 Run_Data :: struct {
-	shot:   Shot,        // PORT_IMAGE (owned)
-	text:   string,      // PORT_TEXT, PORT_URL (the address), PORT_FILE (the path); owned
-	origin: Node_Kind,   // the node that made it (the history's kind of a text: a QR code's, a text read)
-	size:   [2]int,      // PORT_FILE: the picture's, in pixels
-	bytes:  i64,         // PORT_FILE: the file's
+	shot:   Shot, // PORT_IMAGE (owned)
+	text:   string, // PORT_TEXT, PORT_URL (the address), PORT_FILE (the path); owned
+	origin: Node_Kind, // the node that made it (the history's kind of a text: a QR code's, a text read)
+	size:   [2]int, // PORT_FILE: the picture's, in pixels
+	bytes:  i64, // PORT_FILE: the file's
 }
 
 // A value of `kind` holding `d` (taken): one reference, the caller's.
@@ -63,13 +63,13 @@ Run_Origin :: enum u8 { Capture, Clipboard, File }
 
 Run :: struct {
 	flow:      flowgraph.Run,
-	workflow:  u64,               // the workflow's id
-	source:    Source,            // a capture's (Run_Origin.Capture only)
+	workflow:  u64, // the workflow's id
+	source:    Source, // a capture's (Run_Origin.Capture only)
 	origin:    Run_Origin,
-	preview:   bool,              // the effects are off (the clipboard, files, uploads, notifications, the history)
-	annotated: bool,              // the picture comes from the editor already: Annotate passes it on
-	input:     flowgraph.Value,   // what the run starts from, until the Capture node gives it
-	given:     flowgraph.Port_Kind,   // its kind (the history's kind of what the run keeps)
+	preview:   bool, // the effects are off (the clipboard, files, uploads, notifications, the history)
+	annotated: bool, // the picture comes from the editor already: Annotate passes it on
+	input:     flowgraph.Value, // what the run starts from, until the Capture node gives it
+	given:     flowgraph.Port_Kind, // its kind (the history's kind of what the run keeps)
 }
 
 Run_Start :: struct {
@@ -104,7 +104,7 @@ run_free :: proc(run: ^Run) {
 // The Capture node's output a value of `kind` comes out of.
 capture_port_of :: proc(kind: flowgraph.Port_Kind) -> int {
 	switch kind {
-	case PORT_FILE:           return CAPTURE_PORT_FILE
+	case PORT_FILE: return CAPTURE_PORT_FILE
 	case PORT_TEXT, PORT_URL: return CAPTURE_PORT_TEXT
 	}
 	return CAPTURE_PORT_PICTURE
@@ -114,13 +114,17 @@ capture_port_of :: proc(kind: flowgraph.Port_Kind) -> int {
 // the run decides itself is done here first, until nothing more changes. Temp allocator.
 run_tasks :: proc(run: ^Run) -> []flowgraph.Task {
 	out := collections.array_make(flowgraph.Task, 4, context.temp_allocator)
+
 	for {
 		decided := false
+
 		for task in flowgraph.run_next(&run.flow) {
 			if run_decide(run, task) { decided = true } else { collections.append(&out, task) }
 		}
+
 		if !decided { break }
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -141,7 +145,7 @@ run_decide :: proc(run: ^Run, task: flowgraph.Task) -> bool {
 			run.input = {}
 		}
 	case .Condition:
-		r.outputs[condition_holds(&run.flow.graph.nodes.data[task.node], input, run.source, captured = run.origin == .Capture) ? 0 : 1] = flowgraph.value_hold(input)
+		r.outputs[condition_holds(&run.flow.graph.nodes.data[task.node], input, run.source, captured = run.origin == .Capture) ?0:1] = flowgraph.value_hold(input)
 	case .Annotate:
 		// (the editor is not opened for a preview; a picture from the editor is annotated already)
 		if !run.preview && !run.annotated { return false }
@@ -166,15 +170,15 @@ condition_holds :: proc(n: ^flowgraph.Node, v: flowgraph.Value, source: Source, 
 	size := d.shot.size
 	have: f64
 	switch test {
-	case .Width:  have = f64(size.x)
+	case .Width: have = f64(size.x)
 	case .Height: have = f64(size.y)
-	case .Aspect: have = size.y > 0 ? f64(size.x) / f64(size.y) : 0
+	case .Aspect: have = size.y > 0 ?f64(size.x) / f64(size.y): 0
 	case .Source:
 	}
 	want := flowgraph.param_float(&CATALOG, n, "value")
 	switch Condition_Compare(flowgraph.param_int(&CATALOG, n, "compare")) {
-	case .More:  return have > want
-	case .Less:  return have < want
+	case .More: return have > want
+	case .Less: return have < want
 	case .Equal: return abs(have - want) < 0.005
 	}
 	return false
@@ -184,13 +188,13 @@ condition_holds :: proc(n: ^flowgraph.Node, v: flowgraph.Value, source: Source, 
 // What a run did, for its notification
 
 Run_Summary :: struct {
-	title:   string,
-	body:    string,
-	failed:  bool,   // a node failed: the notification is shown even with no Notify node
-	notify:  bool,   // a Notify node ran
-	entries: int,    // the nodes that did something outside the picture
-	open:    string, // what a click on the notification opens: the address, else the file ("": the history)
-	open_url: bool,  // `open` is an address
+	title:    string,
+	body:     string,
+	failed:   bool, // a node failed: the notification is shown even with no Notify node
+	notify:   bool, // a Notify node ran
+	entries:  int, // the nodes that did something outside the picture
+	open:     string, // what a click on the notification opens: the address, else the file ("": the history)
+	open_url: bool, // `open` is an address
 }
 
 // The notification of a run: the title of its first Notify node, or one made of what it did (saved, uploaded, copied,
@@ -199,74 +203,76 @@ run_summary :: proc(run: ^Run) -> (s: Run_Summary) {
 	path, url, short, text, problem: string
 	copied_image, copied_text, read_qr, read_text, upload_failed, saved_failed, deleted, shared, share_failed: bool
 	notify_title, notify_body: string
+
 	for &rn, i in run.flow.nodes {
-		n := &run.flow.graph.nodes.data[i]
+		n    := &run.flow.graph.nodes.data[i]
 		kind := Node_Kind(n.kind)
 		if rn.state == .Failed {
 			s.failed = true
-			if problem == "" { problem = rn.message != "" ? rn.message : i18n.tr("a step failed") }
+			if problem == "" { problem = rn.message != "" ?rn.message: i18n.tr("a step failed") }
 			#partial switch kind {
 			case .Upload, .Shorten_Url: upload_failed = true
-			case .Share_Url:            share_failed = true
-			case .Save_File:            saved_failed = true
+			case .Share_Url: share_failed = true
+			case .Save_File: saved_failed = true
 			}
 			continue
 		}
 		if rn.state != .Done { continue }
 		#partial switch kind {
-		case .Save_File:  if path == "" { path = output_text(&rn, 0) }; s.entries += 1
-		case .Upload:     if url == "" { url = output_text(&rn, 0) }; s.entries += 1
+		case .Save_File: if path == "" { path = output_text(&rn, 0) }; s.entries += 1
+		case .Upload: if url == "" { url = output_text(&rn, 0) }; s.entries += 1
 		case .Shorten_Url: if short == "" { short = output_text(&rn, 0) }; s.entries += 1
-		// (the address shared is the one said, unless a shorter one was made from it)
-		case .Share_Url:  shared = true; if url == "" { url = output_text(&rn, 0) }; s.entries += 1
+			// (the address shared is the one said, unless a shorter one was made from it)
+		case .Share_Url: shared = true; if url == "" { url = output_text(&rn, 0) }; s.entries += 1
 		case .Copy_Image: copied_image = true; s.entries += 1
-		case .Copy_Text:  copied_text = true; s.entries += 1
-		case .Open, .Pin:  s.entries += 1
+		case .Copy_Text: copied_text = true; s.entries += 1
+		case .Open, .Pin: s.entries += 1
 		case .Delete_File: deleted = true; s.entries += 1
-		case .Read_Qr:    read_qr = true; if text == "" { text = output_text(&rn, 0) }
-		case .Read_Text:  read_text = true; if text == "" { text = output_text(&rn, 0) }
+		case .Read_Qr: read_qr = true; if text == "" { text = output_text(&rn, 0) }
+		case .Read_Text: read_text = true; if text == "" { text = output_text(&rn, 0) }
 		case .Notify:
 			if !s.notify {
-				s.notify = true
+				s.notify     = true
 				notify_title = flowgraph.param_text(&CATALOG, n, "title")
 				if Notify_Show(flowgraph.param_int(&CATALOG, n, "show")) == .Input { notify_body = run_notify_body(run, i) }
 			}
 		}
 	}
+
 	// (the short address is the one to give: the long one stays in the history)
 	if short != "" { url = short }
 	captured := run.origin == .Capture
 	switch {
-	case read_qr && copied_text:   s.title = i18n.tr("QR code copied")
-	case read_qr:                  s.title = i18n.tr("QR code read")
+	case read_qr && copied_text: s.title = i18n.tr("QR code copied")
+	case read_qr: s.title = i18n.tr("QR code read")
 	case read_text && copied_text: s.title = i18n.tr("Text copied")
-	case read_text:                s.title = i18n.tr("Text read")
-	case shared:                   s.title = i18n.tr("Address shared")
+	case read_text: s.title = i18n.tr("Text read")
+	case shared: s.title = i18n.tr("Address shared")
 	case share_failed && url != "": s.title = i18n.tr("Uploaded, not shared")
-	case url != "" && !captured:   s.title = copied_text ? i18n.tr("Uploaded: the address is on the clipboard") : i18n.tr("Uploaded")
-	case url != "":                s.title = path != "" ? i18n.tr("Screenshot saved and uploaded") : i18n.tr("Screenshot uploaded")
+	case url != "" && !captured: s.title = copied_text ?i18n.tr("Uploaded: the address is on the clipboard"): i18n.tr("Uploaded")
+	case url != "": s.title = path != "" ?i18n.tr("Screenshot saved and uploaded"): i18n.tr("Screenshot uploaded")
 	case upload_failed && path != "": s.title = i18n.tr("Screenshot saved, not uploaded")
 	case path != "" && copied_image: s.title = i18n.tr("Screenshot saved and copied")
-	case path != "":               s.title = i18n.tr("Screenshot saved")
-	case copied_image:             s.title = i18n.tr("Screenshot copied to the clipboard")
-	case copied_text:              s.title = i18n.tr("Text copied")
+	case path != "": s.title = i18n.tr("Screenshot saved")
+	case copied_image: s.title = i18n.tr("Screenshot copied to the clipboard")
+	case copied_text: s.title = i18n.tr("Text copied")
 	case s.failed && (saved_failed || s.entries == 0):
-		s.title = run_has(run, .Read_Qr) ? i18n.tr("No QR code") : run_has(run, .Read_Text) ? i18n.tr("No text") : i18n.tr("No screenshot")
-	case:                          s.title = i18n.tr("Done")
+		s.title = run_has(run, .Read_Qr) ?i18n.tr("No QR code"): run_has(run, .Read_Text) ?i18n.tr("No text"): i18n.tr("No screenshot")
+	case: s.title = i18n.tr("Done")
 	}
 	switch {
 	case s.failed && s.entries == 0: s.body = problem
-	case share_failed:               s.body = problem   // (the address is in the history; why it was not shared is news)
-	case url != "":                  s.body = url
-	case upload_failed:              s.body = problem
-	case text != "":                 s.body = notice_text(text)
-	case path != "":                 s.body = path
-	case s.failed:                   s.body = problem
+	case share_failed: s.body = problem // (the address is in the history; why it was not shared is news)
+	case url != "": s.body = url
+	case upload_failed: s.body = problem
+	case text != "": s.body = notice_text(text)
+	case path != "": s.body = path
+	case s.failed: s.body = problem
 	}
 	if notify_title != "" { s.title = notify_title }
 	if notify_body != "" { s.body = notify_body }
 	switch {
-	case url != "":              s.open, s.open_url = url, true
+	case url != "": s.open, s.open_url = url, true
 	case path != "" && !deleted: s.open = path
 	}
 	return
@@ -277,7 +283,7 @@ run_summary :: proc(run: ^Run) -> (s: Run_Summary) {
 output_text :: proc(rn: ^flowgraph.Run_Node, port: int) -> string {
 	if !rn.outputs[port].made { return "" }
 	d := run_data(rn.outputs[port].value)
-	return d != nil ? d.text : ""
+	return d != nil ?d.text: ""
 }
 
 @(private = "file")
@@ -288,15 +294,16 @@ run_has :: proc(run: ^Run, kind: Node_Kind) -> bool {
 // What came into Notify node `i`, a line each (a picture says so; a text is cut).
 @(private = "file")
 run_notify_body :: proc(run: ^Run, i: int) -> string {
-	b := strings.builder_make(0, context.temp_allocator)
-	g := &run.flow.graph
+	b  := strings.builder_make(0, context.temp_allocator)
+	g  := &run.flow.graph
 	id := g.nodes.data[i].id
+
 	for l in collections.to_slice(&g.links) {
 		if l.to_node != id { continue }
 		from := flowgraph.graph_node_index(g, l.from_node)
 		if from < 0 || run.flow.nodes[from].state != .Done || int(l.from_port) >= flowgraph.PORTS_MAX { continue }
 		o := run.flow.nodes[from].outputs[l.from_port]
-		if !o.made { continue }   // (an action, or an output the node did not give)
+		if !o.made { continue } // (an action, or an output the node did not give)
 		line: string
 		if o.value.kind == PORT_IMAGE {
 			line = i18n.tr("A picture")
@@ -307,6 +314,7 @@ run_notify_body :: proc(run: ^Run, i: int) -> string {
 		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, '\n') }
 		strings.builder_write_string(&b, line)
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -316,10 +324,10 @@ run_notify_body :: proc(run: ^Run, i: int) -> string {
 // An Ask node's question, from the moment it is asked to its answer. A question is a notification with two buttons;
 // the system gives its id on a later turn (platform.notify_async), and until then no event can be about it.
 Question :: struct {
-	key:          u64,                        // the app's, which the system's answer names
-	run:          u64,
-	node:         int,
-	notification: platform.Notification_Id,   // 0: not shown yet
+	key:  u64, // the app's, which the system's answer names
+	run:  u64,
+	node: int,
+	notification: platform.Notification_Id, // 0: not shown yet
 }
 
 Questions :: struct {
@@ -331,7 +339,7 @@ Question_Answer :: enum u8 { None, Yes, No }
 
 // The ids of the question's buttons (platform.Notification_Action).
 QUESTION_YES :: 1
-QUESTION_NO  :: 2
+QUESTION_NO :: 2
 
 questions_destroy :: proc(q: ^Questions) {
 	collections.destroy(&q.list)
@@ -341,7 +349,7 @@ questions_destroy :: proc(q: ^Questions) {
 // Node `node` of run `run` asks: the key that the notification's answer is given with.
 questions_ask :: proc(q: ^Questions, run: u64, node: int) -> u64 {
 	q.next_key += 1
-	collections.append(&q.list, Question{key = q.next_key, run = run, node = node})
+	collections.append(&q.list, Question {key = q.next_key, run = run, node = node})
 	return q.next_key
 }
 
@@ -358,6 +366,7 @@ questions_shown :: proc(q: ^Questions, key: u64, id: platform.Notification_Id, o
 		collections.ordered_remove(&q.list, i)
 		return dropped, true
 	}
+
 	return {}, false
 }
 
@@ -366,21 +375,23 @@ questions_shown :: proc(q: ^Questions, key: u64, id: platform.Notification_Id, o
 // Closed that follows an answer comes here too).
 questions_event :: proc(q: ^Questions, kind: platform.Event_Kind, e: platform.Notification_Event) -> (asked: Question, answer: Question_Answer) {
 	if e.id == 0 { return }
+
 	for it, i in collections.to_slice(&q.list) {
 		if it.notification != e.id { continue }
 		#partial switch kind {
-		case .Notification_Click:  answer = .Yes
+		case .Notification_Click: answer = .Yes
 		case .Notification_Closed: answer = .No
 		case .Notification_Action:
 			switch e.action {
 			case QUESTION_YES: answer = .Yes
-			case QUESTION_NO:  answer = .No
+			case QUESTION_NO: answer = .No
 			}
 		}
 		if answer == .None { return }
 		collections.ordered_remove(&q.list, i)
 		return it, answer
 	}
+
 	return
 }
 
@@ -398,11 +409,13 @@ questions_forget_run :: proc(q: ^Questions, run: u64) {
 // and not tried yet. A system that does not say (`formats` empty) is asked each in turn. ok false: nothing left.
 clipboard_next :: proc(formats, tried: platform.Clipboard_Formats) -> (f: platform.Clipboard_Format, ok: bool) {
 	held := formats
-	if held == {} { held = {.Image, .Files, .Text} }
+	if held == {} { held = { .Image, .Files, .Text } }
 	// (an HTML fragment comes with its text: the text is what an upload or a QR code takes)
-	if .Html in held { held += {.Text} }
-	for want in ([]platform.Clipboard_Format{.Image, .Files, .Text}) {
+	if .Html in held { held += { .Text } }
+
+	for want in ([]platform.Clipboard_Format { .Image, .Files, .Text }) {
 		if want in held && want not_in tried { return want, true }
 	}
+
 	return {}, false
 }

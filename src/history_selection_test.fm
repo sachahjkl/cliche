@@ -12,9 +12,9 @@
 @(test)
 the_grid_moves_by_columns :: proc(t: ^testing.T) {
 	// (10 cells, 4 a line, a page of 8)
-	testing.expect_value(t, history_grid_target(-1, 10, 4, 8, .Right), 0)   // (no cursor: the first cell)
+	testing.expect_value(t, history_grid_target(-1, 10, 4, 8, .Right), 0) // (no cursor: the first cell)
 	testing.expect_value(t, history_grid_target(1, 10, 4, 8, .Down), 5)
-	testing.expect_value(t, history_grid_target(1, 10, 4, 8, .Up), 0)        // (clamped)
+	testing.expect_value(t, history_grid_target(1, 10, 4, 8, .Up), 0) // (clamped)
 	testing.expect_value(t, history_grid_target(5, 10, 4, 8, .Left), 4)
 	testing.expect_value(t, history_grid_target(5, 10, 4, 8, .Page_Down), 9)
 	testing.expect_value(t, history_grid_target(5, 10, 4, 8, .Home), 0)
@@ -34,14 +34,16 @@ the_acts_take_every_entry_selected :: proc(t: ^testing.T) {
 		ui.table_destroy(&hw.table)
 	}
 	hw.table.vl.multi = true
-	hw.mode_built = .Grid
-	for i in 0 ..< 5 {
+	hw.mode_built     = .Grid
+
+	for i in 0..<5 {
 		id := u64(10 + i)
-		history_add(&hw.history, {id = id, time_ms = i64(1000 * (i + 1)), kind = .Region, path = i == 4 ? "" : "/p/a.png"}, 100)
+		history_add(&hw.history, {id = id, time_ms = i64(1000 * (i + 1)), kind = .Region, path = i == 4 ?"": "/p/a.png"}, 100)
 		collections.append(&hw.shown, i)
 		collections.append(&hw.shown_ids, id)
 	}
-	sel := history_selection(hw)
+
+	sel  := history_selection(hw)
 	rows := history_rows(app)
 
 	// a click, then Shift and Down by a line of 2: the range from the anchor, in the order shown
@@ -70,7 +72,7 @@ the_acts_take_every_entry_selected :: proc(t: ^testing.T) {
 	collections.resize(&hw.shown_ids, 2)
 	hw.shown_ids.data[0], hw.shown_ids.data[1] = 12, 14
 	collections.resize(&hw.shown, 2)
-	hw.shown.data[0], hw.shown.data[1] = 2, 4
+	hw.shown.data[0], hw.shown.data[1]       = 2, 4
 	hw.rows_due, hw.cursor_due, hw.cursor_id = true, true, 14
 	history_rows_settle(app)
 	testing.expect_value(t, sel.selected.count, 2)

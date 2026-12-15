@@ -22,24 +22,26 @@ the_file_gives_back_the_workflows :: proc(t: ^testing.T) {
 	ws := workflows_default()
 	defer workflows_free(&ws)
 	// a few parameters away from their defaults, with a text that needs escaping
-	wf := &ws.set.list.data[0]
-	resize := add(&wf.graph, .Resize)
+	wf        := &ws.set.list.data[0]
+	resize    := add(&wf.graph, .Resize)
 	resize.pos = {10.5, -20}
 	param(resize, "percent").number = 33
-	param(resize, "filter").number = 2
+	param(resize, "filter").number  = 2
 	mark := add(&wf.graph, .Watermark)
 	text := param(mark, "text")
 	memory.free(text.text, context.allocator)
 	text.text = (strings.clone("say \"hi\"\n\\ ok", context.allocator) or_else "")
 	param(mark, "color").color = {1, 2, 3, 4}
+
 	for &n in collections.to_slice(&wf.graph.nodes) {
 		if Node_Kind(n.kind) != .Capture { continue }
 		keys := param(&n, "shortcut")
 		memory.free(keys.text, context.allocator)
 		keys.text = (strings.clone("Ctrl+Alt+E", context.allocator) or_else "")
 	}
-	old := wf.name
-	wf.name = strings.concatenate([]string{old, " é"}, context.allocator) or_else ""
+
+	old    := wf.name
+	wf.name = strings.concatenate([]string {old, " é"}, context.allocator) or_else ""
 	memory.free(old, context.allocator)
 
 	file := workflows_text(&ws)
@@ -54,6 +56,7 @@ the_file_gives_back_the_workflows :: proc(t: ^testing.T) {
 	defer workflows_free(&back)
 	testing.expect_value(t, why, "")
 	testing.expect_value(t, back.set.list.count, ws.set.list.count)
+
 	for &a, i in collections.to_slice(&ws.set.list) {
 		b := &back.set.list.data[i]
 		testing.expect_value(t, b.id, a.id)
@@ -61,17 +64,20 @@ the_file_gives_back_the_workflows :: proc(t: ^testing.T) {
 		testing.expect_value(t, workflow_triggers(b), workflow_triggers(&a))
 		testing.expect_value(t, b.graph.nodes.count, a.graph.nodes.count)
 		testing.expect_value(t, b.graph.links.count, a.graph.links.count)
+
 		for na, j in collections.to_slice(&a.graph.nodes) {
 			nb := b.graph.nodes.data[j]
 			testing.expect_value(t, nb.id, na.id)
 			testing.expect_value(t, nb.kind, na.kind)
 			testing.expect_value(t, nb.pos, na.pos)
+
 			for p, k in na.params {
 				testing.expect_value(t, nb.params[k].number, p.number)
 				testing.expect_value(t, nb.params[k].text, p.text)
 				testing.expect_value(t, nb.params[k].color, p.color)
 			}
 		}
+
 		for l, j in collections.to_slice(&a.graph.links) { testing.expect_value(t, b.graph.links.data[j], l) }
 	}
 }
@@ -92,12 +98,12 @@ what_the_file_gets_wrong_is_dropped :: proc(t: ^testing.T) {
 	testing.expect_value(t, why, "")
 	testing.expect_value(t, ws.set.list.count, 2)
 	a, b := &ws.set.list.data[0], &ws.set.list.data[1]
-	testing.expect_value(t, a.graph.nodes.count, 3)                    // (the unknown kind is dropped)
-	testing.expect_value(t, a.graph.links.count, 1)                    // (a file into a picture's port, a link to nothing)
-	testing.expect_value(t, workflow_triggers(a), Trigger_Set{.Region})
-	testing.expect_value(t, a.labels.count, 1)                         // (a word that names no trigger goes)
-	testing.expect_value(t, workflow_triggers(b), Trigger_Set{.Screen})   // (region runs A: the first that names it)
-	testing.expect(t, b.id != a.id)                                   // (an id taken twice gets a new one)
+	testing.expect_value(t, a.graph.nodes.count, 3) // (the unknown kind is dropped)
+	testing.expect_value(t, a.graph.links.count, 1) // (a file into a picture's port, a link to nothing)
+	testing.expect_value(t, workflow_triggers(a), Trigger_Set {.Region})
+	testing.expect_value(t, a.labels.count, 1) // (a word that names no trigger goes)
+	testing.expect_value(t, workflow_triggers(b), Trigger_Set {.Screen}) // (region runs A: the first that names it)
+	testing.expect(t, b.id != a.id) // (an id taken twice gets a new one)
 	testing.expect_value(t, flowgraph.param_int(&CATALOG, &a.graph.nodes.data[1], "format"), 1)
 	testing.expect_value(t, a.graph.next_id, 4)
 }
@@ -111,8 +117,8 @@ a_broken_or_missing_file_gives_the_defaults :: proc(t: ^testing.T) {
 
 	dir, err := os.temp_directory(context.temp_allocator)
 	if err != .None { return }
-	path := strings.concatenate([]string{dir, "/cliche-test-workflows.json"}, context.temp_allocator) or_else ""
-	aside := strings.concatenate([]string{path, ".broken"}, context.temp_allocator) or_else ""
+	path  := strings.concatenate([]string {dir, "/cliche-test-workflows.json"}, context.temp_allocator) or_else ""
+	aside := strings.concatenate([]string {path, ".broken"}, context.temp_allocator) or_else ""
 	defer { _ = os.remove(path); _ = os.remove(aside) }
 	_ = os.remove(path)
 
@@ -121,12 +127,12 @@ a_broken_or_missing_file_gives_the_defaults :: proc(t: ^testing.T) {
 	testing.expect_value(t, missing.set.list.count, 5)
 	workflows_free(&missing)
 
-	_ = os.write_entire_file(path, transmute([]u8)string("[1, 2"))
+	_ = os.write_entire_file(path, transmute([]u8) string("[1, 2"))
 	broken, why_broken := workflows_load_from(path)
 	defer memory.free(why_broken, context.allocator)
 	testing.expect(t, why_broken != "")
 	testing.expect_value(t, broken.set.list.count, 5)
-	testing.expect(t, os.exists(aside))   // (kept aside, not lost)
+	testing.expect(t, os.exists(aside)) // (kept aside, not lost)
 	testing.expect(t, !os.exists(path))
 	workflows_free(&broken)
 }
@@ -135,15 +141,19 @@ a_broken_or_missing_file_gives_the_defaults :: proc(t: ^testing.T) {
 the_defaults_bind_each_trigger_once :: proc(t: ^testing.T) {
 	ws := workflows_default()
 	defer workflows_free(&ws)
-	testing.expect_value(t, workflows_unbound(&ws), Trigger_Set{})
+	testing.expect_value(t, workflows_unbound(&ws), Trigger_Set {})
+
 	for tr in Trigger {
 		count := 0
+
 		for &wf in collections.to_slice(&ws.set.list) { if tr in workflow_triggers(&wf) { count += 1 } }
+
 		testing.expect_value(t, count, 1)
 	}
+
 	// moving a trigger leaves the workflow that had it
 	screenshot := workflows_for(&ws, .Region)
-	qr := workflows_for(&ws, .Qr)
+	qr         := workflows_for(&ws, .Qr)
 	workflows_bind(&ws, qr.id, .Region, true)
 	testing.expect(t, workflows_for(&ws, .Region) == qr)
 	testing.expect(t, .Region not_in workflow_triggers(screenshot))
@@ -155,73 +165,74 @@ an_edit_keeps_the_graph_valid :: proc(t: ^testing.T) {
 	defer flowgraph.graph_destroy(&g)
 	node :: proc(g: ^flowgraph.Graph, kind: Node_Kind) -> u64 { return flowgraph.node_add(g, &CATALOG, int(kind), {}) }
 	capture := node(&g, .Capture)
-	testing.expect_value(t, node(&g, .Capture), 0)   // (one Capture: its max_count)
-	a := node(&g, .Blur)
-	b := node(&g, .Sepia)
-	save := node(&g, .Save_File)
+	testing.expect_value(t, node(&g, .Capture), 0) // (one Capture: its max_count)
+	a         := node(&g, .Blur)
+	b         := node(&g, .Sepia)
+	save      := node(&g, .Save_File)
 	copy_text := node(&g, .Copy_Text)
-	_, ok := flowgraph.link(&g, &CATALOG, {capture, 0, a, 0})
+	_, ok     := flowgraph.link(&g, &CATALOG, {capture, 0, a, 0})
 	testing.expect(t, ok)
 	_, ok = flowgraph.link(&g, &CATALOG, {a, 0, b, 0})
 	testing.expect(t, ok)
 	_, ok = flowgraph.link(&g, &CATALOG, {b, 0, a, 0})
-	testing.expect(t, !ok)                                       // (a loop)
+	testing.expect(t, !ok) // (a loop)
 	_, ok = flowgraph.link(&g, &CATALOG, {save, 0, copy_text, 0})
-	testing.expect(t, ok)                                        // (a file's path is a text)
+	testing.expect(t, ok) // (a file's path is a text)
 	_, ok = flowgraph.link(&g, &CATALOG, {capture, 0, copy_text, 0})
-	testing.expect(t, !ok)                                       // (a picture is not)
+	testing.expect(t, !ok) // (a picture is not)
 	_, ok = flowgraph.link(&g, &CATALOG, {capture, 0, save, 1})
-	testing.expect(t, !ok)                                       // (nor is it an action)
+	testing.expect(t, !ok) // (nor is it an action)
 	replaced, linked := flowgraph.link(&g, &CATALOG, {capture, 0, b, 0})
 	testing.expect(t, linked)
-	testing.expect_value(t, replaced.?, flowgraph.Link{a, 0, b, 0})   // (an input takes one link)
-	deleted := [2]u64{capture, a}
-	testing.expect_value(t, flowgraph.nodes_delete(&g, &CATALOG, deleted[:]), 1)   // (Capture stays: its min_count)
+	testing.expect_value(t, replaced.?, flowgraph.Link {a, 0, b, 0}) // (an input takes one link)
+	deleted := [2]u64 {capture, a}
+	testing.expect_value(t, flowgraph.nodes_delete(&g, &CATALOG, deleted[:]), 1) // (Capture stays: its min_count)
+
 	for l in collections.to_slice(&g.links) { testing.expect(t, l.from_node != a && l.to_node != a) }
 }
 
 @(private = "file")
 node_kind_name :: proc(k: Node_Kind) -> string {
 	switch k {
-	case .Capture:             return "Capture"
-	case .Resize:              return "Resize"
-	case .Crop:                return "Crop"
-	case .Rotate:              return "Rotate"
-	case .Flip:                return "Flip"
-	case .Pad:                 return "Pad"
-	case .Border:              return "Border"
-	case .Round_Corners:       return "Round_Corners"
-	case .Shadow:              return "Shadow"
-	case .Background:          return "Background"
-	case .Watermark:           return "Watermark"
-	case .Grayscale:           return "Grayscale"
-	case .Invert:              return "Invert"
+	case .Capture: return "Capture"
+	case .Resize: return "Resize"
+	case .Crop: return "Crop"
+	case .Rotate: return "Rotate"
+	case .Flip: return "Flip"
+	case .Pad: return "Pad"
+	case .Border: return "Border"
+	case .Round_Corners: return "Round_Corners"
+	case .Shadow: return "Shadow"
+	case .Background: return "Background"
+	case .Watermark: return "Watermark"
+	case .Grayscale: return "Grayscale"
+	case .Invert: return "Invert"
 	case .Brightness_Contrast: return "Brightness_Contrast"
-	case .Saturation:          return "Saturation"
-	case .Hue:                 return "Hue"
-	case .Sepia:               return "Sepia"
-	case .Threshold:           return "Threshold"
-	case .Blur:                return "Blur"
-	case .Sharpen:             return "Sharpen"
-	case .Pixelate:            return "Pixelate"
-	case .Annotate:            return "Annotate"
-	case .Ask:                 return "Ask"
-	case .Condition:           return "Condition"
-	case .Copy_Image:          return "Copy_Image"
-	case .Save_File:           return "Save_File"
-	case .Upload:              return "Upload"
-	case .Shorten_Url:         return "Shorten_Url"
-	case .Share_Url:           return "Share_Url"
-	case .Copy_Text:           return "Copy_Text"
-	case .Read_Qr:             return "Read_Qr"
-	case .Read_Text:           return "Read_Text"
-	case .Make_Qr:             return "Make_Qr"
-	case .Notify:              return "Notify"
-	case .Show_In_Folder:      return "Show_In_Folder"
-	case .Open:                return "Open"
-	case .Pin:                 return "Pin"
-	case .Delete_File:         return "Delete_File"
-	case .Add_To_History:      return "Add_To_History"
+	case .Saturation: return "Saturation"
+	case .Hue: return "Hue"
+	case .Sepia: return "Sepia"
+	case .Threshold: return "Threshold"
+	case .Blur: return "Blur"
+	case .Sharpen: return "Sharpen"
+	case .Pixelate: return "Pixelate"
+	case .Annotate: return "Annotate"
+	case .Ask: return "Ask"
+	case .Condition: return "Condition"
+	case .Copy_Image: return "Copy_Image"
+	case .Save_File: return "Save_File"
+	case .Upload: return "Upload"
+	case .Shorten_Url: return "Shorten_Url"
+	case .Share_Url: return "Share_Url"
+	case .Copy_Text: return "Copy_Text"
+	case .Read_Qr: return "Read_Qr"
+	case .Read_Text: return "Read_Text"
+	case .Make_Qr: return "Make_Qr"
+	case .Notify: return "Notify"
+	case .Show_In_Folder: return "Show_In_Folder"
+	case .Open: return "Open"
+	case .Pin: return "Pin"
+	case .Delete_File: return "Delete_File"
+	case .Add_To_History: return "Add_To_History"
 	}
 	return ""
 }
@@ -230,6 +241,7 @@ node_kind_name :: proc(k: Node_Kind) -> string {
 @(test)
 the_catalog_follows_the_node_kinds :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(CATALOG.nodes), len(Node_Kind))
+
 	for k in Node_Kind {
 		if int(k) >= len(CATALOG.nodes) { break }
 		testing.expect_value(t, CATALOG.nodes[int(k)].name, strings.to_lower(node_kind_name(k), context.temp_allocator) or_else "")
@@ -245,7 +257,7 @@ a_node_says_what_it_does :: proc(t: ^testing.T) {
 		if set != nil { set(n) }
 		testing.expect_value(t, node_summary(n), want, loc = loc)
 	}
-	check(t, &g, .Resize, "50%")   // (i18n.percent: English writes no space before its sign)
+	check(t, &g, .Resize, "50%") // (i18n.percent: English writes no space before its sign)
 	check(t, &g, .Resize, "at most 1920 × 1080 px", proc(n: ^flowgraph.Node) { param(n, "mode").number = 1 })
 	check(t, &g, .Crop, "0 px each side")
 	check(t, &g, .Rotate, "90° right")
@@ -255,9 +267,9 @@ a_node_says_what_it_does :: proc(t: ^testing.T) {
 	check(t, &g, .Hue, "+30°")
 	check(t, &g, .Save_File, "PNG to the default folder")
 	check(t, &g, .Save_File, "PNG (fast) to …/Pictures/shots", proc(n: ^flowgraph.Node) {
-		param(n, "folder").text = (strings.clone("/home/ada/Pictures/shots", context.allocator) or_else "")
-		param(n, "format").number = 1
-	})
+			param(n, "folder").text   = (strings.clone("/home/ada/Pictures/shots", context.allocator) or_else "")
+			param(n, "format").number = 1
+		})
 	check(t, &g, .Upload, "to the default host")
 	check(t, &g, .Condition, "width > 1920")
 	check(t, &g, .Watermark, "\"cliche\", bottom right")

@@ -22,29 +22,29 @@ host :: #import "trame:host"
 setup :: #import "trame:setup"
 tasks :: #import "trame:tasks"
 
-Job_Open      :: struct {}                                    // the capture session, at start: ready before it is needed
+Job_Open :: struct {} // the capture session, at start: ready before it is needed
 // The desktop (Region, Color), or a shot (the other sources), after delay_ms counted down; `cursor`: the pointer in the
 // picture; `rect`: a Last_Region's rectangle (logical).
-Job_Grab      :: struct { source: Source, delay_ms: int, cursor: bool, rect: Rect }
-Job_Crop      :: struct { frame: capture.Frame, rect: Rect }   // `frame` stays the interface's: it is only read
-Job_Save      :: struct { editor: u64, shot: Shot, folder, pattern: string, control: ^Save_Control }
-Job_Copy_Encode :: struct { editor: u64, shot: Shot }         // an editor's Ctrl+C (Editor.id): its PNG for the clipboard, made here (owned)
+Job_Grab :: struct { source: Source, delay_ms: int, cursor: bool, rect: Rect }
+Job_Crop :: struct { frame: capture.Frame, rect: Rect } // `frame` stays the interface's: it is only read
+Job_Save :: struct { editor: u64, shot: Shot, folder, pattern: string, control: ^Save_Control }
+Job_Copy_Encode :: struct { editor: u64, shot: Shot } // an editor's Ctrl+C (Editor.id): its PNG for the clipboard, made here (owned)
 // An editor's Save as (Editor.id): the picture to `path` in `format` (quality, 0 to 1: JPEG and WebP); owned by the job.
-Job_Save_As   :: struct { editor: u64, shot: Shot, path: string, format: Save_Format, quality: f32, control: ^Save_Control }
+Job_Save_As :: struct { editor: u64, shot: Shot, path: string, format: Save_Format, quality: f32, control: ^Save_Control }
 // An editor's Upload (Editor.id): the picture to the host named `uploader` ("": the built-in one), the file's name from
 // `pattern`; owned by the job.
-Job_Upload    :: struct { editor: u64, shot: Shot, uploader, pattern: string }
-Job_Write     :: struct { path, text: string }                // a file written whole (the preferences, the workflows); owned
-Job_Workflows_Load :: struct {}                               // the workflows' file, read at the start
-Job_Picture_Load :: struct { path: string, workflow: u64 }    // a PNG of the history decoded, for a preview run of `workflow`; owned
-Job_Uploaders :: struct {}                                    // the uploaders found, for the settings
-Job_Import_Uploader :: struct { path: string }                // a .sxcu file chosen in the system's dialog, copied in; owned
+Job_Upload :: struct { editor: u64, shot: Shot, uploader, pattern: string }
+Job_Write :: struct { path, text: string } // a file written whole (the preferences, the workflows); owned
+Job_Workflows_Load :: struct {} // the workflows' file, read at the start
+Job_Picture_Load :: struct { path: string, workflow: u64 } // a PNG of the history decoded, for a preview run of `workflow`; owned
+Job_Uploaders :: struct {} // the uploaders found, for the settings
+Job_Import_Uploader :: struct { path: string } // a .sxcu file chosen in the system's dialog, copied in; owned
 Job_Save_Uploader :: struct { existing_file: string, uploader: Uploader } // a new or edited .sxcu written to disk; owned
-Job_Delete_Uploader :: struct { file: string }                // a custom .sxcu file removed from the uploaders' folder; owned
-Job_Open_Folder :: struct { folder: string }                  // the save folder in the file manager ("": the default); owned
-Job_Integrate :: struct { menu, autostart: bool }             // cliche's launcher and its start with the session
-Job_Setup_Facts :: struct {}                                  // whether this cliche is the installed copy
-Job_Setup_Updated :: struct { version: string }               // an update in place: the install's manifest and record say it (owned)
+Job_Delete_Uploader :: struct { file: string } // a custom .sxcu file removed from the uploaders' folder; owned
+Job_Open_Folder :: struct { folder: string } // the save folder in the file manager ("": the default); owned
+Job_Integrate :: struct { menu, autostart: bool } // cliche's launcher and its start with the session
+Job_Setup_Facts :: struct {} // whether this cliche is the installed copy
+Job_Setup_Updated :: struct { version: string } // an update in place: the install's manifest and record say it (owned)
 
 Job :: union { Job_History, Job_Open, Job_Grab, Job_Crop, Job_Save, Job_Save_As, Job_Upload, Job_Copy_Encode, Job_Write, Job_Node, Job_Thumbnail, Job_Workflows_Load, Job_Picture_Load, Job_Open_Folder, Job_Integrate, Job_Uploaders, Job_Import_Uploader, Job_Save_Uploader, Job_Delete_Uploader, Job_Setup_Facts, Job_Setup_Updated, Job_Run_Input, Job_Combine, Job_Scroll_Frame, Job_Scroll_End }
 
@@ -58,7 +58,7 @@ Result_Desktop :: struct {
 	outputs:    []capture.Output,
 	windows:    []capture.Window,
 	have_rects: bool,
-	pointer_output: u64,   // the output the pointer is on (capture.pointer), when has_pointer_output
+	pointer_output:     u64, // the output the pointer is on (capture.pointer), when has_pointer_output
 	has_pointer_output: bool,
 }
 
@@ -85,7 +85,7 @@ Result_Picture :: struct { shot: Shot, workflow: u64, ok: bool }
 // others; `imported`: the name of one just imported or saved.
 Result_Uploaders :: struct { list: []Uploader, names: []string, shorteners: []string, sharers: []string, problems: []string, imported: string, import_problem: string }
 
-Result_Written :: struct { ok: bool, path: string }   // (path owned)
+Result_Written :: struct { ok: bool, path: string } // (path owned)
 
 // What went wrong putting cliche on the desktop, or recording an update in its install (owned; "": nothing).
 Result_Integrated :: struct { problem: string }
@@ -100,21 +100,21 @@ Result :: union { Result_History, Result_Opened, Result_Desktop, Result_Shot, Re
 
 Worker :: struct {
 	pool:      tasks.Pool,
-	copy_pool: tasks.Pool,        // pure-CPU clipboard PNG encoding: never waits behind history/save/capture
-	started:   bool,              // (an editor of clichetool shots has none: the user's preferences are not its)
-	stopping:  bool,              // (atomic) the jobs that wait are handed back, not run
+	copy_pool: tasks.Pool, // pure-CPU clipboard PNG encoding: never waits behind history/save/capture
+	started:   bool, // (an editor of clichetool shots has none: the user's preferences are not its)
+	stopping:  bool, // (atomic) the jobs that wait are handed back, not run
 	mutex:     sync.Mutex,
-	results:   collections.Array(Result),   // guarded by `mutex`
-	left:      collections.Array(Job),      // guarded by `mutex`: the jobs not run, freed by worker_stop on the interface's thread
+	results:   collections.Array(Result), // guarded by `mutex`
+	left:      collections.Array(Job), // guarded by `mutex`: the jobs not run, freed by worker_stop on the interface's thread
 	wake:      proc(user: rawptr),
 	wake_user: rawptr,
-	pointer:   proc() -> (Point, bool),   // where the pointer is on the desktop, when the system says (pointer_*.fm)
+	pointer:   proc() -> (Point, bool), // where the pointer is on the desktop, when the system says (pointer_*.fm)
 
 	// the worker's thread only
-	history:   History_Disk,       // the history's copy and its file
-	fonts:     host.Worker_Fonts,       // a watermark's text
-	scroll:    Scroll_Stitch,           // the scrolling capture's stitch
-	session:   ^capture.Session,
+	history:       History_Disk, // the history's copy and its file
+	fonts:         host.Worker_Fonts, // a watermark's text
+	scroll:        Scroll_Stitch, // the scrolling capture's stitch
+	session:       ^capture.Session,
 	session_error: capture.Error,
 }
 
@@ -125,7 +125,7 @@ Worker_Item :: struct { w: ^Worker, job: Job }
 worker_start :: proc(w: ^Worker, wake: proc(user: rawptr), wake_user: rawptr) {
 	heap := os.heap_allocator()
 	w.results.allocator = heap
-	w.left.allocator = heap
+	w.left.allocator    = heap
 	w.wake, w.wake_user = wake, wake_user
 	w.pointer = pointer_on_desktop
 	tasks.start(&w.pool, {threads = 1})
@@ -141,16 +141,20 @@ worker_stop :: proc(w: ^Worker) {
 	_ = tasks.add(&w.pool, worker_close, w)
 	tasks.stop(&w.copy_pool)
 	tasks.stop(&w.pool)
+
 	for &j in collections.to_slice(&w.left) { job_free(&j) }
+
 	collections.destroy(&w.left)
+
 	for &r in collections.to_slice(&w.results) { result_free(&r) }
+
 	collections.destroy(&w.results)
 }
 
 worker_send :: proc(w: ^Worker, j: Job) -> bool {
 	heap := os.heap_allocator()
-	it := (memory.new(Worker_Item, heap) or_else nil)
-	it^ = {w, j}
+	it   := (memory.new(Worker_Item, heap) or_else nil)
+	it^   = {w, j}
 	// (a pool not started runs its work on the caller's thread: an app of clichetool shots has no worker, nothing runs)
 	pool := &w.pool
 	if _, is_copy := j.(Job_Copy_Encode); is_copy { pool = &w.copy_pool }
@@ -183,7 +187,7 @@ worker_post :: proc(w: ^Worker, r: Result) {
 @(private = "file")
 worker_item_run :: proc(data: rawptr) {
 	it := (^Worker_Item)(data)
-	w := it.w
+	w  := it.w
 	if intrinsics.atomic_load(&w.stopping) {
 		sync.mutex_lock(&w.mutex)
 		collections.append(&w.left, it.job)
@@ -201,7 +205,7 @@ worker_close :: proc(data: rawptr) {
 	w.session = nil
 	history_disk_free(&w.history)
 	host.worker_fonts_destroy(&w.fonts)
-	scroll_stitch_free(&w.scroll)   // (a scrolling capture still going at quit)
+	scroll_stitch_free(&w.scroll) // (a scrolling capture still going at quit)
 }
 
 @(private = "file")
@@ -209,26 +213,26 @@ worker_do :: proc(w: ^Worker, j: Job) {
 	switch v in j {
 	case Job_Open:
 		worker_session(w)
-		worker_post(w, Result_Opened{w.session_error, w.session != nil ? w.session.backend : .None, save_folder_default()})
+		worker_post(w, Result_Opened {w.session_error, w.session != nil ?w.session.backend: .None, save_folder_default()})
 	case Job_Grab:
 		// (the workflow's delay: a menu opened meanwhile is in the picture; the worker has nothing else to do then)
 		worker_countdown(w, v.delay_ms)
 		if !worker_session(w) {
-			if v.source in SOURCES_SELECTED { worker_post(w, Result_Desktop{error = w.session_error}) } else { worker_post(w, Result_Shot{error = flow_error_of(w.session_error)}) }
+			if v.source in SOURCES_SELECTED { worker_post(w, Result_Desktop { error = w.session_error }) } else { worker_post(w, Result_Shot { error = flow_error_of(w.session_error) }) }
 			return
 		}
 		capture.set_cursor(w.session, v.cursor)
 		switch v.source {
 		case .Region, .Color, .Ruler: worker_post(w, grab_desktop(w.session))
-		case .Screen:         worker_post(w, grab_screen(w.session, w.pointer))
-		case .Window:         worker_post(w, grab_window(w.session))
-		case .All_Screens:    worker_post(w, grab_all(w.session))
-		case .Last_Region:    worker_post(w, grab_rect(w.session, v.rect))
+		case .Screen: worker_post(w, grab_screen(w.session, w.pointer))
+		case .Window: worker_post(w, grab_window(w.session))
+		case .All_Screens: worker_post(w, grab_all(w.session))
+		case .Last_Region: worker_post(w, grab_rect(w.session, v.rect))
 		}
 		capture.set_cursor(w.session, false)
 	case Job_Scroll_Frame:
 		if !worker_session(w) {
-			worker_post(w, Result_Scroll_Frame{error = flow_error_of(w.session_error)})
+			worker_post(w, Result_Scroll_Frame {error = flow_error_of(w.session_error)})
 			return
 		}
 		worker_post(w, scroll_frame_work(&w.scroll, w.session, v))
@@ -236,14 +240,14 @@ worker_do :: proc(w: ^Worker, j: Job) {
 		worker_post(w, scroll_end_work(&w.scroll, v.keep))
 	case Job_Crop:
 		out, ok := capture.crop(v.frame, v.rect)
-		if !ok { worker_post(w, Result_Shot{error = .Empty}); return }
-		worker_post(w, Result_Shot{shot = shot_of_frame(&out, .Region)})
+		if !ok { worker_post(w, Result_Shot { error = .Empty }); return }
+		worker_post(w, Result_Shot {shot = shot_of_frame(&out, .Region)})
 	case Job_Save:
 		job := v
-		worker_post(w, Result_Saved{editor = v.editor, attempt = v.control.attempt, saved = save_shot(&job)})
+		worker_post(w, Result_Saved {editor = v.editor, attempt = v.control.attempt, saved = save_shot(&job)})
 	case Job_Save_As:
 		job := v
-		worker_post(w, Result_Saved{editor = v.editor, attempt = v.control.attempt, saved = save_as_shot(&job)})
+		worker_post(w, Result_Saved {editor = v.editor, attempt = v.control.attempt, saved = save_as_shot(&job)})
 	case Job_Upload:
 		job := v
 		worker_post(w, editor_upload_work(&job))
@@ -251,11 +255,11 @@ worker_do :: proc(w: ^Worker, j: Job) {
 		job := v
 		worker_post(w, thumbnail_work(&job))
 	case Job_Copy_Encode:
-		worker_post(w, Result_Copy_Encoded{editor = v.editor, shot = v.shot, png = png.encode(v.shot.rgba, v.shot.size.x, v.shot.size.y, .Fast)})
+		worker_post(w, Result_Copy_Encoded {editor = v.editor, shot = v.shot, png = png.encode(v.shot.rgba, v.shot.size.x, v.shot.size.y, .Fast)})
 	case Job_Write:
-		ok := write_file(v.path, transmute([]u8)v.text)
+		ok := write_file(v.path, transmute([]u8) v.text)
 		memory.free(v.text, context.allocator)
-		worker_post(w, Result_Written{ok, v.path})
+		worker_post(w, Result_Written {ok, v.path})
 	case Job_Node:
 		job := v
 		worker_post(w, node_work(&job, &w.fonts))
@@ -267,14 +271,14 @@ worker_do :: proc(w: ^Worker, j: Job) {
 		worker_post(w, combine_work(&job))
 	case Job_Workflows_Load:
 		list, problem := workflows_load()
-		worker_post(w, Result_Workflows{list, problem})
+		worker_post(w, Result_Workflows {list, problem})
 	case Job_Picture_Load:
 		worker_post(w, picture_load(v.path, v.workflow))
 		memory.free(v.path, context.allocator)
 	case Job_Open_Folder:
-		folder := v.folder != "" ? v.folder : save_folder_default(context.temp_allocator)
-		_ = os.make_directory_all(folder)
-		_ = platform.open_path(folder)
+		folder := v.folder != "" ?v.folder: save_folder_default(context.temp_allocator)
+		_       = os.make_directory_all(folder)
+		_       = platform.open_path(folder)
 		memory.free(v.folder, context.allocator)
 	case Job_History:
 		if r, has := history_job_run(&w.history, v); has { worker_post(w, r) }
@@ -296,13 +300,13 @@ worker_do :: proc(w: ^Worker, j: Job) {
 		worker_post(w, uploaders_result("", problem))
 	case Job_Integrate:
 		problem := integration_apply(v.menu, v.autostart)
-		worker_post(w, Result_Integrated{problem != "" ? (strings.clone(problem, context.allocator) or_else "") : ""})
+		worker_post(w, Result_Integrated {problem != "" ? (strings.clone(problem, context.allocator) or_else ""): ""})
 	case Job_Setup_Facts:
-		worker_post(w, Result_Setup_Facts{installed = setup.facts(setup_options()).running_it})
+		worker_post(w, Result_Setup_Facts {installed = setup.facts(setup_options()).running_it})
 	case Job_Setup_Updated:
 		ok, why := setup.updated(setup_options(), v.version)
 		memory.free(v.version, context.allocator)
-		worker_post(w, Result_Integrated{ok ? "" : (strings.concatenate([]string{"the update is in place, but ", why}, context.allocator) or_else "")})
+		worker_post(w, Result_Integrated {ok ?"": (strings.concatenate([]string {"the update is in place, but ", why}, context.allocator) or_else "")})
 	}
 }
 
@@ -310,7 +314,7 @@ worker_do :: proc(w: ^Worker, j: Job) {
 @(private = "file")
 worker_countdown :: proc(w: ^Worker, delay_ms: int) {
 	for step in countdown_plan(delay_ms) {
-		worker_post(w, Result_Countdown{step.say})
+		worker_post(w, Result_Countdown {step.say})
 		if step.wait_ms > 0 { thread.sleep(time.Duration(step.wait_ms) * time.Millisecond) }
 	}
 }
@@ -327,18 +331,20 @@ Countdown_Step :: struct { say, wait_ms: int }
 countdown_plan :: proc(delay_ms: int) -> []Countdown_Step {
 	if delay_ms <= 0 { return nil }
 	seconds := (delay_ms + 999) / 1000
-	out := collections.array_make(Countdown_Step, seconds + 1, context.temp_allocator)
-	first := delay_ms - (seconds - 1) * 1000
+	out     := collections.array_make(Countdown_Step, seconds + 1, context.temp_allocator)
+	first   := delay_ms - (seconds - 1) * 1000
+
 	for s := seconds; s >= 1; s -= 1 {
-		wait := s == seconds ? first : 1000
+		wait := s == seconds ?first: 1000
 		if s > 1 {
-			collections.append(&out, Countdown_Step{s, wait})
+			collections.append(&out, Countdown_Step {s, wait})
 			continue
 		}
 		clear_ms := min(COUNTDOWN_CLEAR_MS, wait)
-		collections.append(&out, Countdown_Step{s, wait - clear_ms})
-		collections.append(&out, Countdown_Step{0, clear_ms})
+		collections.append(&out, Countdown_Step {s, wait - clear_ms})
+		collections.append(&out, Countdown_Step {0, clear_ms})
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -399,13 +405,13 @@ job_free :: proc(j: ^Job) {
 result_free :: proc(r: ^Result) {
 	#partial switch &v in r {
 	case Result_Desktop: desktop_free(&v)
-	case Result_Shot:    shot_free(&v.shot)
+	case Result_Shot: shot_free(&v.shot)
 	case Result_Scroll_Done: shot_free(&v.shot)
-	case Result_Saved:   memory.free(v.path, context.allocator); memory.free(v.problem, context.allocator)
+	case Result_Saved: memory.free(v.path, context.allocator); memory.free(v.problem, context.allocator)
 	case Result_Uploaded: memory.free(v.url, context.allocator); memory.free(v.problem, context.allocator)
 	case Result_Copy_Encoded: shot_free(&v.shot); memory.free(v.png, context.allocator)
 	case Result_Thumbnail: memory.free(v.thumbnail, context.allocator)
-	case Result_Node:    result_node_free(&v)
+	case Result_Node: result_node_free(&v)
 	case Result_Run_Input: result_run_input_free(&v)
 	case Result_Combined: result_combined_free(&v)
 	case Result_Workflows: workflows_free(&v.workflows); memory.free(v.problem, context.allocator)
@@ -413,16 +419,20 @@ result_free :: proc(r: ^Result) {
 	case Result_Uploaders: uploaders_result_free(&v)
 	case Result_History: history_result_free(&v)
 	case Result_Written: memory.free(v.path, context.allocator)
-	case Result_Opened:  memory.free(v.default_folder, context.allocator)
+	case Result_Opened: memory.free(v.default_folder, context.allocator)
 	case Result_Integrated: memory.free(v.problem, context.allocator)
 	}
 }
 
 desktop_free :: proc(d: ^Result_Desktop) {
 	capture.frame_destroy(&d.frame)
+
 	for o in d.outputs { memory.free(o.name, context.allocator) }
+
 	memory.free(d.outputs, context.allocator)
+
 	for wi in d.windows { memory.free(wi.title, context.allocator); memory.free(wi.app_id, context.allocator) }
+
 	memory.free(d.windows, context.allocator)
 	d^ = {}
 }
@@ -430,20 +440,24 @@ desktop_free :: proc(d: ^Result_Desktop) {
 // Copies of the session's lists (they are valid only until its next read).
 outputs_clone :: proc(outs: []capture.Output) -> []capture.Output {
 	out := (memory.make_slice(capture.Output, len(outs), context.allocator) or_else nil)
+
 	for o, i in outs {
-		out[i] = o
+		out[i]      = o
 		out[i].name = (strings.clone(o.name, context.allocator) or_else "")
 	}
+
 	return out
 }
 
 windows_clone :: proc(wins: []capture.Window) -> []capture.Window {
 	out := (memory.make_slice(capture.Window, len(wins), context.allocator) or_else nil)
+
 	for wi, i in wins {
-		out[i] = wi
-		out[i].title = (strings.clone(wi.title, context.allocator) or_else "")
+		out[i]        = wi
+		out[i].title  = (strings.clone(wi.title, context.allocator) or_else "")
 		out[i].app_id = (strings.clone(wi.app_id, context.allocator) or_else "")
 	}
+
 	return out
 }
 
@@ -451,27 +465,35 @@ windows_clone :: proc(wins: []capture.Window) -> []capture.Window {
 @(private = "file")
 uploaders_result :: proc(imported, import_problem: string) -> Result_Uploaders {
 	list, problems := uploaders_load(context.allocator)
-	r := Result_Uploaders{
+	r := Result_Uploaders {
 		list       = list,
 		names      = uploaders_names(list, .Upload),
 		shorteners = uploaders_names(list, .Shorten),
 		sharers    = uploaders_names(list, .Share),
 		problems   = problems,
 	}
-	r.imported = (strings.clone(imported, context.allocator) or_else "")
+	r.imported       = (strings.clone(imported, context.allocator) or_else "")
 	r.import_problem = (strings.clone(import_problem, context.allocator) or_else "")
 	return r
 }
 
 uploaders_result_free :: proc(r: ^Result_Uploaders) {
 	uploaders_destroy(r.list, context.allocator)
+
 	for n in r.names { memory.free(n, context.allocator) }
+
 	memory.free(r.names, context.allocator)
+
 	for n in r.shorteners { memory.free(n, context.allocator) }
+
 	memory.free(r.shorteners, context.allocator)
+
 	for n in r.sharers { memory.free(n, context.allocator) }
+
 	memory.free(r.sharers, context.allocator)
+
 	for p in r.problems { memory.free(p, context.allocator) }
+
 	memory.free(r.problems, context.allocator)
 	memory.free(r.imported, context.allocator)
 	memory.free(r.import_problem, context.allocator)

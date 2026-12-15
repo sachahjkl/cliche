@@ -9,7 +9,7 @@
 Command_Table :: struct {
 	arena:    memory.Growing_Arena,
 	commands: []ui.Command,
-	version:  u64,        // raised at each making: the sheet's version (0: not made)
+	version:  u64, // raised at each making: the sheet's version (0: not made)
 }
 
 // Frees the last making and returns the allocator of the next one: the table's version goes up.

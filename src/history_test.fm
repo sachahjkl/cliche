@@ -24,7 +24,9 @@ sample :: proc(h: ^History) {
 @(private = "file")
 ids_of :: proc(h: ^History, places: []int) -> []u64 {
 	out := (memory.make_slice(u64, len(places), context.temp_allocator) or_else nil)
+
 	for p, i in places { out[i] = h.entries.data[p].id }
+
 	return out
 }
 
@@ -32,7 +34,9 @@ ids_of :: proc(h: ^History, places: []int) -> []u64 {
 the_oldest_go_beyond_the_cap :: proc(t: ^testing.T) {
 	h: History
 	defer history_destroy(&h)
-	for i in 1 ..= 5 { history_add(&h, entry(u64(i), i64(i), .Region), 3) }
+
+	for i in 1..=5 { history_add(&h, entry(u64(i), i64(i), .Region), 3) }
+
 	testing.expect_value(t, h.entries.count, 3)
 	testing.expect_value(t, h.entries.data[0].id, u64(3))
 	testing.expect(t, history_find(&h, 1) == nil)
@@ -60,11 +64,11 @@ removed_entries_leave_the_index :: proc(t: ^testing.T) {
 	h: History
 	defer history_destroy(&h)
 	sample(&h)
-	testing.expect_value(t, history_remove(&h, []u64{2, 4, 99}), 2)
+	testing.expect_value(t, history_remove(&h, []u64 {2, 4, 99}), 2)
 	testing.expect_value(t, h.entries.count, 3)
 	testing.expect(t, history_find(&h, 2) == nil)
 	testing.expect_value(t, history_find(&h, 5).kind, History_Kind.Text)
-	testing.expect_value(t, history_remove(&h, []u64{99}), 0)
+	testing.expect_value(t, history_remove(&h, []u64 {99}), 0)
 }
 
 @(test)
@@ -77,16 +81,16 @@ the_search_finds_names_texts_addresses_and_kinds :: proc(t: ^testing.T) {
 		return ids_of(h, collections.to_slice(&shown))
 	}
 	testing.expect_value(t, len(find(&h, "")), 5)
-	testing.expect(t, slice_is(find(&h, "CLICHE"), []u64{2, 1}))
-	testing.expect(t, slice_is(find(&h, "example menu"), []u64{3}))
-	testing.expect(t, slice_is(find(&h, "host"), []u64{4}))
-	testing.expect(t, slice_is(find(&h, "video"), []u64{2}))
-	testing.expect(t, slice_is(find(&h, "world text"), []u64{5}))
+	testing.expect(t, slice_is(find(&h, "CLICHE"), []u64 {2, 1}))
+	testing.expect(t, slice_is(find(&h, "example menu"), []u64 {3}))
+	testing.expect(t, slice_is(find(&h, "host"), []u64 {4}))
+	testing.expect(t, slice_is(find(&h, "video"), []u64 {2}))
+	testing.expect(t, slice_is(find(&h, "world text"), []u64 {5}))
 	testing.expect_value(t, len(find(&h, "cliche nothing")), 0)
-	testing.expect(t, slice_is(find(&h, "", .Screenshots), []u64{4, 1}))
-	testing.expect(t, slice_is(find(&h, "", .Recordings), []u64{2}))
-	testing.expect(t, slice_is(find(&h, "", .Uploads), []u64{4}))
-	testing.expect(t, slice_is(find(&h, "", .Text), []u64{5, 3}))
+	testing.expect(t, slice_is(find(&h, "", .Screenshots), []u64 {4, 1}))
+	testing.expect(t, slice_is(find(&h, "", .Recordings), []u64 {2}))
+	testing.expect(t, slice_is(find(&h, "", .Uploads), []u64 {4}))
+	testing.expect(t, slice_is(find(&h, "", .Text), []u64 {5, 3}))
 }
 
 // The filter by date keeps what was made since the start of a local day: today, the last 7 or 30 days.
@@ -94,7 +98,7 @@ the_search_finds_names_texts_addresses_and_kinds :: proc(t: ^testing.T) {
 the_date_filter_starts_at_a_local_midnight :: proc(t: ^testing.T) {
 	DAY :: i64(86_400_000)
 	HOUR :: i64(3_600_000)
-	now := 20_000 * DAY + 10 * HOUR   // (10:00 UTC)
+	now := 20_000 * DAY + 10 * HOUR // (10:00 UTC)
 	testing.expect_value(t, history_period_start(.Any, now, 0), i64(0))
 	testing.expect_value(t, history_period_start(.Today, now, 0), 20_000 * DAY)
 	testing.expect_value(t, history_period_start(.Week, now, 0), 19_994 * DAY)
@@ -109,10 +113,10 @@ the_date_filter_starts_at_a_local_midnight :: proc(t: ^testing.T) {
 	history_add(&h, entry(2, now - HOUR, .Picture, path = "/p/b.png"), 100)
 	history_add(&h, entry(3, now, .File, path = "/p/c.zip"), 100)
 	shown := history_shown(&h, "", .All, .Date, true, context.temp_allocator, since_ms = history_period_start(.Today, now, 0))
-	testing.expect(t, slice_is(ids_of(&h, collections.to_slice(&shown)), []u64{3, 2}))
+	testing.expect(t, slice_is(ids_of(&h, collections.to_slice(&shown)), []u64 {3, 2}))
 	// (a picture that is no capture is a screenshot's kind for the filter; a file is not)
 	shown = history_shown(&h, "", .Screenshots, .Date, true, context.temp_allocator)
-	testing.expect(t, slice_is(ids_of(&h, collections.to_slice(&shown)), []u64{2, 1}))
+	testing.expect(t, slice_is(ids_of(&h, collections.to_slice(&shown)), []u64 {2, 1}))
 }
 
 @(test)
@@ -124,18 +128,18 @@ the_sort_goes_by_the_column :: proc(t: ^testing.T) {
 		shown := history_shown(h, "", .All, c, descending, context.temp_allocator)
 		return ids_of(h, collections.to_slice(&shown))
 	}
-	testing.expect(t, slice_is(by(&h, .Date, false), []u64{1, 2, 3, 4, 5}))
-	testing.expect(t, slice_is(by(&h, .Date, true), []u64{5, 4, 3, 2, 1}))
-	testing.expect(t, slice_is(by(&h, .Size, true), []u64{2, 1, 4, 5, 3}), "ties: the newest first")
+	testing.expect(t, slice_is(by(&h, .Date, false), []u64 {1, 2, 3, 4, 5}))
+	testing.expect(t, slice_is(by(&h, .Date, true), []u64 {5, 4, 3, 2, 1}))
+	testing.expect(t, slice_is(by(&h, .Size, true), []u64 {2, 1, 4, 5, 3}), "ties: the newest first")
 	// (names: cliche-a.png, cliche-b.mp4, the QR code's text, Desk.png, the text's first words; case ignored)
-	testing.expect(t, slice_is(by(&h, .Name, false), []u64{1, 2, 4, 5, 3}))
+	testing.expect(t, slice_is(by(&h, .Name, false), []u64 {1, 2, 4, 5, 3}))
 }
 
 @(test)
 a_text_names_its_entry_by_its_first_words :: proc(t: ^testing.T) {
 	testing.expect_value(t, history_name(entry(1, 0, .Text, text = "Hello\nworld,  the text\tread")), "Hello world, the text read")
 	long, _ := strings.repeat("word ", 40, context.temp_allocator)
-	name := history_first_words(long, 22)
+	name    := history_first_words(long, 22)
 	testing.expect(t, strings.has_suffix(name, "…"))
 	testing.expect(t, len(name) <= 22 + len("…"))
 	testing.expect(t, !strings.contains(name, "wor…"), "no word is cut in two")
@@ -144,8 +148,8 @@ a_text_names_its_entry_by_its_first_words :: proc(t: ^testing.T) {
 
 @(test)
 a_long_text_is_cut_on_a_character :: proc(t: ^testing.T) {
-	text, _ := strings.repeat("é", HISTORY_TEXT_MAX, context.temp_allocator)   // (2 bytes each)
-	cut := history_text_cut(text)
+	text, _ := strings.repeat("é", HISTORY_TEXT_MAX, context.temp_allocator) // (2 bytes each)
+	cut     := history_text_cut(text)
 	testing.expect(t, len(cut) <= HISTORY_TEXT_MAX)
 	testing.expect_value(t, len(cut) % 2, 0)
 }
@@ -163,12 +167,14 @@ the_file_reads_back_what_it_wrote :: proc(t: ^testing.T) {
 	back := history_parse(text)
 	defer {
 		for &e in collections.to_slice(&back) { history_entry_free(&e) }
+
 		collections.destroy(&back)
 	}
 	testing.expect_value(t, back.count, h.entries.count)
+
 	for e, i in collections.to_slice(&back) {
-		want := h.entries.data[i]
-		want.path = path_native(want.path, context.temp_allocator)   // (Windows reads "/p/x" back as "\p\x")
+		want     := h.entries.data[i]
+		want.path = path_native(want.path, context.temp_allocator) // (Windows reads "/p/x" back as "\p\x")
 		testing.expect_value(t, e, want)
 	}
 }
@@ -182,6 +188,7 @@ a_mixed_path_of_the_file_reads_in_the_systems_form :: proc(t: ^testing.T) {
 	back := history_parse(text)
 	defer {
 		for &e in collections.to_slice(&back) { history_entry_free(&e) }
+
 		collections.destroy(&back)
 	}
 	testing.expect_value(t, back.count, 1)
@@ -210,19 +217,20 @@ a_capture_path_has_the_systems_separator :: proc(t: ^testing.T) {
 @(test)
 lines_that_do_not_read_are_skipped :: proc(t: ^testing.T) {
 	text := HISTORY_HEADER + "\n" +
-		"1\t10\tregion\t1\t2\t3\t0\t/a.png\t\t\n" +
-		"broken line\n" +
-		"2\t20\tunknown\t0\t0\t0\t0\t\t\t\n" +
-		"1\t30\tregion\t0\t0\t0\t0\t/again.png\t\t\n" +   // (an id seen already)
-		"3\t40\tqr\t0\t0\t0\t0\t\t\thello\r\n"
+	"1\t10\tregion\t1\t2\t3\t0\t/a.png\t\t\n" +
+	"broken line\n" +
+	"2\t20\tunknown\t0\t0\t0\t0\t\t\t\n" +
+	"1\t30\tregion\t0\t0\t0\t0\t/again.png\t\t\n" + // (an id seen already)
+	"3\t40\tqr\t0\t0\t0\t0\t\t\thello\r\n"
 	back := history_parse(text)
 	defer {
 		for &e in collections.to_slice(&back) { history_entry_free(&e) }
+
 		collections.destroy(&back)
 	}
 	testing.expect_value(t, back.count, 2)
 	testing.expect_value(t, back.data[0].path, path_native("/a.png", context.temp_allocator))
-	testing.expect_value(t, back.data[0].size, [2]int{1, 2})
+	testing.expect_value(t, back.data[0].size, [2]int {1, 2})
 	testing.expect_value(t, back.data[1].text, "hello")
 	other := history_parse("something else\n1\t10\tregion\t0\t0\t0\t0\t\t\t\n")
 	defer collections.destroy(&other)
@@ -234,9 +242,9 @@ the_file_goes_under_what_was_added_before_it :: proc(t: ^testing.T) {
 	h: History
 	defer history_destroy(&h)
 	history_add(&h, entry(50, 5000, .Region, path = "/new.png"), 10)
-	loaded := (memory.make_slice(History_Entry, 2, context.allocator) or_else nil)
+	loaded   := (memory.make_slice(History_Entry, 2, context.allocator) or_else nil)
 	loaded[0] = history_entry_clone(entry(10, 1000, .Region, path = "/old.png"))
-	loaded[1] = history_entry_clone(entry(50, 5000, .Region, path = "/new.png"))   // (the worker had it already)
+	loaded[1] = history_entry_clone(entry(50, 5000, .Region, path = "/new.png")) // (the worker had it already)
 	history_merge_loaded(&h, loaded, 10)
 	memory.free(loaded, context.allocator)
 	testing.expect_value(t, h.entries.count, 2)
@@ -252,7 +260,7 @@ missing_files_are_marked :: proc(t: ^testing.T) {
 	defer history_destroy(&h)
 	sample(&h)
 	v := h.version
-	history_set_missing(&h, []u64{2})
+	history_set_missing(&h, []u64 {2})
 	testing.expect(t, history_find(&h, 2).missing)
 	testing.expect(t, h.version != v)
 	history_set_missing(&h, nil)
@@ -262,6 +270,8 @@ missing_files_are_marked :: proc(t: ^testing.T) {
 @(private = "file")
 slice_is :: proc(a, b: []u64) -> bool {
 	if len(a) != len(b) { return false }
+
 	for x, i in a { if x != b[i] { return false } }
+
 	return true
 }

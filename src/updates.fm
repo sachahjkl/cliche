@@ -21,8 +21,8 @@ cliche_update :: #import "update"
 // restart.
 Updates :: struct {
 	using toolkit: prefs_page.Updates,
-	restart:       bool,   // cliche starts again once this one has ended (app_run)
-	settings:      bool,   // ... on its settings (Restart now was pressed there)
+	restart:       bool, // cliche starts again once this one has ended (app_run)
+	settings:      bool, // ... on its settings (Restart now was pressed there)
 }
 
 // At the start, once the preferences are read and the worker runs. Whether this is the installed copy comes from the
@@ -30,13 +30,13 @@ Updates :: struct {
 // task, is there until the person opens one.
 updates_start :: proc(app: ^App) {
 	prefs_page.updates_start(&app.updates.toolkit, {
-		product = cliche_update.PRODUCT, repository = "sachahjkl/cliche", version = APP_VERSION,
-		prefs = &app.prefs, install = &app.install,
-		// (state nil: the manifest is the worker's, Job_Setup_Updated, for the same reason)
-		// (the updater's thread wakes every window: the loop waits on the shown ones, or on the anchor)
-		news = app_wake, user = app,
-	})
-	worker_send(&app.worker, Job_Setup_Facts{})
+			product = cliche_update.PRODUCT, repository = "sachahjkl/cliche", version = APP_VERSION,
+			prefs = &app.prefs, install = &app.install,
+			// (state nil: the manifest is the worker's, Job_Setup_Updated, for the same reason)
+			// (the updater's thread wakes every window: the loop waits on the shown ones, or on the anchor)
+			news = app_wake, user = app,
+		})
+	worker_send(&app.worker, Job_Setup_Facts {})
 }
 
 // The worker said whether this is the installed copy: the install knows it, and update.auto follows it (updates_follow).
@@ -56,11 +56,11 @@ updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates.toolkit)
 	if app.updates.updater == nil { return }
 	if changed {
-		if app.history_window.visible { host.host_settle(&app.history_window.host) }   // (the settings show the state)
+		if app.history_window.visible { host.host_settle(&app.history_window.host) } // (the settings show the state)
 		// (the history's footer shows the phase with its badge: a toast says only what the badge cannot, once)
-		if words, bad := update.notice(st); words != "" { app_announce(app, bad ? .Bad : .Good, words) }
+		if words, bad := update.notice(st); words != "" { app_announce(app, bad ? .Bad: .Good, words) }
 		// (the installed copy: its manifest and Settings > Apps say the new version)
-		if st.phase == .Installed { worker_send(&app.worker, Job_Setup_Updated{version = (strings.clone(st.version, context.allocator) or_else "")}) }
+		if st.phase == .Installed { worker_send(&app.worker, Job_Setup_Updated { version = (strings.clone(st.version, context.allocator) or_else "") }) }
 	}
 	if st.phase == .Installed && !app.quit && updates_idle(app) { app_restart(app) }
 }
@@ -69,7 +69,9 @@ updates_follow :: proc(app: ^App) {
 @(private = "file")
 updates_idle :: proc(app: ^App) -> bool {
 	if app.overlay.visible || app.history_window.visible || app.record_overlay.visible || app.runs.count > 0 { return false }
+
 	for ed in collections.to_slice(&app.editors) { if ed.visible { return false } }
+
 	if _, idle := app.flow.(Flow_Idle); !idle { return false }
 	if _, idle := app.record.(Record_Idle); !idle { return false }
 	return true
@@ -86,7 +88,7 @@ app_restart :: proc(app: ^App, settings: bool = false) {
 updates_launch :: proc(app: ^App) {
 	if !app.updates.restart { return }
 	exe := process.executable_path()
-	if !setup.launch(exe, app.updates.settings ? []string{"--settings"} : nil) {
+	if !setup.launch(exe, app.updates.settings ? []string { "--settings" }: nil) {
 		log.errorf("{} does not start", exe)
 	}
 }

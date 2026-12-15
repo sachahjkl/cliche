@@ -34,12 +34,12 @@ Annotate_Ask :: struct {
 // clipboard's read in flight, the files the dialog gave, what a click on the last notification opens.
 Workflow_Desk :: struct {
 	questions:     Questions,
-	clip_id:       u64,                           // the clipboard_request answered next (0: none in flight)
-	clip_workflow: u64,                           // the workflow it is read for
-	clip_formats:  platform.Clipboard_Formats,    // what the clipboard said it holds when asked
+	clip_id:       u64, // the clipboard_request answered next (0: none in flight)
+	clip_workflow: u64, // the workflow it is read for
+	clip_formats:  platform.Clipboard_Formats, // what the clipboard said it holds when asked
 	clip_tried:    platform.Clipboard_Formats,
-	files:         ^Files_Box,                    // what the files' dialog gives back (nil: never opened)
-	notice_open:   string,                        // the last run's address or file (owned; "": its history entry)
+	files:         ^Files_Box, // what the files' dialog gives back (nil: never opened)
+	notice_open:   string, // the last run's address or file (owned; "": its history entry)
 	notice_url:    bool,
 }
 
@@ -47,17 +47,19 @@ Workflow_Desk :: struct {
 // open when cliche ends finds it closed, not an app freed.
 Files_Box :: struct {
 	lock:     sync.Mutex,
-	refs:     i32,                          // (atomic)
-	closed:   bool,                         // guarded by `lock`: the app is ending; nothing is kept, no one is woken
-	choosing: bool,                         // guarded by `lock`: the dialog is open
-	chosen:   collections.Array(string),    // guarded by `lock`: the files the dialog gave (owned)
-	app:      ^App,                         // woken under `lock` while not closed
+	refs:     i32, // (atomic)
+	closed:   bool, // guarded by `lock`: the app is ending; nothing is kept, no one is woken
+	choosing: bool, // guarded by `lock`: the dialog is open
+	chosen:   collections.Array(string), // guarded by `lock`: the files the dialog gave (owned)
+	app:      ^App, // woken under `lock` while not closed
 }
 
 @(private = "file")
 files_box_release :: proc(b: ^Files_Box) {
 	if intrinsics.atomic_sub(&b.refs, 1) > 1 { return }
+
 	for p in collections.to_slice(&b.chosen) { memory.free(p, context.allocator) }
+
 	collections.destroy(&b.chosen)
 	memory.free(b, context.allocator)
 }
@@ -65,7 +67,7 @@ files_box_release :: proc(b: ^Files_Box) {
 // The workflows of the app, from the start: the defaults until the file is read (a capture at once runs them).
 workflows_start :: proc(app: ^App) {
 	app.workflows = workflows_default()
-	worker_send(&app.worker, Job_Workflows_Load{})
+	worker_send(&app.worker, Job_Workflows_Load {})
 }
 
 workflows_stop :: proc(app: ^App) {
@@ -73,6 +75,7 @@ workflows_stop :: proc(app: ^App) {
 		run_free(run)
 		memory.free(run, context.allocator)
 	}
+
 	collections.destroy(&app.runs)
 	workflows_free(&app.workflows)
 	memory.free(app.workflows_problem, context.allocator)
@@ -97,7 +100,7 @@ workflows_loaded :: proc(app: ^App, r: Result_Workflows) {
 	app.workflows.version += 1
 	memory.free(app.workflows_problem, context.allocator)
 	app.workflows_problem = r.problem
-	app.workflows_loaded = true
+	app.workflows_loaded  = true
 	workflow_view_reset(app)
 	// (the defaults that stand for a broken file are written: the next start reads them)
 	if r.problem != "" {
@@ -118,14 +121,15 @@ workflows_changed :: proc(app: ^App, now: bool) {
 workflows_save :: proc(app: ^App) {
 	if !app.workflows_save_due { return }
 	app.workflows_save_due = false
-	worker_send(&app.worker, Job_Write{path = (strings.clone(workflows_file(), context.allocator) or_else ""), text = workflows_text(&app.workflows)})
+	worker_send(&app.worker, Job_Write {path = (strings.clone(workflows_file(), context.allocator) or_else ""), text = workflows_text(&app.workflows)})
 }
 
 // Whether an editor is opened ahead (app_prewarm): a screenshot's workflow opens one.
 workflows_want_editor :: proc(app: ^App) -> bool {
-	for t in ([]Trigger{.Region, .Screen, .Window}) {
+	for t in ([]Trigger { .Region, .Screen, .Window }) {
 		if wf := workflows_for(&app.workflows, t); wf != nil && workflow_has(wf, .Annotate) { return true }
 	}
+
 	// (not for a workflow's own keys alone: an editor at rest for everyone is a renderer and a window held from the
 	// start; such a workflow's editor opens at its first use)
 	return false
@@ -154,7 +158,7 @@ workflow_run_start :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, shot: Shot, st
 // Starts a run of `wf` (copied) on `v` (taken: a picture, a file, a text).
 workflow_run_start_value :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, v: flowgraph.Value, start: Run_Start) {
 	start := start
-	app.run_next_id += 1
+	app.run_next_id         += 1
 	start.id, start.workflow = app.run_next_id, wf.id
 	run := (memory.new(Run, context.allocator) or_else nil)
 	run_start_value(run, wf.graph, v, start)
@@ -164,8 +168,8 @@ workflow_run_start_value :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, v: flowg
 	if workflow_view_wants(app, run) {
 		for n, i in collections.to_slice(&run.flow.graph.nodes) {
 			if Node_Kind(n.kind) != .Capture { continue }
-			if run.input.kind != PORT_IMAGE { break }   // (a file or a text has no thumbnail)
-			worker_send(&app.worker, Job_Thumbnail{run = run.flow.id, node = i, input = flowgraph.value_hold(run.input)})
+			if run.input.kind != PORT_IMAGE { break } // (a file or a text has no thumbnail)
+			worker_send(&app.worker, Job_Thumbnail {run = run.flow.id, node = i, input = flowgraph.value_hold(run.input)})
 			break
 		}
 	}
@@ -175,6 +179,7 @@ workflow_run_start_value :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, v: flowg
 @(private = "file")
 workflow_run_find :: proc(app: ^App, id: u64) -> ^Run {
 	for run in collections.to_slice(&app.runs) { if run.flow.id == id { return run } }
+
 	return nil
 }
 
@@ -185,6 +190,7 @@ workflow_pump :: proc(app: ^App, run: ^Run) {
 	for {
 		ready := run_tasks(run)
 		if len(ready) == 0 { break }
+
 		for task in ready {
 			switch Node_Place(CATALOG.nodes[task.kind].place) {
 			case .Worker:
@@ -193,10 +199,10 @@ workflow_pump :: proc(app: ^App, run: ^Run) {
 					app_announce(app, .Info, i18n.tr(notice))
 				}
 				input, _ := flowgraph.task_input(task, 0)
-				worker_send(&app.worker, Job_Node{
-					run = run.flow.id, node = task.node, n = flowgraph.node_clone(n^), input = flowgraph.value_hold(input),
-					source = run.source, defaults = workflow_defaults(app, n), thumbnail = workflow_view_wants(app, run),
-				})
+				worker_send(&app.worker, Job_Node {
+						run = run.flow.id, node = task.node, n = flowgraph.node_clone(n^), input = flowgraph.value_hold(input),
+						source = run.source, defaults = workflow_defaults(app, n), thumbnail = workflow_view_wants(app, run),
+					})
 			case .Interface:
 				// (its message is a constant: run_finish keeps a copy)
 				flowgraph.run_finish(&run.flow, task.node, workflow_interface_task(app, run, task))
@@ -209,6 +215,7 @@ workflow_pump :: proc(app: ^App, run: ^Run) {
 			}
 		}
 	}
+
 	workflow_view_follow(app, run)
 	if flowgraph.run_over(&run.flow) { workflow_run_end(app, run) }
 }
@@ -226,11 +233,11 @@ workflow_defaults :: proc(app: ^App, n: ^flowgraph.Node) -> Node_Defaults {
 	d: Node_Defaults
 	#partial switch Node_Kind(n.kind) {
 	case .Save_File:
-		d.folder = (strings.clone(app.settings.folder, context.allocator) or_else "")
+		d.folder  = (strings.clone(app.settings.folder, context.allocator) or_else "")
 		d.pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")
 	case .Upload:
 		d.uploader = (strings.clone(app.settings.uploader, context.allocator) or_else "")
-		d.pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")
+		d.pattern  = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")
 	case .Read_Text:
 		d.languages = (strings.clone(app.settings.ocr_languages, context.allocator) or_else "")
 	}
@@ -244,18 +251,18 @@ workflow_interface_task :: proc(app: ^App, run: ^Run, task: flowgraph.Task) -> (
 	#partial switch Node_Kind(task.kind) {
 	case .Copy_Text:
 		v, _ := flowgraph.task_input(task, 0)
-		d := run_data(v)
-		if d == nil || !platform.clipboard_set(app.anchor, {text = d.text}) { return {outcome = .Failed, message = i18n.tr("the text cannot go to the clipboard")} }
+		d    := run_data(v)
+		if d == nil || !platform.clipboard_set(app.anchor, { text = d.text }) { return { outcome = .Failed, message = i18n.tr("the text cannot go to the clipboard") } }
 		// (the same text goes on, as a text: an address or a path copied reads as one)
-		r.outputs[0] = flowgraph.value_hold(v)
+		r.outputs[0]      = flowgraph.value_hold(v)
 		r.outputs[0].kind = PORT_TEXT
 	case .Notify:
 	case .Add_To_History:
 		workflow_history_note(app, run, task.inputs)
 	case .Pin:
 		v, _ := flowgraph.task_input(task, 0)
-		d := run_data(v)
-		if d == nil || d.shot.rgba == nil || !workflow_pin(app, d.shot) { return {outcome = .Failed, message = i18n.tr("the picture cannot be pinned")} }
+		d    := run_data(v)
+		if d == nil || d.shot.rgba == nil || !workflow_pin(app, d.shot) { return { outcome = .Failed, message = i18n.tr("the picture cannot be pinned") } }
 	case:
 		r = {outcome = .Failed, message = i18n.tr("this step cannot run here")}
 	}
@@ -266,15 +273,16 @@ workflow_interface_task :: proc(app: ^App, run: ^Run, task: flowgraph.Task) -> (
 // be nothing to find again.
 @(private = "file")
 workflow_history_note :: proc(app: ^App, run: ^Run, inputs: []flowgraph.Input) {
-	e := History_Entry{kind = history_kind_of(run.source)}
+	e := History_Entry {kind = history_kind_of(run.source)}
 	// (what is no capture's: a picture of the clipboard, a file, a text)
 	if run.origin != .Capture {
 		switch run.given {
 		case PORT_IMAGE: e.kind = .Picture
-		case PORT_FILE:  e.kind = .File
-		case:            e.kind = .Text
+		case PORT_FILE: e.kind = .File
+		case: e.kind = .Text
 		}
 	}
+
 	for input in inputs {
 		d := run_data(input.value)
 		if d == nil { continue }
@@ -293,6 +301,7 @@ workflow_history_note :: proc(app: ^App, run: ^Run, inputs: []flowgraph.Input) {
 			if e.size == {} { e.size = d.shot.size }
 		}
 	}
+
 	if e.path == "" && e.url == "" && e.text == "" { return }
 	app.notice_entry = history_note(app, e)
 }
@@ -305,7 +314,7 @@ workflow_thumbnail_result :: proc(app: ^App, r: Result_Thumbnail) {
 
 // A node's result from the worker: given to its run (gone meanwhile: freed), its thumbnail to the Workflows mode.
 workflow_node_result :: proc(app: ^App, r: Result_Node) {
-	r := r
+	r   := r
 	run := workflow_run_find(app, r.run)
 	if run == nil {
 		result_node_free(&r)
@@ -317,7 +326,7 @@ workflow_node_result :: proc(app: ^App, r: Result_Node) {
 	if r.clipboard_png != nil {
 		// Copy image: its PNG made on the worker; the clipboard is the anchor's (it outlives every window)
 		d := run_data(r.input)
-		if d != nil && platform.clipboard_set_image(app.anchor, {rgba = d.shot.rgba, size = d.shot.size, png = r.clipboard_png}) {
+		if d != nil && platform.clipboard_set_image(app.anchor, { rgba = d.shot.rgba, size = d.shot.size, png = r.clipboard_png }) {
 			r.result.outputs[0] = flowgraph.value_hold(r.input)
 		} else {
 			r.result = {outcome = .Failed, message = (strings.clone(i18n.tr("the picture cannot go to the clipboard"), context.allocator) or_else "")}
@@ -325,7 +334,7 @@ workflow_node_result :: proc(app: ^App, r: Result_Node) {
 		memory.free(r.clipboard_png, context.allocator)
 		r.clipboard_png = nil
 	}
-	flowgraph.run_finish(&run.flow, r.node, r.result)   // (its outputs are the run's now)
+	flowgraph.run_finish(&run.flow, r.node, r.result) // (its outputs are the run's now)
 	r.result.outputs = {}
 	memory.free(r.result.message, context.allocator)
 	flowgraph.value_release(&r.input)
@@ -339,7 +348,7 @@ workflow_run_end :: proc(app: ^App, run: ^Run) {
 		s := run_summary(run)
 		if s.failed { log.warnf("{}: {}", s.title, s.body) }
 		if s.notify || s.failed {
-			app_announce(app, s.failed ? .Bad : .Good, s.title, s.body)
+			app_announce(app, s.failed ? .Bad: .Good, s.title, s.body)
 			// (what its click opens, kept after the announce, which forgets the one before: each notification
 			// replaces the last, so the last one said is the one there)
 			d := &app.desk
@@ -348,12 +357,14 @@ workflow_run_end :: proc(app: ^App, run: ^Run) {
 	}
 	questions_forget_run(&app.desk.questions, run.flow.id)
 	workflow_view_run_ended(app, run)
+
 	for r, i in collections.to_slice(&app.runs) {
 		if r == run {
 			collections.ordered_remove(&app.runs, i)
 			break
 		}
 	}
+
 	run_free(run)
 	memory.free(run, context.allocator)
 }
@@ -362,21 +373,23 @@ workflow_run_end :: proc(app: ^App, run: ^Run) {
 // is read and decoded on the worker (Result_Picture). False: the history holds no picture.
 workflow_preview :: proc(app: ^App, wf: ^flowgraph.Graph_Entry) -> bool {
 	h := &app.history_window.history
+
 	for i := h.entries.count - 1; i >= 0; i -= 1 {
 		e := h.entries.data[i]
 		if e.path == "" || e.missing || !history_kind_picture(e.kind) { continue }
-		worker_send(&app.worker, Job_Picture_Load{path = (strings.clone(e.path, context.allocator) or_else ""), workflow = wf.id})
+		worker_send(&app.worker, Job_Picture_Load {path = (strings.clone(e.path, context.allocator) or_else ""), workflow = wf.id})
 		return true
 	}
+
 	return false
 }
 
 workflow_preview_picture :: proc(app: ^App, r: Result_Picture) {
-	r := r
+	r  := r
 	wf := workflows_find(&app.workflows, r.workflow)
 	if !r.ok || wf == nil {
 		shot_free(&r.shot)
-		workflow_view_status(app, r.ok ? "" : i18n.tr("The newest capture of the history cannot be read."))
+		workflow_view_status(app, r.ok ?"": i18n.tr("The newest capture of the history cannot be read."))
 		return
 	}
 	workflow_run_start(app, wf, r.shot, {source = r.shot.source, preview = true})
@@ -391,21 +404,21 @@ workflow_preview_picture :: proc(app: ^App, r: Result_Picture) {
 @(private = "file")
 workflow_annotate_open :: proc(app: ^App, run: ^Run, task: flowgraph.Task) {
 	v, _ := flowgraph.task_input(task, 0)
-	d := run_data(v)
+	d    := run_data(v)
 	if d == nil {
 		flowgraph.run_finish(&run.flow, task.node, {outcome = .Failed, message = i18n.tr("no picture came in")})
 		return
 	}
 	// (the editor owns a copy: the run's picture may feed other branches meanwhile)
-	shot := d.shot
+	shot     := d.shot
 	shot.rgba = clone_bytes(shot.rgba)
-	ed := editor_take(app)
+	ed       := editor_take(app)
 	if ed == nil {
 		shot_free(&shot)
 		flowgraph.run_finish(&run.flow, task.node, {outcome = .Failed, message = i18n.tr("the editor cannot open")})
 		return
 	}
-	if !editor_open_shot(ed, shot, shot.scale > 0 ? shot.scale : 1) {
+	if !editor_open_shot(ed, shot, shot.scale > 0 ?shot.scale: 1) {
 		flowgraph.run_finish(&run.flow, task.node, {outcome = .Failed, message = i18n.tr("the editor cannot open")})
 		return
 	}
@@ -461,17 +474,17 @@ workflow_ask :: proc(app: ^App, run: ^Run, task: flowgraph.Task) {
 	q := flowgraph.param_text(&CATALOG, &run.flow.graph.nodes.data[task.node], "question")
 	if strings.trim_space(q) == "" { q = i18n.tr("Go on?") }
 	Shown :: struct { app: ^App, key: u64 }
-	key := questions_ask(&app.desk.questions, run.flow.id, task.node)
-	actions := [2]platform.Notification_Action{{QUESTION_YES, i18n.tr("Yes")}, {QUESTION_NO, i18n.tr("No")}}
+	key     := questions_ask(&app.desk.questions, run.flow.id, task.node)
+	actions := [2]platform.Notification_Action {{QUESTION_YES, i18n.tr("Yes")}, {QUESTION_NO, i18n.tr("No")}}
 	// (Critical: a server does not take it away by itself, and the run waits for the person)
-	n := platform.Notification{title = q, body = i18n.tr("Cliche waits for your answer."), actions = actions[:], urgency = .Critical}
+	n     := platform.Notification {title = q, body = i18n.tr("Cliche waits for your answer."), actions = actions[:], urgency = .Critical}
 	shown := (memory.new(Shown, context.allocator) or_else nil)
 	shown^ = {app, key}
 	sent := platform.notify_async(app.anchor, n, proc(user: rawptr, id: platform.Notification_Id, ok: bool) {
-		s := (^Shown)(user)
-		defer memory.free(s, context.allocator)
-		workflow_question_shown(s.app, s.key, id, ok)
-	}, shown)
+			s := (^Shown)(user)
+			defer memory.free(s, context.allocator)
+			workflow_question_shown(s.app, s.key, id, ok)
+		}, shown)
 	if !sent {
 		// (no notification server: its `done` may have run, or not; the question fails once)
 		workflow_question_shown(app, key, 0, false)
@@ -485,7 +498,7 @@ workflow_question_shown :: proc(app: ^App, key: u64, id: platform.Notification_I
 	if !failed { return }
 	run := workflow_run_find(app, dropped.run)
 	if run == nil { return }
-	if flowgraph.run_finish(&run.flow, dropped.node, {outcome = .Failed, message = i18n.tr("the question cannot be shown: no notification")}) { workflow_pump(app, run) }
+	if flowgraph.run_finish(&run.flow, dropped.node, { outcome = .Failed, message = i18n.tr("the question cannot be shown: no notification") }) { workflow_pump(app, run) }
 }
 
 ////////////////////////////////
@@ -514,7 +527,7 @@ workflow_anchor_event :: proc(app: ^App, e: platform.Event) -> bool {
 			return true
 		}
 		if e.kind == .Notification_Click && d.notice_open != "" {
-			ui.open(d.notice_open, d.notice_url ? .Url : .Path)
+			ui.open(d.notice_open, d.notice_url ? .Url: .Path)
 			return true
 		}
 	}
@@ -534,7 +547,7 @@ workflow_notice_forget :: proc(app: ^App) {
 // Clipboard trigger. It is read without waiting: the answer is an event of the anchor.
 workflow_from_clipboard :: proc(app: ^App) {
 	d := &app.desk
-	if d.clip_id != 0 { return }   // (one read at a time: a second press while the first is read means the same)
+	if d.clip_id != 0 { return } // (one read at a time: a second press while the first is read means the same)
 	wf := workflows_for(&app.workflows, .Clipboard)
 	if wf == nil { workflow_no_workflow(app); return }
 	d.clip_workflow = wf.id
@@ -546,6 +559,7 @@ workflow_from_clipboard :: proc(app: ^App) {
 @(private = "file")
 workflow_clipboard_ask :: proc(app: ^App) {
 	d := &app.desk
+
 	for {
 		f, ok := clipboard_next(d.clip_formats, d.clip_tried)
 		if !ok {
@@ -554,7 +568,7 @@ workflow_clipboard_ask :: proc(app: ^App) {
 			return
 		}
 		d.clip_tried += {f}
-		d.clip_id = platform.clipboard_request(app.anchor, f)
+		d.clip_id     = platform.clipboard_request(app.anchor, f)
 		if d.clip_id != 0 { return }
 	}
 }
@@ -562,23 +576,24 @@ workflow_clipboard_ask :: proc(app: ^App) {
 // The clipboard's answer: what it held goes to the worker (a picture is decoded there), or the next format is asked.
 @(private = "file")
 workflow_clipboard_answer :: proc(app: ^App, r: platform.Clipboard_Reply) {
-	d := &app.desk
+	d        := &app.desk
 	d.clip_id = 0
-	empty := !r.ok
+	empty    := !r.ok
 	#partial switch r.format {
-	case .Text:  empty ||= strings.trim_space(r.text) == ""
+	case .Text: empty ||= strings.trim_space(r.text) == ""
 	case .Files: empty ||= len(r.files) == 0
 	case .Image: empty ||= len(r.data) == 0
 	}
 	if empty { workflow_clipboard_ask(app); return }
 	// (the reply's strings live until the next poll: the job's are copies)
-	j := Job_Run_Input{workflow = d.clip_workflow, origin = .Clipboard}
+	j := Job_Run_Input {workflow = d.clip_workflow, origin = .Clipboard}
 	#partial switch r.format {
 	case .Image:
 		j.image = clone_bytes(r.data)
-		j.mime = (strings.clone(r.mime, context.allocator) or_else "")
+		j.mime  = (strings.clone(r.mime, context.allocator) or_else "")
 	case .Files:
 		j.paths = (memory.make_slice(string, len(r.files), context.allocator) or_else nil)
+
 		for p, i in r.files { j.paths[i] = (strings.clone(p, context.allocator) or_else "") }
 	case .Text:
 		j.text = (strings.clone(r.text, context.allocator) or_else "")
@@ -592,23 +607,23 @@ workflow_from_files :: proc(app: ^App) {
 	d := &app.desk
 	if workflows_for(&app.workflows, .Upload_File) == nil { workflow_no_workflow(app); return }
 	if d.files == nil {
-		d.files = (memory.new(Files_Box, context.allocator) or_else nil)
+		d.files  = (memory.new(Files_Box, context.allocator) or_else nil)
 		d.files^ = {refs = 1, app = app}
 	}
 	box := d.files
 	sync.mutex_lock(&box.lock)
-	busy := box.choosing
+	busy        := box.choosing
 	box.choosing = true
 	sync.mutex_unlock(&box.lock)
-	if busy { return }   // (one dialog at a time)
+	if busy { return } // (one dialog at a time)
 	Pick :: struct { box: ^Files_Box, title: string }
 	pick := (memory.new(Pick, context.allocator) or_else nil)
 	pick^ = {box, (strings.clone(i18n.tr("Files to upload"), context.allocator) or_else "")}
 	intrinsics.atomic_add(&box.refs, 1)
 	work :: proc(user: rawptr) {
 		pick := (^Pick)(user)
-		box := pick.box
-		r := platform.open_file_dialog({title = pick.title, multiple = true, remember_id = "cliche-upload"})
+		box  := pick.box
+		r    := platform.open_file_dialog({title = pick.title, multiple = true, remember_id = "cliche-upload"})
 		sync.mutex_lock(&box.lock)
 		box.choosing = false
 		if !box.closed {
@@ -641,17 +656,18 @@ workflow_files_take :: proc(app: ^App) {
 		return
 	}
 	paths := (memory.make_slice(string, box.chosen.count, context.allocator) or_else nil)
-	copy(paths, collections.to_slice(&box.chosen))   // (the strings move to the job)
+	copy(paths, collections.to_slice(&box.chosen)) // (the strings move to the job)
 	collections.clear(&box.chosen)
 	sync.mutex_unlock(&box.lock)
 	wf := workflows_for(&app.workflows, .Upload_File)
 	if wf == nil {
 		for p in paths { memory.free(p, context.allocator) }
+
 		memory.free(paths, context.allocator)
 		workflow_no_workflow(app)
 		return
 	}
-	worker_send(&app.worker, Job_Run_Input{workflow = wf.id, origin = .File, paths = paths})
+	worker_send(&app.worker, Job_Run_Input {workflow = wf.id, origin = .File, paths = paths})
 }
 
 // The values made on the worker: a run of the workflow for each (gone meanwhile: freed), or why there are none.
@@ -664,9 +680,10 @@ workflow_run_input_result :: proc(app: ^App, r: Result_Run_Input) {
 	}
 	wf := workflows_find(&app.workflows, r.workflow)
 	if wf == nil { return }
+
 	for &v in r.values {
 		workflow_run_start_value(app, wf, v, {origin = r.origin})
-		v = {}   // (the run's now)
+		v = {} // (the run's now)
 	}
 }
 
@@ -675,7 +692,7 @@ workflow_run_input_result :: proc(app: ^App, r: Result_Run_Input) {
 @(private = "file")
 workflow_pin :: proc(app: ^App, shot: Shot) -> bool {
 	if app.shared.main == nil { return false }
-	own := shot
+	own     := shot
 	own.rgba = clone_bytes(shot.rgba)
 	pin_open(app, own)
 	return true

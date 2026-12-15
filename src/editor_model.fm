@@ -49,41 +49,41 @@ Edit_Kind :: enum u8 {
 	Ellipse,
 	Arrow,
 	Line,
-	Pen,           // freehand: its points (with a head: a freehand arrow)
+	Pen, // freehand: its points (with a head: a freehand arrow)
 	Text,
-	Balloon,       // a rounded box with a tail (its tip: Edit_Shape.c), a text inside
-	Highlighter,   // a translucent marker over a rectangle
-	Pixelate,      // hides what is under its rectangle behind a mosaic
-	Blur,          // hides what is under its rectangle behind a blurred copy of the picture
-	Eraser,        // hides what is under its rectangle behind the colour around it (Edit_Shape.sample)
-	Magnify,       // the picture under its box, larger (Edit_Style.zoom), in a circle or a rectangle
-	Step,          // a filled circle with a number that counts up
-	Image,         // a picture on the picture: the window holds its pixels (Edit_Shape.image names them)
-	Cursor,        // a mouse pointer, drawn in its box
-	Sticker,       // an emoji (Edit_Shape.text), drawn from the font
+	Balloon, // a rounded box with a tail (its tip: Edit_Shape.c), a text inside
+	Highlighter, // a translucent marker over a rectangle
+	Pixelate, // hides what is under its rectangle behind a mosaic
+	Blur, // hides what is under its rectangle behind a blurred copy of the picture
+	Eraser, // hides what is under its rectangle behind the colour around it (Edit_Shape.sample)
+	Magnify, // the picture under its box, larger (Edit_Style.zoom), in a circle or a rectangle
+	Step, // a filled circle with a number that counts up
+	Image, // a picture on the picture: the window holds its pixels (Edit_Shape.image names them)
+	Cursor, // a mouse pointer, drawn in its box
+	Sticker, // an emoji (Edit_Shape.text), drawn from the font
 }
 
 // What the properties' bar offers for a kind. (In the bar's order: what folds last first.)
 Edit_Prop :: enum u8 { Color, Fill, Width, Heads, Dash, Radius, Text_Size, Bold, Text_Look, Step_Format, Step_Number, Zoom, Lens, Blur_Radius, Pixel_Size, Shadow }
 Edit_Props :: bit_set[Edit_Prop; u32]
 
-EDIT_PROPS := [Edit_Kind]Edit_Props{
-	.Rectangle   = {.Color, .Width, .Shadow, .Fill, .Dash, .Radius},
-	.Ellipse     = {.Color, .Width, .Shadow, .Fill, .Dash},
-	.Arrow       = {.Color, .Width, .Shadow, .Dash, .Heads},
-	.Line        = {.Color, .Width, .Shadow, .Dash},
-	.Pen         = {.Color, .Width, .Shadow, .Dash, .Heads},
-	.Text        = {.Color, .Shadow, .Text_Size, .Fill, .Text_Look, .Bold},
-	.Balloon     = {.Color, .Width, .Shadow, .Fill, .Dash, .Text_Size, .Bold},
+EDIT_PROPS := [Edit_Kind]Edit_Props {
+	.Rectangle = {.Color, .Width, .Shadow, .Fill, .Dash, .Radius},
+	.Ellipse = {.Color, .Width, .Shadow, .Fill, .Dash},
+	.Arrow = {.Color, .Width, .Shadow, .Dash, .Heads},
+	.Line = {.Color, .Width, .Shadow, .Dash},
+	.Pen = {.Color, .Width, .Shadow, .Dash, .Heads},
+	.Text = {.Color, .Shadow, .Text_Size, .Fill, .Text_Look, .Bold},
+	.Balloon = {.Color, .Width, .Shadow, .Fill, .Dash, .Text_Size, .Bold},
 	.Highlighter = {.Color},
-	.Pixelate    = {.Pixel_Size},
-	.Blur        = {.Blur_Radius},
-	.Eraser      = {},
-	.Magnify     = {.Color, .Width, .Shadow, .Dash, .Zoom, .Lens},
-	.Step        = {.Color, .Shadow, .Text_Size, .Fill, .Step_Format, .Step_Number},
-	.Image       = {.Shadow},
-	.Cursor      = {.Shadow},
-	.Sticker     = {.Shadow, .Text_Size},
+	.Pixelate = {.Pixel_Size},
+	.Blur = {.Blur_Radius},
+	.Eraser = {},
+	.Magnify = {.Color, .Width, .Shadow, .Dash, .Zoom, .Lens},
+	.Step = {.Color, .Shadow, .Text_Size, .Fill, .Step_Format, .Step_Number},
+	.Image = {.Shadow},
+	.Cursor = {.Shadow},
+	.Sticker = {.Shadow, .Text_Size},
 }
 
 // How a text shows on the picture: its letters alone, the letters with an outline, or the letters on a box.
@@ -103,84 +103,84 @@ Edit_Lens :: enum u8 { Circle, Rectangle }
 
 // The look of a shape. Lengths are logical pixels: on a picture taken at 200 %, a 4 px stroke is 8 of its pixels.
 Edit_Style :: struct {
-	color:       u32,   // 0xRRGGBB, sRGB
+	color: u32, // 0xRRGGBB, sRGB
 	// 0xAARRGGBB, sRGB: a box's or an ellipse's inside, a step's disc, a text's outline or box, a balloon's inside.
 	// Alpha 0: none (a text's outline or box then takes black or white, whichever stands out from its letters)
 	fill_color:  u32,
 	width:       f32,
-	shadow:      f32,   // the shadow's softness, logical pixels (its blur; it falls a little less far): 0 none
+	shadow:      f32, // the shadow's softness, logical pixels (its blur; it falls a little less far): 0 none
 	text_size:   f32,
 	text_look:   Edit_Text_Look,
 	bold:        bool,
 	step_format: Edit_Step_Format,
-	blur_radius: f32,   // Blur: logical pixels
-	pixel_size:  f32,   // Pixelate: a cell's side, logical pixels
+	blur_radius: f32, // Blur: logical pixels
+	pixel_size:  f32, // Pixelate: a cell's side, logical pixels
 	dash:        Edit_Dash,
-	radius:      f32,   // Rectangle: its corners, logical pixels
+	radius:      f32, // Rectangle: its corners, logical pixels
 	heads:       Edit_Heads,
-	zoom:        f32,   // Magnify: how much larger
+	zoom:        f32, // Magnify: how much larger
 	lens:        Edit_Lens,
 }
 
 // The swatches: red first, the default (ShareX's look: red reads on any screenshot).
-EDIT_COLORS := [8]u32{0xE53935, 0xFB8C00, 0xFDD835, 0x43A047, 0x1E88E5, 0x8E24AA, 0x000000, 0xFFFFFF}
-EDIT_OPAQUE :: u32(0xFF000000)   // the alpha of a fill colour that is there
-EDIT_WIDTH_MIN :: 1    // a stroke's width, logical pixels: the slider's ends
+EDIT_COLORS := [8]u32 {0xE53935, 0xFB8C00, 0xFDD835, 0x43A047, 0x1E88E5, 0x8E24AA, 0x000000, 0xFFFFFF}
+EDIT_OPAQUE :: u32(0xFF000000) // the alpha of a fill colour that is there
+EDIT_WIDTH_MIN :: 1 // a stroke's width, logical pixels: the slider's ends
 EDIT_WIDTH_MAX :: 40
-EDIT_RADIUS_MAX :: 60  // a rectangle's corners, logical pixels: the slider's end
-EDIT_TEXT_SIZES := [4]f32{16, 24, 32, 48}
-EDIT_TEXT_SIZE_MIN :: 6     // what the scale handle can make of a text or a step, logical pixels
+EDIT_RADIUS_MAX :: 60 // a rectangle's corners, logical pixels: the slider's end
+EDIT_TEXT_SIZES := [4]f32 {16, 24, 32, 48}
+EDIT_TEXT_SIZE_MIN :: 6 // what the scale handle can make of a text or a step, logical pixels
 EDIT_TEXT_SIZE_MAX :: 400
-EDIT_SHADOW_MAX :: 20   // the shadow's slider's end, logical pixels
+EDIT_SHADOW_MAX :: 20 // the shadow's slider's end, logical pixels
 // The choices of Blur's radius and Pixelate's cell: a few, each a blurred copy or a mosaic made once per picture
-EDIT_BLUR_RADII := [4]f32{4, 8, 16, 32}
-EDIT_PIXEL_SIZES := [4]f32{6, 12, 24, 48}
-EDIT_MAGNIFY_ZOOMS := [4]f32{1.5, 2, 3, 4}
+EDIT_BLUR_RADII    := [4]f32 {4, 8, 16, 32}
+EDIT_PIXEL_SIZES   := [4]f32 {6, 12, 24, 48}
+EDIT_MAGNIFY_ZOOMS := [4]f32 {1.5, 2, 3, 4}
 
-EDIT_STYLE_DEFAULT :: Edit_Style{color = 0xE53935, width = 4, shadow = 3, text_size = 24, blur_radius = 8, pixel_size = 12, heads = .End, zoom = 2}
-EDIT_HIGHLIGHT_COLOR :: 0xFDD835   // (the yellow swatch)
+EDIT_STYLE_DEFAULT :: Edit_Style {color = 0xE53935, width = 4, shadow = 3, text_size = 24, blur_radius = 8, pixel_size = 12, heads = .End, zoom = 2}
+EDIT_HIGHLIGHT_COLOR :: 0xFDD835 // (the yellow swatch)
 EDIT_HIGHLIGHT_ALPHA :: 0.4
 // A balloon's own: dark words and a dark edge on a white box, as a comic's
-EDIT_BALLOON_STYLE :: Edit_Style{color = 0x000000, fill_color = EDIT_OPAQUE | 0xFFFFFF, width = 2, shadow = 3, text_size = 24, blur_radius = 8, pixel_size = 12, heads = .End, zoom = 2}
+EDIT_BALLOON_STYLE :: Edit_Style {color = 0x000000, fill_color = EDIT_OPAQUE | 0xFFFFFF, width = 2, shadow = 3, text_size = 24, blur_radius = 8, pixel_size = 12, heads = .End, zoom = 2}
 
-EDIT_HIT_PX       :: 6      // how far from a stroke a press still takes it, window pixels
-EDIT_HANDLE_PX    :: 7      // how far from a handle's centre a press takes it, window pixels
-EDIT_SMALL_PX     :: 4      // a shape drawn smaller than this on the screen was a click: it is dropped
-EDIT_ZOOM_MIN     :: 0.05
-EDIT_ZOOM_MAX     :: 16
-EDIT_ZOOM_STEP    :: 1.25   // one notch of the wheel, one Ctrl+= or Ctrl+-
-EDIT_ZOOMS        := [4]f32{0.5, 1, 2, 4}   // the zoom menu's steps (with "fit")
-EDIT_WHEEL_PAN_PX :: 60     // window pixels a notch of the wheel pans
-EDIT_FIT_MARGIN   :: 0.96   // the share of the canvas a fitted picture takes: its edge stays visible
-EDIT_NUDGE_FAST   :: 10     // picture pixels a step with Shift
-EDIT_DUPLICATE_PX :: 16     // logical pixels a copy lands from its original
-EDIT_STEP_RADIUS  :: 0.8    // a step's radius, in its text size
-EDIT_TEXT_OUTLINE :: 0.16   // a text's outline, in its text size (half of it shows: the letters cover the rest)
-EDIT_TEXT_BOX_PAD :: 0.25   // the room around a text on a box, in its text size
-EDIT_BALLOON_PAD  :: 0.5    // the room around a balloon's text, in its text size
-EDIT_BALLOON_TAIL :: 16     // the least a new balloon's tail reaches below its box, logical pixels
-EDIT_PASTE_FIT    :: 0.9    // a pasted picture larger than this share of the picture is made smaller to fit it
-EDIT_SCALE_MIN    :: 0.02   // the least a pen's drawing or a pointer is scaled to, of its size
-EDIT_STICKER_SIZE :: 48     // an emoji's size when it comes, logical pixels
-EDIT_CURSOR_SIZE  :: Edit_Vec{23, 36}   // a pointer's box when it comes, logical pixels
-EDIT_PICTURE_MAX  :: 16384  // the largest side a resize or margins can give the picture, pixels
+EDIT_HIT_PX :: 6 // how far from a stroke a press still takes it, window pixels
+EDIT_HANDLE_PX :: 7 // how far from a handle's centre a press takes it, window pixels
+EDIT_SMALL_PX :: 4 // a shape drawn smaller than this on the screen was a click: it is dropped
+EDIT_ZOOM_MIN :: 0.05
+EDIT_ZOOM_MAX :: 16
+EDIT_ZOOM_STEP :: 1.25 // one notch of the wheel, one Ctrl+= or Ctrl+-
+EDIT_ZOOMS := [4]f32 {0.5, 1, 2, 4} // the zoom menu's steps (with "fit")
+EDIT_WHEEL_PAN_PX :: 60 // window pixels a notch of the wheel pans
+EDIT_FIT_MARGIN :: 0.96 // the share of the canvas a fitted picture takes: its edge stays visible
+EDIT_NUDGE_FAST :: 10 // picture pixels a step with Shift
+EDIT_DUPLICATE_PX :: 16 // logical pixels a copy lands from its original
+EDIT_STEP_RADIUS :: 0.8 // a step's radius, in its text size
+EDIT_TEXT_OUTLINE :: 0.16 // a text's outline, in its text size (half of it shows: the letters cover the rest)
+EDIT_TEXT_BOX_PAD :: 0.25 // the room around a text on a box, in its text size
+EDIT_BALLOON_PAD :: 0.5 // the room around a balloon's text, in its text size
+EDIT_BALLOON_TAIL :: 16 // the least a new balloon's tail reaches below its box, logical pixels
+EDIT_PASTE_FIT :: 0.9 // a pasted picture larger than this share of the picture is made smaller to fit it
+EDIT_SCALE_MIN :: 0.02 // the least a pen's drawing or a pointer is scaled to, of its size
+EDIT_STICKER_SIZE :: 48 // an emoji's size when it comes, logical pixels
+EDIT_CURSOR_SIZE :: Edit_Vec {23, 36} // a pointer's box when it comes, logical pixels
+EDIT_PICTURE_MAX :: 16384 // the largest side a resize or margins can give the picture, pixels
 
 // The emoji offered as stickers: what a screenshot is annotated with (a verdict, a warning, a pointer, a reaction).
-EDIT_STICKERS := [18]string{"👍", "👎", "✅", "❌", "⚠️", "❗", "❓", "💡", "⭐", "❤️", "🔥", "🎉", "😀", "😂", "🤔", "👀", "👉", "🐛"}
+EDIT_STICKERS := [18]string {"👍", "👎", "✅", "❌", "⚠️", "❗", "❓", "💡", "⭐", "❤️", "🔥", "🎉", "😀", "😂", "🤔", "👀", "👉", "🐛"}
 
 Edit_Shape :: struct {
-	kind:   Edit_Kind,
+	kind: Edit_Kind,
 	// a box's two corners, or a line's two ends (a: where it starts). Text, Sticker: its top left, then its bottom right
 	// as measured. Step: its centre, twice. Cursor: its top left, its bottom right.
 	a, b:   Edit_Vec,
-	c:      Edit_Vec,                       // Balloon: its tail's tip
-	points: collections.Array(Edit_Vec),    // Pen (owned)
-	text:   string,                         // Text, Balloon, Sticker (owned): its lines separated by "\n"
-	number: int,                            // Step
-	image:  u32,                            // Image: the window's picture of that id (never 0)
-	sample: u32,                            // Eraser: the colour around its box, 0xAARRGGBB (alpha 0: not known yet)
+	c:      Edit_Vec, // Balloon: its tail's tip
+	points: collections.Array(Edit_Vec), // Pen (owned)
+	text:   string, // Text, Balloon, Sticker (owned): its lines separated by "\n"
+	number: int, // Step
+	image:  u32, // Image: the window's picture of that id (never 0)
+	sample: u32, // Eraser: the colour around its box, 0xAARRGGBB (alpha 0: not known yet)
 	style:  Edit_Style,
-	picked: bool,                           // in the selection (not compared, not undone: an undo selects nothing)
+	picked: bool, // in the selection (not compared, not undone: an undo selects nothing)
 }
 
 // What is done to the picture itself. Each changes its size or where its pixels are; the shapes follow.
@@ -188,13 +188,13 @@ Edit_Op_Kind :: enum u8 { Rotate, Flip, Resize, Canvas, Cut }
 
 Edit_Op :: struct {
 	kind:     Edit_Op_Kind,
-	quarters: int,      // Rotate: quarter turns clockwise (1, 2, 3)
-	across:   bool,     // Flip: left to right (else top to bottom). Cut: a band of columns (else of rows)
-	size:     [2]int,   // Resize: the picture's new size, pixels
-	margins:  [4]int,   // Canvas: left, top, right, bottom, pixels (0 or more)
-	color:    u32,      // Canvas: the margins' colour, 0xAARRGGBB
-	at:       int,      // Cut: where the band starts, pixels
-	length:   int,      // Cut: the band's length, pixels
+	quarters: int, // Rotate: quarter turns clockwise (1, 2, 3)
+	across:   bool, // Flip: left to right (else top to bottom). Cut: a band of columns (else of rows)
+	size:     [2]int, // Resize: the picture's new size, pixels
+	margins:  [4]int, // Canvas: left, top, right, bottom, pixels (0 or more)
+	color:    u32, // Canvas: the margins' colour, 0xAARRGGBB
+	at:       int, // Cut: where the band starts, pixels
+	length:   int, // Cut: the band's length, pixels
 }
 
 // The shapes, the crop and the picture's operations as they were (owned).
@@ -214,33 +214,33 @@ Edit_Measure :: proc(user: rawptr, text: string, size: f32, bold: bool) -> Edit_
 Edit_Sample :: proc(user: rawptr, box: Edit_Box) -> u32
 
 Edit_Doc :: struct {
-	size:         Edit_Vec,   // the picture, pixels (after its operations)
-	scale:        f32,        // the picture's pixels per logical pixel (a resize changes it: the strokes follow)
-	shapes:       collections.Array(Edit_Shape),   // drawn in order: the last one on top
-	selected:     int,        // the shape picked whose style the bar shows; -1: none picked
-	picked_count: int,        // how many shapes are picked, and of which kinds (made again when the picks change)
+	size:         Edit_Vec, // the picture, pixels (after its operations)
+	scale:        f32, // the picture's pixels per logical pixel (a resize changes it: the strokes follow)
+	shapes:       collections.Array(Edit_Shape), // drawn in order: the last one on top
+	selected:     int, // the shape picked whose style the bar shows; -1: none picked
+	picked_count: int, // how many shapes are picked, and of which kinds (made again when the picks change)
 	picked_kinds: bit_set[Edit_Kind; u32],
-	crop:         Edit_Box,   // what the picture keeps when it is done (has_crop), in its pixels
+	crop:         Edit_Box, // what the picture keeps when it is done (has_crop), in its pixels
 	has_crop:     bool,
-	ops:          collections.Array(Edit_Op),   // what was done to the picture taken, in order
-	history:      undo.Stack(Edit_Snapshot),
-	pending:      Edit_Snapshot,   // the document when the gesture began (has_pending)
-	has_pending:  bool,
-	step_start:   int,        // the least number the next step takes
+	ops:         collections.Array(Edit_Op), // what was done to the picture taken, in order
+	history:     undo.Stack(Edit_Snapshot),
+	pending:     Edit_Snapshot, // the document when the gesture began (has_pending)
+	has_pending: bool,
+	step_start:  int, // the least number the next step takes
 	// counts the changes of the shapes kept (a gesture ended, an undo, a style): the window reads the shapes again
 	// (which mosaics and blurred copies they need) only when it moved, not at each frame
-	revision:     u64,
-	measure:      Edit_Measure,
-	sample:       Edit_Sample,
-	user:         rawptr,     // the measure's and the sample's
+	revision: u64,
+	measure:  Edit_Measure,
+	sample:   Edit_Sample,
+	user:     rawptr, // the measure's and the sample's
 }
 
 // Where the picture is shown. Window pixels: the canvas box's, the offset from its top left, the zoom.
 Edit_View :: struct {
 	canvas: Edit_Box,
-	zoom:   f32,        // window pixels per picture pixel
-	offset: Edit_Vec,   // the picture's top left, from the canvas' top left
-	fit:    bool,       // the picture is fitted to the canvas at each frame (until a zoom or a pan)
+	zoom:   f32, // window pixels per picture pixel
+	offset: Edit_Vec, // the picture's top left, from the canvas' top left
+	fit:    bool, // the picture is fitted to the canvas at each frame (until a zoom or a pan)
 }
 
 // Scale: one handle at the bottom right of a text, a step, a drawing, an emoji or a pointer, that makes all of it larger
@@ -248,33 +248,33 @@ Edit_View :: struct {
 Edit_Handle :: enum u8 { None, Top_Left, Top, Top_Right, Right, Bottom_Right, Bottom, Bottom_Left, Left, Start, End, Scale, Tail }
 Edit_Handles :: bit_set[Edit_Handle; u16]
 
-EDIT_BOX_HANDLES :: Edit_Handles{.Top_Left, .Top, .Top_Right, .Right, .Bottom_Right, .Bottom, .Bottom_Left, .Left}
-EDIT_LINE_HANDLES :: Edit_Handles{.Start, .End}
+EDIT_BOX_HANDLES :: Edit_Handles {.Top_Left, .Top, .Top_Right, .Right, .Bottom_Right, .Bottom, .Bottom_Left, .Left}
+EDIT_LINE_HANDLES :: Edit_Handles {.Start, .End}
 
 // The interaction's states.
-Edit_Idle     :: struct {}
-Edit_Drawing  :: struct { index: int, start: Edit_Vec }                         // a new shape follows the pointer
-Edit_Moving   :: struct { last: Edit_Vec }                                      // the shapes picked; picture pixels
+Edit_Idle :: struct {}
+Edit_Drawing :: struct { index: int, start: Edit_Vec } // a new shape follows the pointer
+Edit_Moving :: struct { last: Edit_Vec } // the shapes picked; picture pixels
 // the press and the shape as it was (the whole shape as it was, for Scale: the document kept when the gesture began).
 // index -1: the crop's box
 Edit_Resizing :: struct { index: int, handle: Edit_Handle, start, a, b, c: Edit_Vec }
-Edit_Panning  :: struct { last: Edit_Vec }                                      // window pixels
+Edit_Panning :: struct { last: Edit_Vec } // window pixels
 Edit_Cropping :: struct { start: Edit_Vec }
-Edit_Cutting  :: struct { start, at: Edit_Vec }   // a band to cut out of the picture, picture pixels
-Edit_Selecting :: struct { start, at: Edit_Vec, add: bool }   // a box that picks the shapes it touches; add: Shift
-Edit_Typing   :: struct { index: int, before: string, fresh: bool }   // before: the text as it was (owned); fresh: a new text
+Edit_Cutting :: struct { start, at: Edit_Vec } // a band to cut out of the picture, picture pixels
+Edit_Selecting :: struct { start, at: Edit_Vec, add: bool } // a box that picks the shapes it touches; add: Shift
+Edit_Typing :: struct { index: int, before: string, fresh: bool } // before: the text as it was (owned); fresh: a new text
 
 Edit_Mode :: union #no_nil { Edit_Idle, Edit_Drawing, Edit_Moving, Edit_Resizing, Edit_Panning, Edit_Cropping, Edit_Cutting, Edit_Selecting, Edit_Typing }
 
 Edit_Button :: enum u8 { Left, Middle, Right }
 
 // The events, in window pixels. `pan`: Space is held (a left drag pans then).
-Edit_Press    :: struct { at: Edit_Vec, button: Edit_Button, shift, pan, double: bool }
-Edit_Move     :: struct { at: Edit_Vec, shift: bool }
-Edit_Release  :: struct { at: Edit_Vec, button: Edit_Button, shift: bool }
-Edit_Wheel    :: struct { at: Edit_Vec, delta: Edit_Vec, zoom, sideways: bool }   // delta: notches, +y away from the top
-Edit_Typed    :: struct { text: string }   // the text field's text now (not kept)
-Edit_Type_End :: struct { keep: bool }     // Enter or a press elsewhere keep the text; Escape gives back the one before
+Edit_Press :: struct { at: Edit_Vec, button: Edit_Button, shift, pan, double: bool }
+Edit_Move :: struct { at: Edit_Vec, shift: bool }
+Edit_Release :: struct { at: Edit_Vec, button: Edit_Button, shift: bool }
+Edit_Wheel :: struct { at: Edit_Vec, delta: Edit_Vec, zoom, sideways: bool } // delta: notches, +y away from the top
+Edit_Typed :: struct { text: string } // the text field's text now (not kept)
+Edit_Type_End :: struct { keep: bool } // Enter or a press elsewhere keep the text; Escape gives back the one before
 
 Edit_Event :: union { Edit_Press, Edit_Move, Edit_Release, Edit_Wheel, Edit_Typed, Edit_Type_End }
 
@@ -286,8 +286,8 @@ Edit_Model :: struct {
 	view:   Edit_View,
 	mode:   Edit_Mode,
 	tool:   Edit_Tool,
-	styles: [Edit_Tool]Edit_Style,   // each tool's own, for its next shape (Select's: a picture's, a pointer's, an emoji's)
-	typing: u32,   // counts the starts of Typing: the window puts the shape's text in its field at a new one
+	styles: [Edit_Tool]Edit_Style, // each tool's own, for its next shape (Select's: a picture's, a pointer's, an emoji's)
+	typing: u32, // counts the starts of Typing: the window puts the shape's text in its field at a new one
 	// the last undo step was a run of `run_field` on this shape (its index + 1; 0: none), and the stack was this long
 	// after it: the values a slider or the picker runs through are one step, not one a frame
 	run_field: Edit_Run_Field,
@@ -295,24 +295,26 @@ Edit_Model :: struct {
 }
 
 edit_model_init :: proc(m: ^Edit_Model, size: [2]int, scale: f32, measure: Edit_Measure, user: rawptr, sample: Edit_Sample = nil) {
-	m.doc = {size = {f32(size.x), f32(size.y)}, scale = scale > 0 ? scale : 1, selected = -1, step_start = 1, measure = measure, sample = sample, user = user}
+	m.doc  = {size = {f32(size.x), f32(size.y)}, scale = scale > 0 ?scale: 1, selected = -1, step_start = 1, measure = measure, sample = sample, user = user}
 	m.view = {zoom = 1, fit = true}
-	m.mode = Edit_Idle{}
+	m.mode = Edit_Idle {}
 	m.tool = .Arrow
+
 	for t in Edit_Tool { m.styles[t] = EDIT_STYLE_DEFAULT }
-	m.styles[.Highlighter].color = EDIT_HIGHLIGHT_COLOR
+
+	m.styles[.Highlighter].color  = EDIT_HIGHLIGHT_COLOR
 	m.styles[.Highlighter].shadow = 0
-	m.styles[.Pixelate].shadow = 0
-	m.styles[.Blur].shadow = 0
-	m.styles[.Eraser].shadow = 0
-	m.styles[.Pen].heads = .None   // (a drawing; with a head it is a freehand arrow)
-	m.styles[.Balloon] = EDIT_BALLOON_STYLE
+	m.styles[.Pixelate].shadow    = 0
+	m.styles[.Blur].shadow        = 0
+	m.styles[.Eraser].shadow      = 0
+	m.styles[.Pen].heads = .None // (a drawing; with a head it is a freehand arrow)
+	m.styles[.Balloon]   = EDIT_BALLOON_STYLE
 	m.styles[.Select].text_size = EDIT_STICKER_SIZE
 }
 
 edit_model_destroy :: proc(m: ^Edit_Model) {
 	if t, typing := m.mode.(Edit_Typing); typing { memory.free(t.before, context.allocator) }
-	m.mode = Edit_Idle{}
+	m.mode = Edit_Idle {}
 	shapes_free(collections.to_slice(&m.doc.shapes))
 	collections.destroy(&m.doc.shapes)
 	collections.destroy(&m.doc.ops)
@@ -334,7 +336,7 @@ edit_box_contains :: proc(r: Edit_Box, p: Edit_Vec) -> bool {
 	return p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y
 }
 
-edit_box_pad :: proc(r: Edit_Box, d: f32) -> Edit_Box { return {r.min - d, r.max + d} }
+edit_box_pad :: proc(r: Edit_Box, d: f32) -> Edit_Box { return { r.min - d, r.max + d } }
 
 edit_box_touches :: proc(r, s: Edit_Box) -> bool {
 	return r.min.x <= s.max.x && s.min.x <= r.max.x && r.min.y <= s.max.y && s.min.y <= r.max.y
@@ -346,7 +348,7 @@ length :: proc(v: Edit_Vec) -> f32 { return math.sqrt(v.x * v.x + v.y * v.y) }
 // The distance from `p` to the segment a-b.
 @(private = "file")
 segment_distance :: proc(p, a, b: Edit_Vec) -> f32 {
-	d := b - a
+	d  := b - a
 	l2 := d.x * d.x + d.y * d.y
 	if l2 == 0 { return length(p - a) }
 	t := clamp(((p.x - a.x) * d.x + (p.y - a.y) * d.y) / l2, 0, 1)
@@ -355,9 +357,9 @@ segment_distance :: proc(p, a, b: Edit_Vec) -> f32 {
 
 // `p` held to a square from `a` (Shift: a square, a circle).
 edit_square :: proc(a, p: Edit_Vec) -> Edit_Vec {
-	d := p - a
+	d    := p - a
 	side := max(abs(d.x), abs(d.y))
-	return a + {d.x < 0 ? -side : side, d.y < 0 ? -side : side}
+	return a + {d.x < 0 ? - side: side, d.y < 0 ? - side: side}
 }
 
 // `p` turned around `a` to the nearest multiple of 45° (Shift: a line or an arrow straight or diagonal).
@@ -365,7 +367,7 @@ edit_snap_45 :: proc(a, p: Edit_Vec) -> Edit_Vec {
 	d := p - a
 	l := length(d)
 	if l == 0 { return p }
-	step := f32(math.PI / 4)
+	step  := f32(math.PI / 4)
 	angle := math.round(math.atan2(d.y, d.x) / step) * step
 	return a + {math.cos(angle), math.sin(angle)} * l
 }
@@ -374,7 +376,7 @@ edit_snap_45 :: proc(a, p: Edit_Vec) -> Edit_Vec {
 @(private = "file")
 box_handles :: proc(r: Edit_Box) -> (at: [Edit_Handle]Edit_Vec) {
 	c := (r.min + r.max) * 0.5
-	at[.Top_Left], at[.Top], at[.Top_Right] = r.min, {c.x, r.min.y}, {r.max.x, r.min.y}
+	at[.Top_Left], at[.Top], at[.Top_Right]    = r.min, {c.x, r.min.y}, {r.max.x, r.min.y}
 	at[.Right], at[.Bottom_Right], at[.Bottom] = {r.max.x, c.y}, r.max, {c.x, r.max.y}
 	at[.Bottom_Left], at[.Left] = {r.min.x, r.max.y}, {r.min.x, c.y}
 	return
@@ -384,6 +386,7 @@ box_handles :: proc(r: Edit_Box) -> (at: [Edit_Handle]Edit_Vec) {
 // The view
 
 edit_to_picture :: proc(v: Edit_View, p: Edit_Vec) -> Edit_Vec { return (p - v.canvas.min - v.offset) / v.zoom }
+
 edit_to_window :: proc(v: Edit_View, p: Edit_Vec) -> Edit_Vec { return p * v.zoom + v.canvas.min + v.offset }
 
 // The canvas box this frame (window pixels): a fitted picture is fitted again to it.
@@ -394,22 +397,22 @@ edit_view_place :: proc(m: ^Edit_Model, canvas: Edit_Box) {
 
 // The whole picture in the canvas, centred, never enlarged past its own pixels.
 edit_view_fit :: proc(m: ^Edit_Model) {
-	v := &m.view
-	c := edit_box_size(v.canvas)
-	s := m.doc.size
+	v    := &m.view
+	c    := edit_box_size(v.canvas)
+	s    := m.doc.size
 	v.fit = true
 	if s.x <= 0 || s.y <= 0 || c.x <= 0 || c.y <= 0 { return }
-	v.zoom = clamp(min(c.x * EDIT_FIT_MARGIN / s.x, c.y * EDIT_FIT_MARGIN / s.y, 1), EDIT_ZOOM_MIN, EDIT_ZOOM_MAX)
+	v.zoom   = clamp(min(c.x * EDIT_FIT_MARGIN / s.x, c.y * EDIT_FIT_MARGIN / s.y, 1), EDIT_ZOOM_MIN, EDIT_ZOOM_MAX)
 	v.offset = (c - s * v.zoom) * 0.5
 }
 
 // Zooms by `factor`, keeping the picture's point under `at` (window pixels) where it is.
 edit_view_zoom :: proc(m: ^Edit_Model, factor: f32, at: Edit_Vec) {
-	v := &m.view
-	under := edit_to_picture(v^, at)
-	v.zoom = clamp(v.zoom * factor, EDIT_ZOOM_MIN, EDIT_ZOOM_MAX)
+	v       := &m.view
+	under   := edit_to_picture(v^, at)
+	v.zoom   = clamp(v.zoom * factor, EDIT_ZOOM_MIN, EDIT_ZOOM_MAX)
 	v.offset = at - v.canvas.min - under * v.zoom
-	v.fit = false
+	v.fit    = false
 }
 
 // Zooms around the canvas' centre (Ctrl+=, Ctrl+-).
@@ -433,7 +436,7 @@ edit_view_centre :: proc(m: ^Edit_Model) -> Edit_Vec {
 
 @(private = "file")
 shape_clone :: proc(s: Edit_Shape) -> Edit_Shape {
-	out := s
+	out       := s
 	out.points = {}
 	if s.points.count > 0 {
 		s_pts := s.points
@@ -456,11 +459,13 @@ shapes_free :: proc(list: []Edit_Shape) { for &s in list { shape_free(&s) } }
 @(private = "file")
 shapes_equal :: proc(x, y: []Edit_Shape) -> bool {
 	if len(x) != len(y) { return false }
-	for i in 0 ..< len(x) {
+
+	for i in 0..<len(x) {
 		p, q := x[i], y[i]
 		if p.kind != q.kind || p.a != q.a || p.b != q.b || p.c != q.c || p.number != q.number || p.image != q.image || p.sample != q.sample || p.style != q.style || p.text != q.text { return false }
 		if !slice.equal(collections.to_slice(&p.points), collections.to_slice(&q.points)) { return false }
 	}
+
 	return true
 }
 
@@ -473,10 +478,12 @@ edit_fill :: proc(style: Edit_Style) -> (rgb: u32, ok: bool) {
 edit_shape_box :: proc(doc: ^Edit_Doc, s: ^Edit_Shape) -> Edit_Box {
 	#partial switch s.kind {
 	case .Pen:
-		if s.points.count == 0 { return {s.a, s.a} }
+		if s.points.count == 0 { return { s.a, s.a } }
 		pts := collections.to_slice(&s.points)
-		r := Edit_Box{pts[0], pts[0]}
-		for p in pts[1:] { r = {{min(r.min.x, p.x), min(r.min.y, p.y)}, {max(r.max.x, p.x), max(r.max.y, p.y)}} }
+		r   := Edit_Box {pts[0], pts[0]}
+
+		for p in pts[1:] { r = { { min(r.min.x, p.x), min(r.min.y, p.y) }, { max(r.max.x, p.x), max(r.max.y, p.y) } } }
+
 		return r
 	case .Step:
 		r := edit_step_radius(doc, s)
@@ -500,8 +507,8 @@ edit_step_radius :: proc(doc: ^Edit_Doc, s: ^Edit_Shape) -> f32 { return edit_te
 // How far a text's outline or box reaches past its letters, picture pixels.
 edit_text_pad :: proc(doc: ^Edit_Doc, s: ^Edit_Shape) -> f32 {
 	switch s.style.text_look {
-	case .Plain:      return 0
-	case .Outline:    return edit_text_px(doc, s) * EDIT_TEXT_OUTLINE * 0.5
+	case .Plain: return 0
+	case .Outline: return edit_text_px(doc, s) * EDIT_TEXT_OUTLINE * 0.5
 	case .Background: return edit_text_px(doc, s) * EDIT_TEXT_BOX_PAD
 	}
 	return 0
@@ -519,12 +526,15 @@ edit_text_origin :: proc(doc: ^Edit_Doc, s: ^Edit_Shape) -> Edit_Vec {
 
 // A Pixelate's cell, a Blur's radius: in whole picture pixels, as the window makes their mosaics and blurred copies.
 edit_pixel_cell :: proc(doc: ^Edit_Doc, style: Edit_Style) -> int { return max(int(math.round(style.pixel_size * doc.scale)), 1) }
+
 edit_blur_px :: proc(doc: ^Edit_Doc, style: Edit_Style) -> int { return max(int(math.round(style.blur_radius * doc.scale)), 1) }
 
 // The number the next step takes: one past the highest (a step deleted last is given again), and the start at least.
 edit_step_next :: proc(doc: ^Edit_Doc) -> int {
 	n := 0
+
 	for s in collections.to_slice(&doc.shapes) { if s.kind == .Step { n = max(n, s.number) } }
+
 	return max(n + 1, doc.step_start)
 }
 
@@ -540,22 +550,25 @@ edit_step_label :: proc(buf: []u8, n: int, format: Edit_Step_Format) -> string {
 	case .Number:
 	case .Lower, .Upper:
 		// (as a spreadsheet's columns: z, then aa)
-		first := format == .Lower ? u8('a') : u8('A')
+		first := format == .Lower ?u8('a'): u8('A')
+
 		for v := n; v > 0 && i > 0; v = (v - 1) / 26 {
-			i -= 1
+			i     -= 1
 			buf[i] = first + u8((v - 1) % 26)
 		}
 	case .Roman:
-		@(static) values := [13]int{1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1}
-		@(static) marks := [13]string{"m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"}
+		@(static) values := [13]int {1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1}
+		@(static) marks := [13]string {"m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"}
 		j, v := 0, n
-		for k in 0 ..< len(values) {
+
+		for k in 0..<len(values) {
 			for v >= values[k] && j + len(marks[k]) <= len(buf) {
 				copy(buf[j:], marks[k])
 				j += len(marks[k])
 				v -= values[k]
 			}
 		}
+
 		return string(buf[:j])
 	}
 	return string(buf[i:])
@@ -564,18 +577,20 @@ edit_step_label :: proc(buf: []u8, n: int, format: Edit_Step_Format) -> string {
 // The size of a shape's text, line by line (an empty last line too: a line just begun with Shift+Enter has its room).
 @(private = "file")
 text_size_of :: proc(doc: ^Edit_Doc, s: ^Edit_Shape) -> Edit_Vec {
-	px := edit_text_px(doc, s)
-	size := Edit_Vec{1, 0}
+	px   := edit_text_px(doc, s)
+	size := Edit_Vec {1, 0}
 	rest := s.text
+
 	for {
-		nl := strings.index_byte(rest, '\n')
-		line := nl < 0 ? rest : rest[:nl]
-		v := Edit_Vec{1, px}
+		nl   := strings.index_byte(rest, '\n')
+		line := nl < 0 ?rest: rest[:nl]
+		v    := Edit_Vec {1, px}
 		if doc.measure != nil { v = doc.measure(doc.user, line, px, s.style.bold) }
 		size = {max(size.x, v.x), size.y + v.y}
 		if nl < 0 { break }
 		rest = rest[nl + 1:]
 	}
+
 	return {max(size.x, 1), max(size.y, 1)}
 }
 
@@ -587,16 +602,16 @@ text_measure :: proc(doc: ^Edit_Doc, s: ^Edit_Shape) {
 	case .Text, .Sticker:
 		s.b = s.a + text_size_of(doc, s)
 	case .Balloon:
-		need := text_size_of(doc, s) + 2 * edit_balloon_pad(doc, s)
-		r := edit_box_of(s.a, s.b)
-		r.max = {max(r.max.x, r.min.x + need.x), max(r.max.y, r.min.y + need.y)}
+		need    := text_size_of(doc, s) + 2 * edit_balloon_pad(doc, s)
+		r       := edit_box_of(s.a, s.b)
+		r.max    = {max(r.max.x, r.min.x + need.x), max(r.max.y, r.min.y + need.y)}
 		s.a, s.b = r.min, r.max
 	}
 }
 
 // Whether `p` (picture pixels) touches the shape, `tolerance` picture pixels around its stroke.
 edit_shape_hit :: proc(doc: ^Edit_Doc, s: ^Edit_Shape, p: Edit_Vec, tolerance: f32) -> bool {
-	half := edit_stroke_px(doc, s) * 0.5 + tolerance
+	half      := edit_stroke_px(doc, s) * 0.5 + tolerance
 	_, filled := edit_fill(s.style)
 	switch s.kind {
 	case .Rectangle:
@@ -604,8 +619,8 @@ edit_shape_hit :: proc(doc: ^Edit_Doc, s: ^Edit_Shape, p: Edit_Vec, tolerance: f
 		if filled { return edit_box_contains(edit_box_pad(r, half), p) }
 		return edit_box_contains(edit_box_pad(r, half), p) && !edit_box_contains(edit_box_pad(r, -half), p)
 	case .Ellipse:
-		r := edit_box_of(s.a, s.b)
-		c := (r.min + r.max) * 0.5
+		r     := edit_box_of(s.a, s.b)
+		c     := (r.min + r.max) * 0.5
 		radii := edit_box_size(r) * 0.5
 		if radii.x < 1 || radii.y < 1 { return segment_distance(p, r.min, r.max) <= half }
 		d := length((p - c) / radii)
@@ -616,13 +631,15 @@ edit_shape_hit :: proc(doc: ^Edit_Doc, s: ^Edit_Shape, p: Edit_Vec, tolerance: f
 	case .Pen:
 		pts := collections.to_slice(&s.points)
 		if len(pts) == 1 { return length(p - pts[0]) <= half }
-		for i in 1 ..< len(pts) { if segment_distance(p, pts[i - 1], pts[i]) <= half { return true } }
+
+		for i in 1..<len(pts) { if segment_distance(p, pts[i - 1], pts[i]) <= half { return true } }
+
 		return false
 	case .Balloon:
 		// (its box, and its tail: from where it leaves the box to its tip)
 		r := edit_box_of(s.a, s.b)
 		if edit_box_contains(edit_box_pad(r, half), p) { return true }
-		base := Edit_Vec{clamp(s.c.x, r.min.x, r.max.x), clamp(s.c.y, r.min.y, r.max.y)}
+		base := Edit_Vec {clamp(s.c.x, r.min.x, r.max.x), clamp(s.c.y, r.min.y, r.max.y)}
 		return segment_distance(p, base, s.c) <= half + edit_text_px(doc, s) * 0.25
 	case .Text, .Highlighter, .Pixelate, .Blur, .Eraser, .Magnify, .Image, .Cursor, .Sticker:
 		return edit_box_contains(edit_box_pad(edit_shape_box(doc, s), tolerance), p)
@@ -635,6 +652,7 @@ edit_shape_hit :: proc(doc: ^Edit_Doc, s: ^Edit_Shape, p: Edit_Vec, tolerance: f
 // The topmost shape under `p` (picture pixels), or -1.
 edit_hit :: proc(doc: ^Edit_Doc, p: Edit_Vec, tolerance: f32) -> int {
 	#reverse for &s, i in collections.to_slice(&doc.shapes) { if edit_shape_hit(doc, &s, p, tolerance) { return i } }
+
 	return -1
 }
 
@@ -642,18 +660,18 @@ edit_hit :: proc(doc: ^Edit_Doc, p: Edit_Vec, tolerance: f32) -> int {
 edit_handles :: proc(doc: ^Edit_Doc, s: ^Edit_Shape) -> (at: [Edit_Handle]Edit_Vec, has: Edit_Handles) {
 	switch s.kind {
 	case .Rectangle, .Ellipse, .Highlighter, .Pixelate, .Blur, .Eraser, .Magnify, .Image:
-		at = box_handles(edit_box_of(s.a, s.b))
+		at  = box_handles(edit_box_of(s.a, s.b))
 		has = EDIT_BOX_HANDLES
 	case .Balloon:
-		at = box_handles(edit_box_of(s.a, s.b))
+		at        = box_handles(edit_box_of(s.a, s.b))
 		at[.Tail] = s.c
-		has = EDIT_BOX_HANDLES + {.Tail}
+		has       = EDIT_BOX_HANDLES + {.Tail}
 	case .Arrow, .Line:
 		at[.Start], at[.End] = s.a, s.b
 		has = EDIT_LINE_HANDLES
 	case .Text, .Step, .Pen, .Sticker, .Cursor:
 		at[.Scale] = edit_shape_box(doc, s).max
-		has = {.Scale}
+		has        = {.Scale}
 	}
 	return
 }
@@ -663,9 +681,11 @@ edit_handles :: proc(doc: ^Edit_Doc, s: ^Edit_Shape) -> (at: [Edit_Handle]Edit_V
 edit_handle_hit :: proc(doc: ^Edit_Doc, p: Edit_Vec, tolerance: f32) -> Edit_Handle {
 	if doc.selected < 0 || doc.selected >= doc.shapes.count || doc.picked_count != 1 { return .None }
 	at, has := edit_handles(doc, &doc.shapes.data[doc.selected])
+
 	for h in Edit_Handle {
 		if h in has && abs(p.x - at[h].x) <= tolerance && abs(p.y - at[h].y) <= tolerance { return h }
 	}
+
 	return .None
 }
 
@@ -678,9 +698,11 @@ edit_crop_handles :: proc(doc: ^Edit_Doc) -> (at: [Edit_Handle]Edit_Vec, has: Ed
 @(private = "file")
 crop_handle_hit :: proc(doc: ^Edit_Doc, p: Edit_Vec, tolerance: f32) -> Edit_Handle {
 	at, has := edit_crop_handles(doc)
+
 	for h in Edit_Handle {
 		if h in has && abs(p.x - at[h].x) <= tolerance && abs(p.y - at[h].y) <= tolerance { return h }
 	}
+
 	return .None
 }
 
@@ -689,6 +711,7 @@ shape_translate :: proc(s: ^Edit_Shape, d: Edit_Vec) {
 	s.a += d
 	s.b += d
 	s.c += d
+
 	for &p in collections.to_slice(&s.points) { p += d }
 }
 
@@ -701,19 +724,19 @@ shape_resize :: proc(s: ^Edit_Shape, handle: Edit_Handle, a, b, c, d: Edit_Vec, 
 	}
 	if handle == .Start || handle == .End {
 		s.a, s.b = a, b
-		if handle == .Start { s.a = shift ? edit_snap_45(b, a + d) : a + d } else { s.b = shift ? edit_snap_45(a, b + d) : b + d }
+		if handle == .Start { s.a = shift ?edit_snap_45(b, a + d): a + d } else { s.b = shift ?edit_snap_45(a, b + d): b + d }
 		return
 	}
 	r := edit_box_of(a, b)
 	#partial switch handle {
-	case .Top_Left:     r.min += d
-	case .Top:          r.min.y += d.y
-	case .Top_Right:    r.min.y += d.y; r.max.x += d.x
-	case .Right:        r.max.x += d.x
+	case .Top_Left: r.min += d
+	case .Top: r.min.y += d.y
+	case .Top_Right: r.min.y += d.y; r.max.x += d.x
+	case .Right: r.max.x += d.x
 	case .Bottom_Right: r.max += d
-	case .Bottom:       r.max.y += d.y
-	case .Bottom_Left:  r.max.y += d.y; r.min.x += d.x
-	case .Left:         r.min.x += d.x
+	case .Bottom: r.max.y += d.y
+	case .Bottom_Left: r.max.y += d.y; r.min.x += d.x
+	case .Left: r.min.x += d.x
 	}
 	// (dragged past the other side: the box turns over, as it does in every editor)
 	s.a, s.b = r.min, r.max
@@ -724,10 +747,10 @@ shape_resize :: proc(s: ^Edit_Shape, handle: Edit_Handle, a, b, c, d: Edit_Vec, 
 // went along its diagonal.
 @(private = "file")
 shape_scale :: proc(doc: ^Edit_Doc, s: ^Edit_Shape, was: ^Edit_Shape, d: Edit_Vec) {
-	box := edit_shape_box(doc, was)
-	anchor := was.kind == .Pen ? box.min : was.a
-	diag := box.max - anchor
-	l2 := diag.x * diag.x + diag.y * diag.y
+	box    := edit_shape_box(doc, was)
+	anchor := was.kind == .Pen ?box.min: was.a
+	diag   := box.max - anchor
+	l2     := diag.x * diag.x + diag.y * diag.y
 	if l2 <= 0 { return }
 	q := box.max + d - anchor
 	f := (q.x * diag.x + q.y * diag.y) / l2
@@ -737,10 +760,12 @@ shape_scale :: proc(doc: ^Edit_Doc, s: ^Edit_Shape, was: ^Edit_Shape, d: Edit_Ve
 		if s.kind != .Step { text_measure(doc, s) }
 	case .Pen:
 		f = max(f, EDIT_SCALE_MIN)
+
 		for p, i in collections.to_slice(&was.points) { if i < s.points.count { s.points.data[i] = anchor + (p - anchor) * f } }
+
 		s.a, s.b = anchor + (was.a - anchor) * f, anchor + (was.b - anchor) * f
 	case .Cursor:
-		f = max(f, EDIT_SCALE_MIN)
+		f   = max(f, EDIT_SCALE_MIN)
 		s.b = was.a + (was.b - was.a) * f
 	}
 }
@@ -748,7 +773,7 @@ shape_scale :: proc(doc: ^Edit_Doc, s: ^Edit_Shape, was: ^Edit_Shape, d: Edit_Ve
 // Where a new balloon's tail goes: below its box, a third of the way in from its left.
 @(private = "file")
 balloon_tail :: proc(doc: ^Edit_Doc, a, b: Edit_Vec) -> Edit_Vec {
-	r := edit_box_of(a, b)
+	r    := edit_box_of(a, b)
 	size := edit_box_size(r)
 	return {r.min.x + size.x * 0.3, r.max.y + max(size.y * 0.5, EDIT_BALLOON_TAIL * doc.scale)}
 }
@@ -767,6 +792,7 @@ eraser_sample :: proc(doc: ^Edit_Doc, s: ^Edit_Shape) {
 @(private = "file")
 select_only :: proc(doc: ^Edit_Doc, i: int) {
 	for &s in collections.to_slice(&doc.shapes) { s.picked = false }
+
 	doc.selected = -1
 	if i >= 0 && i < doc.shapes.count {
 		doc.shapes.data[i].picked = true
@@ -781,12 +807,14 @@ select_only :: proc(doc: ^Edit_Doc, i: int) {
 picks_update :: proc(doc: ^Edit_Doc) {
 	doc.picked_count, doc.picked_kinds = 0, {}
 	last := -1
+
 	for s, i in collections.to_slice(&doc.shapes) {
 		if !s.picked { continue }
 		doc.picked_count += 1
 		doc.picked_kinds += {s.kind}
 		last = i
 	}
+
 	if doc.selected < 0 || doc.selected >= doc.shapes.count || !doc.shapes.data[doc.selected].picked { doc.selected = last }
 }
 
@@ -804,11 +832,11 @@ edit_selection_count :: proc(m: ^Edit_Model) -> int { return m.doc.picked_count 
 // The picture's size after `op`, from `size`.
 edit_op_size :: proc(op: Edit_Op, size: Edit_Vec) -> Edit_Vec {
 	switch op.kind {
-	case .Rotate: return op.quarters % 2 != 0 ? Edit_Vec{size.y, size.x} : size
-	case .Flip:   return size
+	case .Rotate: return op.quarters % 2 != 0 ?Edit_Vec {size.y, size.x}: size
+	case .Flip: return size
 	case .Resize: return {f32(op.size.x), f32(op.size.y)}
 	case .Canvas: return size + {f32(op.margins[0] + op.margins[2]), f32(op.margins[1] + op.margins[3])}
-	case .Cut:    return op.across ? size - {f32(op.length), 0} : size - {0, f32(op.length)}
+	case .Cut: return op.across ?size - {f32(op.length), 0}: size - {0, f32(op.length)}
 	}
 	return size
 }
@@ -824,16 +852,16 @@ edit_op_point :: proc(op: Edit_Op, size, p: Edit_Vec) -> Edit_Vec {
 		}
 		return p
 	case .Flip:
-		return op.across ? Edit_Vec{size.x - p.x, p.y} : Edit_Vec{p.x, size.y - p.y}
+		return op.across ?Edit_Vec {size.x - p.x, p.y}: Edit_Vec {p.x, size.y - p.y}
 	case .Resize:
-		return p * Edit_Vec{f32(op.size.x) / size.x, f32(op.size.y) / size.y}
+		return p * Edit_Vec {f32(op.size.x) / size.x, f32(op.size.y) / size.y}
 	case .Canvas:
 		return p + {f32(op.margins[0]), f32(op.margins[1])}
 	case .Cut:
 		a, b := f32(op.at), f32(op.at + op.length)
-		v := op.across ? p.x : p.y
+		v    := op.across ?p.x: p.y
 		if v >= b { v -= f32(op.length) } else if v > a { v = a }
-		return op.across ? Edit_Vec{v, p.y} : Edit_Vec{p.x, v}
+		return op.across ?Edit_Vec {v, p.y}: Edit_Vec {p.x, v}
 	}
 	return p
 }
@@ -841,7 +869,7 @@ edit_op_point :: proc(op: Edit_Op, size, p: Edit_Vec) -> Edit_Vec {
 // `op` made to fit the picture of `size`; ok false: it would change nothing, or leave no picture.
 @(private = "file")
 op_fit :: proc(op: Edit_Op, size: Edit_Vec) -> (out: Edit_Op, ok: bool) {
-	out = op
+	out   = op
 	w, h := int(size.x), int(size.y)
 	switch op.kind {
 	case .Rotate:
@@ -850,13 +878,14 @@ op_fit :: proc(op: Edit_Op, size: Edit_Vec) -> (out: Edit_Op, ok: bool) {
 	case .Flip:
 		return out, true
 	case .Resize:
-		return out, op.size.x >= 1 && op.size.y >= 1 && op.size.x <= EDIT_PICTURE_MAX && op.size.y <= EDIT_PICTURE_MAX && op.size != [2]int{w, h}
+		return out, op.size.x >= 1 && op.size.y >= 1 && op.size.x <= EDIT_PICTURE_MAX && op.size.y <= EDIT_PICTURE_MAX && op.size != [2]int {w, h}
 	case .Canvas:
 		for v in op.margins { if v < 0 { return out, false } }
+
 		m := op.margins
-		return out, m != [4]int{} && w + m[0] + m[2] <= EDIT_PICTURE_MAX && h + m[1] + m[3] <= EDIT_PICTURE_MAX
+		return out, m != [4]int {} && w + m[0] + m[2] <= EDIT_PICTURE_MAX && h + m[1] + m[3] <= EDIT_PICTURE_MAX
 	case .Cut:
-		n := op.across ? w : h
+		n    := op.across ?w: h
 		a, b := clamp(op.at, 0, n), clamp(op.at + max(op.length, 0), 0, n)
 		out.at, out.length = a, b - a
 		return out, out.length >= 1 && out.length < n
@@ -876,17 +905,19 @@ shape_through :: proc(s: ^Edit_Shape, op: Edit_Op, size: Edit_Vec) {
 		return
 	case .Text, .Sticker, .Image, .Cursor:
 		if op.kind == .Rotate || op.kind == .Flip || (op.kind == .Cut && s.kind != .Image && s.kind != .Cursor) {
-			half := (s.b - s.a) * 0.5
-			c := f(op, size, s.a + half)
+			half    := (s.b - s.a) * 0.5
+			c       := f(op, size, s.a + half)
 			s.a, s.b = c - half, c + half
 			return
 		}
 	}
 	s.a, s.b, s.c = f(op, size, s.a), f(op, size, s.b), f(op, size, s.c)
+
 	for &p in collections.to_slice(&s.points) { p = f(op, size, p) }
+
 	#partial switch s.kind {
 	case .Rectangle, .Ellipse, .Highlighter, .Pixelate, .Blur, .Eraser, .Magnify, .Balloon, .Image, .Cursor:
-		r := edit_box_of(s.a, s.b)
+		r       := edit_box_of(s.a, s.b)
 		s.a, s.b = r.min, r.max
 	}
 }
@@ -900,16 +931,18 @@ edit_picture_change :: proc(m: ^Edit_Model, op: Edit_Op) -> bool {
 	o, ok := op_fit(op, doc.size)
 	if !ok { return false }
 	change_begin(doc)
-	before := doc.size
+	before  := doc.size
 	doc.size = edit_op_size(o, before)
 	if o.kind == .Resize { doc.scale *= math.sqrt(doc.size.x / before.x * doc.size.y / before.y) }
+
 	for &s in collections.to_slice(&doc.shapes) {
 		shape_through(&s, o, before)
 		if s.kind == .Text || s.kind == .Sticker { text_measure(doc, &s) }
 	}
+
 	if doc.has_crop {
-		r := edit_box_of(edit_op_point(o, before, doc.crop.min), edit_op_point(o, before, doc.crop.max))
-		r = {picture_clamp(doc, r.min), picture_clamp(doc, r.max)}
+		r    := edit_box_of(edit_op_point(o, before, doc.crop.min), edit_op_point(o, before, doc.crop.max))
+		r     = {picture_clamp(doc, r.min), picture_clamp(doc, r.max)}
 		size := edit_box_size(r)
 		doc.crop, doc.has_crop = r, size.x >= 1 && size.y >= 1
 		if !doc.has_crop { doc.crop = {} }
@@ -921,18 +954,18 @@ edit_picture_change :: proc(m: ^Edit_Model, op: Edit_Op) -> bool {
 
 // The band a cut out's drag gives, from `start` to `at` (picture pixels): of columns when it goes more across than down.
 edit_cut_op :: proc(doc: ^Edit_Doc, start, at: Edit_Vec) -> Edit_Op {
-	d := at - start
+	d      := at - start
 	across := abs(d.x) >= abs(d.y)
-	lo := int(math.round(across ? min(start.x, at.x) : min(start.y, at.y)))
-	hi := int(math.round(across ? max(start.x, at.x) : max(start.y, at.y)))
+	lo     := int(math.round(across ?min(start.x, at.x): min(start.y, at.y)))
+	hi     := int(math.round(across ?max(start.x, at.x): max(start.y, at.y)))
 	return {kind = .Cut, across = across, at = lo, length = hi - lo}
 }
 
 // The band being cut out (picture pixels), the whole height or width of the picture; ok false: no cut going on.
 edit_cut_shown :: proc(m: ^Edit_Model) -> (band: Edit_Box, ok: bool) {
-	s := m.mode.(Edit_Cutting) or_return
+	s  := m.mode.(Edit_Cutting) or_return
 	op := edit_cut_op(&m.doc, s.start, s.at)
-	if op.across { return {{f32(op.at), 0}, {f32(op.at + op.length), m.doc.size.y}}, true }
+	if op.across { return { { f32(op.at), 0 }, { f32(op.at + op.length), m.doc.size.y } }, true }
 	return {{0, f32(op.at)}, {m.doc.size.x, f32(op.at + op.length)}}, true
 }
 
@@ -947,15 +980,17 @@ edit_selecting_shown :: proc(m: ^Edit_Model) -> (box: Edit_Box, ok: bool) {
 
 @(private = "file")
 snapshot_take :: proc(doc: ^Edit_Doc) -> Edit_Snapshot {
-	out := Edit_Snapshot{
-		shapes = (memory.make_slice(Edit_Shape, doc.shapes.count, context.allocator) or_else nil),
-		crop = doc.crop,
+	out := Edit_Snapshot {
+		shapes   = (memory.make_slice(Edit_Shape, doc.shapes.count, context.allocator) or_else nil),
+		crop     = doc.crop,
 		has_crop = doc.has_crop,
-		ops = (slice.clone(collections.to_slice(&doc.ops), context.allocator) or_else nil),
-		size = doc.size,
-		scale = doc.scale,
+		ops      = (slice.clone(collections.to_slice(&doc.ops), context.allocator) or_else nil),
+		size     = doc.size,
+		scale    = doc.scale,
 	}
+
 	for s, i in collections.to_slice(&doc.shapes) { out.shapes[i] = shape_clone(s) }
+
 	return out
 }
 
@@ -978,7 +1013,7 @@ snapshot_restore :: proc(doc: ^Edit_Doc, s: Edit_Snapshot) {
 	collections.append_slice(&doc.ops, s.ops)
 	memory.free(s.ops, context.allocator)
 	doc.crop, doc.has_crop = s.crop, s.has_crop
-	doc.size, doc.scale = s.size, s.scale
+	doc.size, doc.scale    = s.size, s.scale
 	select_only(doc, -1)
 	doc.revision += 1
 }
@@ -1010,6 +1045,7 @@ change_end :: proc(doc: ^Edit_Doc) {
 edit_changed :: proc(m: ^Edit_Model) -> bool { return undo.can_undo(&m.doc.history) }
 
 edit_can_undo :: proc(m: ^Edit_Model) -> bool { return undo.can_undo(&m.doc.history) && edit_idle(m) }
+
 edit_can_redo :: proc(m: ^Edit_Model) -> bool { return undo.can_redo(&m.doc.history) && edit_idle(m) }
 
 edit_undo :: proc(m: ^Edit_Model) -> bool {
@@ -1038,7 +1074,7 @@ edit_has_selection :: proc(m: ^Edit_Model) -> bool { return m.doc.selected >= 0 
 
 // The shape the bar shows: the one picked last.
 edit_selected_shape :: proc(m: ^Edit_Model) -> ^Edit_Shape {
-	return edit_has_selection(m) ? &m.doc.shapes.data[m.doc.selected] : nil
+	return edit_has_selection(m) ? & m.doc.shapes.data[m.doc.selected]: nil
 }
 
 // Adds a shape (taken: its points and text are the document's now) on top, alone selected; one undo step.
@@ -1057,11 +1093,13 @@ edit_add :: proc(m: ^Edit_Model, s: Edit_Shape) -> int {
 edit_delete :: proc(m: ^Edit_Model) -> bool {
 	if !edit_idle(m) || !edit_has_selection(m) { return false }
 	change_begin(&m.doc)
+
 	#reverse for &s, i in collections.to_slice(&m.doc.shapes) {
 		if !s.picked { continue }
 		shape_free(&s)
 		collections.ordered_remove(&m.doc.shapes, i)
 	}
+
 	m.doc.selected = -1
 	change_end(&m.doc)
 	return true
@@ -1087,28 +1125,34 @@ Edit_Order :: enum u8 { Front, Back, Forward, Backward }
 order_plan :: proc(m: ^Edit_Model, o: Edit_Order) -> (order: []int, changed: bool) {
 	if !edit_idle(m) || !edit_has_selection(m) { return }
 	shapes := collections.to_slice(&m.doc.shapes)
-	n := len(shapes)
-	order = (memory.make_slice(int, n, context.temp_allocator) or_else nil)
+	n      := len(shapes)
+	order   = (memory.make_slice(int, n, context.temp_allocator) or_else nil)
 	switch o {
 	case .Front, .Back:
 		j := 0
-		for pass in 0 ..< 2 {
+
+		for pass in 0..<2 {
 			// (Front: the others, then the picked; Back: the other way)
 			want := (pass == 0) == (o == .Back)
+
 			for s, i in shapes { if s.picked == want { order[j] = i; j += 1 } }
 		}
 	case .Forward:
-		for i in 0 ..< n { order[i] = i }
+		for i in 0..<n { order[i] = i }
+
 		for i := n - 2; i >= 0; i -= 1 {
 			if shapes[order[i]].picked && !shapes[order[i + 1]].picked { order[i], order[i + 1] = order[i + 1], order[i] }
 		}
 	case .Backward:
-		for i in 0 ..< n { order[i] = i }
-		for i in 1 ..< n {
+		for i in 0..<n { order[i] = i }
+
+		for i in 1..<n {
 			if shapes[order[i]].picked && !shapes[order[i - 1]].picked { order[i], order[i - 1] = order[i - 1], order[i] }
 		}
 	}
+
 	for v, i in order { if v != i { changed = true } }
+
 	return
 }
 
@@ -1122,12 +1166,14 @@ edit_order :: proc(m: ^Edit_Model, o: Edit_Order) -> bool {
 	order, ok := order_plan(m, o)
 	if !ok { return false }
 	change_begin(&m.doc)
-	was := (slice.clone(collections.to_slice(&m.doc.shapes), context.temp_allocator) or_else nil)
+	was   := (slice.clone(collections.to_slice(&m.doc.shapes), context.temp_allocator) or_else nil)
 	shown := m.doc.selected
+
 	for v, i in order {
 		m.doc.shapes.data[i] = was[v]
 		if v == shown { m.doc.selected = i }
 	}
+
 	change_end(&m.doc)
 	return true
 }
@@ -1138,17 +1184,19 @@ edit_duplicate :: proc(m: ^Edit_Model) -> bool {
 	if !edit_idle(m) || !edit_has_selection(m) { return false }
 	doc := &m.doc
 	change_begin(doc)
-	n := doc.shapes.count
+	n     := doc.shapes.count
 	shown := -1
-	for i in 0 ..< n {
+
+	for i in 0..<n {
 		if !doc.shapes.data[i].picked { continue }
 		c := shape_clone(doc.shapes.data[i])
-		shape_translate(&c, Edit_Vec{1, 1} * (EDIT_DUPLICATE_PX * doc.scale))
+		shape_translate(&c, Edit_Vec {1, 1} * (EDIT_DUPLICATE_PX * doc.scale))
 		if c.kind == .Step { c.number = edit_step_next(doc) }
 		doc.shapes.data[i].picked = false
 		if i == doc.selected { shown = doc.shapes.count }
 		collections.append(&doc.shapes, c)
 	}
+
 	doc.selected = shown
 	change_end(doc)
 	return true
@@ -1158,11 +1206,13 @@ edit_duplicate :: proc(m: ^Edit_Model) -> bool {
 edit_nudge :: proc(m: ^Edit_Model, d: Edit_Vec) -> bool {
 	if !edit_idle(m) || !edit_has_selection(m) { return false }
 	change_begin(&m.doc)
+
 	for &s in collections.to_slice(&m.doc.shapes) {
 		if !s.picked { continue }
 		shape_translate(&s, d)
 		eraser_sample(&m.doc, &s)
 	}
+
 	change_end(&m.doc)
 	return true
 }
@@ -1176,7 +1226,9 @@ edit_deselect :: proc(m: ^Edit_Model) -> bool {
 // Every shape selected (Ctrl+A).
 edit_select_all :: proc(m: ^Edit_Model) -> bool {
 	if !edit_idle(m) || m.doc.shapes.count == 0 { return false }
+
 	for &s in collections.to_slice(&m.doc.shapes) { s.picked = true }
+
 	picks_update(&m.doc)
 	return true
 }
@@ -1186,8 +1238,8 @@ edit_select_all :: proc(m: ^Edit_Model) -> bool {
 edit_paste_text :: proc(m: ^Edit_Model, text: string, at: Edit_Vec) -> bool {
 	if !edit_idle(m) { return false }
 	t, _ := strings.replace_all(text, "\r\n", "\n", context.temp_allocator)
-	t, _ = strings.replace_all(t, "\r", "\n", context.temp_allocator)
-	t = strings.trim_right(t, "\n")
+	t, _  = strings.replace_all(t, "\r", "\n", context.temp_allocator)
+	t     = strings.trim_right(t, "\n")
 	if strings.trim_space(t) == "" { return false }
 	edit_add(m, {kind = .Text, a = picture_clamp(&m.doc, at), text = (strings.clone(t, context.allocator) or_else ""), style = m.styles[.Text]})
 	return true
@@ -1198,7 +1250,7 @@ edit_paste_text :: proc(m: ^Edit_Model, text: string, at: Edit_Vec) -> bool {
 // tool's (its shadow).
 edit_paste_image :: proc(m: ^Edit_Model, image: u32, size: [2]int, at: Edit_Vec) -> bool {
 	if !edit_idle(m) || image == 0 || size.x <= 0 || size.y <= 0 { return false }
-	s := Edit_Vec{f32(size.x), f32(size.y)}
+	s := Edit_Vec {f32(size.x), f32(size.y)}
 	k := min(1, m.doc.size.x * EDIT_PASTE_FIT / s.x, m.doc.size.y * EDIT_PASTE_FIT / s.y)
 	s *= k
 	a := picture_clamp(&m.doc, at) - s * 0.5
@@ -1217,7 +1269,7 @@ edit_add_cursor :: proc(m: ^Edit_Model, at: Edit_Vec) -> bool {
 // An emoji (not kept) centred on `at` (picture pixels), at the Select tool's text size; one undo step.
 edit_add_sticker :: proc(m: ^Edit_Model, emoji: string, at: Edit_Vec) -> bool {
 	if !edit_idle(m) || emoji == "" { return false }
-	s := Edit_Shape{kind = .Sticker, a = picture_clamp(&m.doc, at), text = (strings.clone(emoji, context.allocator) or_else ""), style = m.styles[.Select]}
+	s := Edit_Shape {kind = .Sticker, a = picture_clamp(&m.doc, at), text = (strings.clone(emoji, context.allocator) or_else ""), style = m.styles[.Select]}
 	text_measure(&m.doc, &s)
 	shape_translate(&s, (s.a - s.b) * 0.5)
 	edit_add(m, s)
@@ -1234,19 +1286,19 @@ edit_tool_set :: proc(m: ^Edit_Model, t: Edit_Tool) {
 edit_tool_kind :: proc(t: Edit_Tool) -> (k: Edit_Kind, ok: bool) {
 	switch t {
 	case .Select, .Crop, .Cut_Out: return
-	case .Rectangle:   return .Rectangle, true
-	case .Ellipse:     return .Ellipse, true
-	case .Arrow:       return .Arrow, true
-	case .Line:        return .Line, true
-	case .Pen:         return .Pen, true
-	case .Text:        return .Text, true
-	case .Balloon:     return .Balloon, true
+	case .Rectangle: return .Rectangle, true
+	case .Ellipse: return .Ellipse, true
+	case .Arrow: return .Arrow, true
+	case .Line: return .Line, true
+	case .Pen: return .Pen, true
+	case .Text: return .Text, true
+	case .Balloon: return .Balloon, true
 	case .Highlighter: return .Highlighter, true
-	case .Pixelate:    return .Pixelate, true
-	case .Blur:        return .Blur, true
-	case .Eraser:      return .Eraser, true
-	case .Magnify:     return .Magnify, true
-	case .Step:        return .Step, true
+	case .Pixelate: return .Pixelate, true
+	case .Blur: return .Blur, true
+	case .Eraser: return .Eraser, true
+	case .Magnify: return .Magnify, true
+	case .Step: return .Step, true
 	}
 	return
 }
@@ -1254,19 +1306,19 @@ edit_tool_kind :: proc(t: Edit_Tool) -> (k: Edit_Kind, ok: bool) {
 // The tool whose style a kind's shape takes and gives back (a picture, a pointer, an emoji: Select's, no tool draws them).
 edit_kind_tool :: proc(k: Edit_Kind) -> Edit_Tool {
 	switch k {
-	case .Rectangle:   return .Rectangle
-	case .Ellipse:     return .Ellipse
-	case .Arrow:       return .Arrow
-	case .Line:        return .Line
-	case .Pen:         return .Pen
-	case .Text:        return .Text
-	case .Balloon:     return .Balloon
+	case .Rectangle: return .Rectangle
+	case .Ellipse: return .Ellipse
+	case .Arrow: return .Arrow
+	case .Line: return .Line
+	case .Pen: return .Pen
+	case .Text: return .Text
+	case .Balloon: return .Balloon
 	case .Highlighter: return .Highlighter
-	case .Pixelate:    return .Pixelate
-	case .Blur:        return .Blur
-	case .Eraser:      return .Eraser
-	case .Magnify:     return .Magnify
-	case .Step:        return .Step
+	case .Pixelate: return .Pixelate
+	case .Blur: return .Blur
+	case .Eraser: return .Eraser
+	case .Magnify: return .Magnify
+	case .Step: return .Step
 	case .Image, .Cursor, .Sticker: return .Select
 	}
 	return .Select
@@ -1279,6 +1331,7 @@ edit_style_shown :: proc(m: ^Edit_Model) -> (style: Edit_Style, props: Edit_Prop
 		props = EDIT_PROPS[s.kind]
 		if m.doc.picked_count > 1 {
 			for k in m.doc.picked_kinds { props &= EDIT_PROPS[k] }
+
 			props -= {.Step_Number}
 		}
 		return s.style, props
@@ -1292,21 +1345,21 @@ edit_style_shown :: proc(m: ^Edit_Model) -> (style: Edit_Style, props: Edit_Prop
 @(private = "file")
 style_merge :: proc(to, was, now: Edit_Style) -> Edit_Style {
 	out := to
-	if was.color != now.color             { out.color = now.color }
-	if was.fill_color != now.fill_color   { out.fill_color = now.fill_color }
-	if was.width != now.width             { out.width = now.width }
-	if was.shadow != now.shadow           { out.shadow = now.shadow }
-	if was.text_size != now.text_size     { out.text_size = now.text_size }
-	if was.text_look != now.text_look     { out.text_look = now.text_look }
-	if was.bold != now.bold               { out.bold = now.bold }
+	if was.color != now.color { out.color = now.color }
+	if was.fill_color != now.fill_color { out.fill_color = now.fill_color }
+	if was.width != now.width { out.width = now.width }
+	if was.shadow != now.shadow { out.shadow = now.shadow }
+	if was.text_size != now.text_size { out.text_size = now.text_size }
+	if was.text_look != now.text_look { out.text_look = now.text_look }
+	if was.bold != now.bold { out.bold = now.bold }
 	if was.step_format != now.step_format { out.step_format = now.step_format }
 	if was.blur_radius != now.blur_radius { out.blur_radius = now.blur_radius }
-	if was.pixel_size != now.pixel_size   { out.pixel_size = now.pixel_size }
-	if was.dash != now.dash               { out.dash = now.dash }
-	if was.radius != now.radius           { out.radius = now.radius }
-	if was.heads != now.heads             { out.heads = now.heads }
-	if was.zoom != now.zoom               { out.zoom = now.zoom }
-	if was.lens != now.lens               { out.lens = now.lens }
+	if was.pixel_size != now.pixel_size { out.pixel_size = now.pixel_size }
+	if was.dash != now.dash { out.dash = now.dash }
+	if was.radius != now.radius { out.radius = now.radius }
+	if was.heads != now.heads { out.heads = now.heads }
+	if was.zoom != now.zoom { out.zoom = now.zoom }
+	if was.lens != now.lens { out.lens = now.lens }
 	return out
 }
 
@@ -1317,18 +1370,20 @@ edit_style_set :: proc(m: ^Edit_Model, style: Edit_Style) -> bool {
 	if !edit_idle(m) { return false }
 	if s := edit_selected_shape(m); s != nil {
 		if s.style == style { return false }
-		was := s.style
+		was   := s.style
 		field := run_field(was, style)
-		run := field != .None && m.run_field == field && m.run_shape == m.doc.selected + 1 && m.run_undo == m.doc.history.undo.count && !undo.can_redo(&m.doc.history)
+		run   := field != .None && m.run_field == field && m.run_shape == m.doc.selected + 1 && m.run_undo == m.doc.history.undo.count && !undo.can_redo(&m.doc.history)
 		if !run { change_begin(&m.doc) }
+
 		for &x in collections.to_slice(&m.doc.shapes) {
 			if !x.picked { continue }
 			x.style = style_merge(x.style, was, style)
 			text_measure(&m.doc, &x)
 		}
+
 		if !run { change_end(&m.doc) }
 		m.doc.revision += 1
-		m.run_field, m.run_shape, m.run_undo = field, field != .None ? m.doc.selected + 1 : 0, m.doc.history.undo.count
+		m.run_field, m.run_shape, m.run_undo = field, field != .None ?m.doc.selected + 1: 0, m.doc.history.undo.count
 		m.styles[edit_kind_tool(m.doc.shapes.data[m.doc.selected].kind)] = style
 		return true
 	}
@@ -1340,14 +1395,14 @@ edit_style_set :: proc(m: ^Edit_Model, style: Edit_Style) -> bool {
 // The one field that differs between two styles, when it is one a run goes through; None: another, or several.
 @(private = "file")
 run_field :: proc(a, b: Edit_Style) -> Edit_Run_Field {
-	x, y := a, b
+	x, y  := a, b
 	field := Edit_Run_Field.None
 	if x.color != y.color { field = .Color; x.color = y.color }
 	if x.fill_color != y.fill_color { if field != .None { return .None }; field = .Fill_Color; x.fill_color = y.fill_color }
 	if x.width != y.width { if field != .None { return .None }; field = .Width; x.width = y.width }
 	if x.shadow != y.shadow { if field != .None { return .None }; field = .Shadow; x.shadow = y.shadow }
 	if x.radius != y.radius { if field != .None { return .None }; field = .Radius; x.radius = y.radius }
-	return x == y ? field : .None
+	return x == y ?field: .None
 }
 
 // The number the Step's options show: the selected step's, else the one the next step takes.
@@ -1387,7 +1442,7 @@ edit_crop_clear :: proc(m: ^Edit_Model) -> bool {
 	if !edit_idle(m) || !m.doc.has_crop { return false }
 	change_begin(&m.doc)
 	m.doc.has_crop = false
-	m.doc.crop = {}
+	m.doc.crop     = {}
 	change_end(&m.doc)
 	return true
 }
@@ -1396,9 +1451,9 @@ edit_crop_clear :: proc(m: ^Edit_Model) -> bool {
 // picture, or it is the crop already.
 edit_crop_set :: proc(m: ^Edit_Model, box: Edit_Box) -> bool {
 	if !edit_idle(m) { return false }
-	r := Edit_Box{picture_clamp(&m.doc, box.min), picture_clamp(&m.doc, box.max)}
+	r    := Edit_Box {picture_clamp(&m.doc, box.min), picture_clamp(&m.doc, box.max)}
 	size := edit_box_size(r)
-	if size.x < 1 || size.y < 1 || (r.min == {0, 0} && r.max == m.doc.size) { return false }
+	if size.x < 1 || size.y < 1 || (r.min == { 0, 0 } && r.max == m.doc.size) { return false }
 	if m.doc.has_crop && m.doc.crop == r { return false }
 	change_begin(&m.doc)
 	m.doc.crop, m.doc.has_crop = r, true
@@ -1420,8 +1475,8 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 	switch &s in m.mode {
 	case Edit_Idle:
 		#partial switch v in e {
-		case Edit_Press:  return idle_press(m, v)
-		case Edit_Wheel:  return wheel(m, v)
+		case Edit_Press: return idle_press(m, v)
+		case Edit_Wheel: return wheel(m, v)
 		}
 	case Edit_Drawing:
 		#partial switch v in e {
@@ -1443,19 +1498,19 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 					collections.ordered_remove(&doc.shapes, s.index)
 					select_only(doc, -1)
 					change_end(doc)
-					m.mode = Edit_Idle{}
+					m.mode = Edit_Idle {}
 					return true
 				}
 			}
 			eraser_sample(doc, sh)
 			if sh.kind == .Balloon {
 				// (its words next, in the same undo step: the step began with the drawing)
-				m.mode = Edit_Typing{index = s.index, before = (strings.clone(sh.text, context.allocator) or_else ""), fresh = true}
+				m.mode    = Edit_Typing {index = s.index, before = (strings.clone(sh.text, context.allocator) or_else ""), fresh = true}
 				m.typing += 1
 				return true
 			}
 			change_end(doc)
-			m.mode = Edit_Idle{}
+			m.mode = Edit_Idle {}
 			return true
 		}
 	case Edit_Moving:
@@ -1469,9 +1524,11 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 			if v.button != .Left { return false }
 			p := edit_to_picture(m.view, v.at)
 			picked_translate(doc, p - s.last)
+
 			for &x in collections.to_slice(&doc.shapes) { if x.picked { eraser_sample(doc, &x) } }
+
 			change_end(doc)
-			m.mode = Edit_Idle{}
+			m.mode = Edit_Idle {}
 			return true
 		}
 	case Edit_Resizing:
@@ -1486,21 +1543,21 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 				eraser_sample(doc, &doc.shapes.data[s.index])
 			} else {
 				r := edit_box_size(doc.crop)
-				if r.x < 1 || r.y < 1 { doc.has_crop, doc.crop = false, Edit_Box{} }
+				if r.x < 1 || r.y < 1 { doc.has_crop, doc.crop = false, Edit_Box {} }
 			}
 			change_end(doc)
-			m.mode = Edit_Idle{}
+			m.mode = Edit_Idle {}
 			return true
 		}
 	case Edit_Panning:
 		#partial switch v in e {
 		case Edit_Move:
 			m.view.offset += v.at - s.last
-			s.last = v.at
+			s.last         = v.at
 			return true
 		case Edit_Release:
 			m.view.offset += v.at - s.last
-			m.mode = Edit_Idle{}
+			m.mode         = Edit_Idle {}
 			return true
 		}
 	case Edit_Cropping:
@@ -1512,9 +1569,9 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 			if v.button != .Left { return false }
 			cropping_follow(m, s.start, edit_to_picture(m.view, v.at), v.shift)
 			r := edit_box_size(doc.crop) * m.view.zoom
-			if r.x < EDIT_SMALL_PX || r.y < EDIT_SMALL_PX { doc.has_crop, doc.crop = false, Edit_Box{} }   // (a click: no crop)
+			if r.x < EDIT_SMALL_PX || r.y < EDIT_SMALL_PX { doc.has_crop, doc.crop = false, Edit_Box {} } // (a click: no crop)
 			change_end(doc)
-			m.mode = Edit_Idle{}
+			m.mode = Edit_Idle {}
 			return true
 		}
 	case Edit_Cutting:
@@ -1524,9 +1581,9 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 			return true
 		case Edit_Release:
 			if v.button != .Left { return false }
-			s.at = picture_clamp(doc, edit_to_picture(m.view, v.at))
-			op := edit_cut_op(doc, s.start, s.at)
-			m.mode = Edit_Idle{}
+			s.at   = picture_clamp(doc, edit_to_picture(m.view, v.at))
+			op    := edit_cut_op(doc, s.start, s.at)
+			m.mode = Edit_Idle {}
 			// (a click cuts nothing)
 			if f32(op.length) * m.view.zoom >= EDIT_SMALL_PX { edit_picture_change(m, op) }
 			return true
@@ -1538,19 +1595,19 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 			return true
 		case Edit_Release:
 			if v.button != .Left { return false }
-			s.at = edit_to_picture(m.view, v.at)
-			box := edit_box_of(s.start, s.at)
+			s.at  = edit_to_picture(m.view, v.at)
+			box  := edit_box_of(s.start, s.at)
 			size := edit_box_size(box) * m.view.zoom
 			if max(size.x, size.y) >= EDIT_SMALL_PX {
 				// (what it touches, as a press takes a shape near its stroke)
 				for &x, i in collections.to_slice(&doc.shapes) {
 					if !edit_box_touches(box, edit_shape_box(doc, &x)) { continue }
-					x.picked = true
+					x.picked     = true
 					doc.selected = i
 				}
 			}
 			picks_update(doc)
-			m.mode = Edit_Idle{}
+			m.mode = Edit_Idle {}
 			return true
 		}
 	case Edit_Typing:
@@ -1585,11 +1642,11 @@ picked_translate :: proc(doc: ^Edit_Doc, d: Edit_Vec) {
 idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 	doc := &m.doc
 	if v.button == .Middle || (v.button == .Left && v.pan) {
-		m.mode = Edit_Panning{last = v.at}
+		m.mode     = Edit_Panning {last = v.at}
 		m.view.fit = false
 		return true
 	}
-	p := edit_to_picture(m.view, v.at)
+	p         := edit_to_picture(m.view, v.at)
 	tolerance := EDIT_HIT_PX / m.view.zoom
 	if v.button == .Right {
 		// (a right press on a shape selects it, with any tool: the window opens its menu; on a shape of the selection,
@@ -1603,25 +1660,25 @@ idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 		// (the crop's handles adjust it; a press elsewhere draws another)
 		if h := crop_handle_hit(doc, p, EDIT_HANDLE_PX / m.view.zoom); h != .None {
 			change_begin(doc)
-			m.mode = Edit_Resizing{index = -1, handle = h, start = p, a = doc.crop.min, b = doc.crop.max}
+			m.mode = Edit_Resizing {index = -1, handle = h, start = p, a = doc.crop.min, b = doc.crop.max}
 			return true
 		}
 		change_begin(doc)
 		start := picture_clamp(doc, p)
-		m.mode = Edit_Cropping{start = start}
-		doc.crop, doc.has_crop = Edit_Box{start, start}, true
+		m.mode = Edit_Cropping {start = start}
+		doc.crop, doc.has_crop = Edit_Box {start, start}, true
 		return true
 	}
 	if m.tool == .Cut_Out {
 		start := picture_clamp(doc, p)
-		m.mode = Edit_Cutting{start = start, at = start}
+		m.mode = Edit_Cutting {start = start, at = start}
 		return true
 	}
 	// (the selected shape's handles first, with any tool: a shape just drawn is resized at once)
 	if h := edit_handle_hit(doc, p, EDIT_HANDLE_PX / m.view.zoom); h != .None {
 		sh := &doc.shapes.data[doc.selected]
 		change_begin(doc)
-		m.mode = Edit_Resizing{index = doc.selected, handle = h, start = p, a = sh.a, b = sh.b, c = sh.c}
+		m.mode = Edit_Resizing {index = doc.selected, handle = h, start = p, a = sh.a, b = sh.b, c = sh.c}
 		return true
 	}
 	hit := edit_hit(doc, p, tolerance)
@@ -1640,27 +1697,27 @@ idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 			picks_update(doc)
 			return true
 		}
-		m.mode = Edit_Selecting{start = p, at = p, add = true}
+		m.mode = Edit_Selecting {start = p, at = p, add = true}
 		return true
 	}
 	// (Select takes any shape; a drawing tool takes one of the selection, and draws over the others)
 	if hit >= 0 && (m.tool == .Select || doc.shapes.data[hit].picked) {
 		if doc.shapes.data[hit].picked { doc.selected = hit } else { select_only(doc, hit) }
 		change_begin(doc)
-		m.mode = Edit_Moving{last = p}
+		m.mode = Edit_Moving {last = p}
 		return true
 	}
 	kind, draws := edit_tool_kind(m.tool)
 	if !draws {
 		// (Select on nothing: a box that picks what it touches)
 		select_only(doc, -1)
-		m.mode = Edit_Selecting{start = p, at = p}
+		m.mode = Edit_Selecting {start = p, at = p}
 		return true
 	}
 	change_begin(doc)
-	sh := Edit_Shape{kind = kind, a = p, b = p, c = p, style = m.styles[m.tool]}
+	sh := Edit_Shape {kind = kind, a = p, b = p, c = p, style = m.styles[m.tool]}
 	#partial switch kind {
-	case .Pen:  collections.append(&sh.points, p)
+	case .Pen: collections.append(&sh.points, p)
 	case .Step: sh.number = edit_step_next(doc)
 	}
 	collections.append(&doc.shapes, sh)
@@ -1671,7 +1728,7 @@ idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 		typing_start(m, i, fresh = true)
 		return true
 	}
-	m.mode = Edit_Drawing{index = i, start = p}
+	m.mode = Edit_Drawing {index = i, start = p}
 	return true
 }
 
@@ -1680,12 +1737,12 @@ drawing_follow :: proc(m: ^Edit_Model, s: Edit_Drawing, p: Edit_Vec, shift: bool
 	sh := &m.doc.shapes.data[s.index]
 	#partial switch sh.kind {
 	case .Rectangle, .Ellipse, .Highlighter, .Pixelate, .Blur, .Eraser, .Magnify:
-		sh.b = shift ? edit_square(sh.a, p) : p
+		sh.b = shift ?edit_square(sh.a, p): p
 	case .Balloon:
-		sh.b = shift ? edit_square(sh.a, p) : p
+		sh.b = shift ?edit_square(sh.a, p): p
 		sh.c = balloon_tail(&m.doc, sh.a, sh.b)
 	case .Arrow, .Line:
-		sh.b = shift ? edit_snap_45(sh.a, p) : p
+		sh.b = shift ?edit_snap_45(sh.a, p): p
 	case .Pen:
 		// (a point only where the pointer went far enough: a held mouse adds none)
 		last := sh.points.data[sh.points.count - 1]
@@ -1704,7 +1761,7 @@ resizing_follow :: proc(m: ^Edit_Model, s: Edit_Resizing, p: Edit_Vec, shift: bo
 	if s.index < 0 {
 		box: Edit_Shape
 		shape_resize(&box, s.handle, s.a, s.b, s.c, p - s.start, false)
-		doc.crop = edit_box_of(picture_clamp(doc, box.a), picture_clamp(doc, box.b))
+		doc.crop     = edit_box_of(picture_clamp(doc, box.a), picture_clamp(doc, box.b))
 		doc.has_crop = true
 		return
 	}
@@ -1720,7 +1777,7 @@ resizing_follow :: proc(m: ^Edit_Model, s: Edit_Resizing, p: Edit_Vec, shift: bo
 
 @(private = "file")
 cropping_follow :: proc(m: ^Edit_Model, start, p: Edit_Vec, shift: bool) {
-	q := picture_clamp(&m.doc, shift ? edit_square(start, p) : p)
+	q         := picture_clamp(&m.doc, shift ?edit_square(start, p): p)
 	m.doc.crop = edit_box_of(start, q)
 	m.doc.has_crop = true
 }
@@ -1732,9 +1789,9 @@ wheel :: proc(m: ^Edit_Model, v: Edit_Wheel) -> bool {
 		edit_view_zoom(m, math.pow(f32(EDIT_ZOOM_STEP), -v.delta.y), v.at)
 		return true
 	}
-	d := v.sideways ? Edit_Vec{v.delta.y, v.delta.x} : v.delta
+	d := v.sideways ?Edit_Vec {v.delta.y, v.delta.x}: v.delta
 	m.view.offset -= d * EDIT_WHEEL_PAN_PX
-	m.view.fit = false
+	m.view.fit     = false
 	return true
 }
 
@@ -1743,14 +1800,14 @@ typing_start :: proc(m: ^Edit_Model, index: int, fresh: bool) {
 	// (a new text was added inside a change already begun; an old one begins its change here)
 	if !fresh { change_begin(&m.doc) }
 	select_only(&m.doc, index)
-	m.mode = Edit_Typing{index = index, before = (strings.clone(m.doc.shapes.data[index].text, context.allocator) or_else ""), fresh = fresh}
+	m.mode    = Edit_Typing {index = index, before = (strings.clone(m.doc.shapes.data[index].text, context.allocator) or_else ""), fresh = fresh}
 	m.typing += 1
 }
 
 @(private = "file")
 typing_end :: proc(m: ^Edit_Model, s: Edit_Typing, keep: bool) {
 	doc := &m.doc
-	sh := &doc.shapes.data[s.index]
+	sh  := &doc.shapes.data[s.index]
 	if !keep {
 		memory.free(sh.text, context.allocator)
 		sh.text = (strings.clone(s.before, context.allocator) or_else "")
@@ -1766,5 +1823,5 @@ typing_end :: proc(m: ^Edit_Model, s: Edit_Typing, keep: bool) {
 	}
 	memory.free(s.before, context.allocator)
 	change_end(doc)
-	m.mode = Edit_Idle{}
+	m.mode = Edit_Idle {}
 }

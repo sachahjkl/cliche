@@ -10,12 +10,14 @@ an_export_in_flight_leaves_the_actions_enabled :: proc(t: ^testing.T) {
 	ed := (memory.new(Editor, context.allocator) or_else nil)
 	defer memory.free(ed, context.allocator)
 	ed.has_picture = true
-	for a in ([5]Editor_Action{.Copy, .Save, .Pin, .Done, .Zoom_In}) {
+
+	for a in ([5]Editor_Action { .Copy, .Save, .Pin, .Done, .Zoom_In }) {
 		ed.exporting = false
-		before := editor_action_enabled(ed, a)
+		before      := editor_action_enabled(ed, a)
 		ed.exporting = true
 		testing.expectf(t, editor_action_enabled(ed, a) == before, "{} changes while a copy is read back", EDITOR_ACTIONS[a].id)
 	}
+
 	// (a tool chosen meanwhile is refused: the export draws the document as it is)
 	tool := ed.model.tool
 	editor_action(ed, .Tool_Rectangle)
@@ -31,7 +33,7 @@ closing_during_export_or_wait_defers_close_without_dropping_export :: proc(t: ^t
 	ed.has_picture = true
 
 	// While waiting for a blur/mosaic filter before Copy: must NOT close immediately (which would drop export_wait).
-	ed.export_wait = true
+	ed.export_wait     = true
 	ed.export_wait_for = .Copy
 	editor_close_asked(ed)
 	testing.expect(t, !ed.close_due, "close must wait for export_wait")
@@ -40,7 +42,7 @@ closing_during_export_or_wait_defers_close_without_dropping_export :: proc(t: ^t
 
 	// Transition into GPU readback (exporting): deferred close still waits.
 	ed.export_wait = false
-	ed.exporting = true
+	ed.exporting   = true
 	editor_close_deferred(ed)
 	testing.expect(t, !ed.close_due, "close must wait for GPU readback")
 	testing.expect(t, ed.close_after_export, "close remains deferred")

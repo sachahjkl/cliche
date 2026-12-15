@@ -33,15 +33,15 @@ save_shot :: proc(j: ^Job_Save) -> (out: Saved) {
 	defer memory.free(file, context.allocator)
 	if file == nil { out.error = .Empty; return }
 	if !save_commit(j.control) { return }
-	pattern := j.pattern != "" ? j.pattern : DEFAULT_NAME_PATTERN
-	name := name_expand(pattern, stamp_now(), j.shot.source, context.temp_allocator)
+	pattern := j.pattern != "" ?j.pattern: DEFAULT_NAME_PATTERN
+	name    := name_expand(pattern, stamp_now(), j.shot.source, context.temp_allocator)
 	out.path, out.error = save_file(file, j.folder, name)
 	return
 }
 
 // `file` in the folder (empty: the default one) under `name`, or the first free "name (n)". path: owned.
 save_file :: proc(file: []u8, folder_pref, name: string) -> (path: string, err: Flow_Error) {
-	folder := folder_pref != "" ? path_native(folder_pref, context.temp_allocator) : save_folder_default(context.temp_allocator)
+	folder := folder_pref != "" ?path_native(folder_pref, context.temp_allocator): save_folder_default(context.temp_allocator)
 	if os.make_directory_all(folder) != .None && !folder_exists(folder) { return "", .Not_Saved }
 	out, ok := fsx.write_unique(folder, name, file, flush = true)
 	if !ok { return "", .Not_Saved }
@@ -52,13 +52,13 @@ save_file :: proc(file: []u8, folder_pref, name: string) -> (path: string, err: 
 // why not (translated). On the worker: it is a pass over every pixel.
 save_encode :: proc(shot: Shot, format: Save_Format, quality: f32) -> (file: []u8, problem: string) {
 	if shot.rgba == nil { return nil, i18n.tr("no picture came in") }
-	img := pic.Image{pixels = shot.rgba, width = shot.size.x, height = shot.size.y}
+	img := pic.Image {pixels = shot.rgba, width = shot.size.x, height = shot.size.y}
 	// (the encoders take a percent)
 	percent := clamp(int(math.round(quality * 100)), 1, 100)
 	switch format {
-	case .Png_Small:     file = png.encode(shot.rgba, shot.size.x, shot.size.y, .Small)
-	case .Png_Fast:      file = png.encode(shot.rgba, shot.size.x, shot.size.y, .Fast)
-	case .Jpeg:          file = pic.jpeg_encode(img, percent)
+	case .Png_Small: file = png.encode(shot.rgba, shot.size.x, shot.size.y, .Small)
+	case .Png_Fast: file = png.encode(shot.rgba, shot.size.x, shot.size.y, .Fast)
+	case .Jpeg: file = pic.jpeg_encode(img, percent)
 	case .Webp, .Webp_Lossless:
 		if !pic.webp_available() { return nil, i18n.tr("this build has no WebP encoder") }
 		file = pic.webp_encode(img, percent, format == .Webp_Lossless)
@@ -69,18 +69,20 @@ save_encode :: proc(shot: Shot, format: Save_Format, quality: f32) -> (file: []u
 
 // The editor's Save as: the formats its dialog offers, in its filters' order, with their names in the preferences
 // (save.as_format).
-SAVE_AS_FORMATS := [3]Save_Format{.Png_Small, .Jpeg, .Webp}
-SAVE_AS_NAMES := [3]string{"png", "jpeg", "webp"}
+SAVE_AS_FORMATS := [3]Save_Format {.Png_Small, .Jpeg, .Webp}
+SAVE_AS_NAMES   := [3]string {"png", "jpeg", "webp"}
 
 // The filter's index of a format of the dialog (PNG for one it does not offer).
 save_as_index :: proc(f: Save_Format) -> int {
 	for x, i in SAVE_AS_FORMATS { if x == f { return i } }
+
 	return 0
 }
 
 // The format save.as_format names; PNG for another word.
 save_as_format_named :: proc(name: string) -> Save_Format {
 	for n, i in SAVE_AS_NAMES { if n == name { return SAVE_AS_FORMATS[i] } }
+
 	return .Png_Small
 }
 
@@ -88,13 +90,13 @@ save_as_format_named :: proc(name: string) -> Save_Format {
 // whatever filter was left selected); with none the filter does, and its extension is added. A path that ends with an
 // extension of no format offered keeps it, and gets the filter's format. Temp allocator.
 save_as_choice :: proc(path: string, filter: int) -> (out: string, format: Save_Format) {
-	format = SAVE_AS_FORMATS[clamp(filter, 0, len(SAVE_AS_FORMATS) - 1)]
+	format  = SAVE_AS_FORMATS[clamp(filter, 0, len(SAVE_AS_FORMATS) - 1)]
 	ext, _ := strings.to_lower(file_extension(path), context.temp_allocator)
 	switch ext {
-	case ".png":           return path, .Png_Small
-	case ".jpg", ".jpeg":  return path, .Jpeg
-	case ".webp":          return path, .Webp
-	case "":               return (strings.concatenate([]string{path, SAVE_FORMAT_EXTENSION[format]}, context.temp_allocator) or_else ""), format
+	case ".png": return path, .Png_Small
+	case ".jpg", ".jpeg": return path, .Jpeg
+	case ".webp": return path, .Webp
+	case "": return (strings.concatenate([]string {path, SAVE_FORMAT_EXTENSION[format]}, context.temp_allocator) or_else ""), format
 	}
 	return path, format
 }
@@ -132,9 +134,9 @@ job_free_save :: proc(j: ^Job_Save) {
 
 // The local date and time now.
 stamp_now :: proc() -> Stamp {
-	now := time.instant_now()
+	now   := time.instant_now()
 	local := time.instant_add(now, time.Duration(timefmt.local_offset_minutes()) * time.Minute)
-	dt := time.plain_date_time_from_instant_utc(local)
+	dt    := time.plain_date_time_from_instant_utc(local)
 	return {
 		year = int(dt.date.year), month = int(dt.date.month), day = int(dt.date.day),
 		hour = int(dt.time.hour), minute = int(dt.time.minute), second = int(dt.time.second),

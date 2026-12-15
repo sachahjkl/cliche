@@ -2,11 +2,11 @@
 
 #import "std:testing"
 
-STAMP :: Stamp{year = 2026, month = 3, day = 7, hour = 9, minute = 5, second = 4, milli = 42}
+STAMP :: Stamp {year = 2026, month = 3, day = 7, hour = 9, minute = 5, second = 4, milli = 42}
 
 @(test)
 name_fields :: proc(t: ^testing.T) {
-	cases := [8][2]string{
+	cases := [8][2]string {
 		{"cliche_%Y-%m-%d_%H-%M-%S", "cliche_2026-03-07_09-05-04.png"},
 		{"%s %f", "region 042.png"},
 		{"100%% %q", "100% %q.png"},
@@ -16,6 +16,7 @@ name_fields :: proc(t: ^testing.T) {
 		{"   ", "cliche.png"},
 		{"end%", "end%.png"},
 	}
+
 	for c in cases {
 		got := name_expand(c[0], STAMP, .Region, context.temp_allocator)
 		testing.expectf(t, got == c[1], "{:q}: {:q}, not {:q}", c[0], got, c[1])

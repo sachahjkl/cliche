@@ -8,6 +8,7 @@ fmt :: #import "std:format"
 @(test)
 every_preference_is_documented :: proc(t: ^testing.T) {
 	doc :: #load("../docs/configuration.md", string)
+
 	for d in PREF_DEFS {
 		testing.expectf(t, strings.contains(doc, fmt.temp("| `{}` |", d.name)), "{} is in docs/configuration.md", d.name)
 	}

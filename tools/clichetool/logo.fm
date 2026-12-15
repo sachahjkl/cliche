@@ -9,32 +9,32 @@
 paint :: #import "trame:paint"
 toolbox :: #import "trame:toolbox"
 
-LOGO_DIR    :: "assets"
+LOGO_DIR :: "assets"
 LOGO_MASTER :: 1024
-LOGO_ICO    :: "assets/cliche.ico"
-LOGO_SIZES  := [5]int{16, 32, 64, 128, 256}
+LOGO_ICO :: "assets/cliche.ico"
+LOGO_SIZES := [5]int {16, 32, 64, 128, 256}
 // The drawing's own units: a square of LOGO_UNITS, scaled to the canvas.
-LOGO_UNITS  :: 512.0
+LOGO_UNITS :: 512.0
 // The width of an edge, in units.
-LOGO_EDGE   :: 10.0
+LOGO_EDGE :: 10.0
 
 // The colours: top and bottom of each gradient, and the edges.
-CORNER_TOP    :: 0xFF8A5B
+CORNER_TOP :: 0xFF8A5B
 CORNER_BOTTOM :: 0xE63E3A
-CORNER_EDGE   :: 0xA82A2E
-LENS_TOP      :: 0x3A3F5C
-LENS_BOTTOM   :: 0x161827
-LENS_EDGE     :: 0x0B0C14
-RING_TOP      :: 0x8FA2FF
-RING_BOTTOM   :: 0x4C5BD4
-SHINE         :: 0xFFFFFF
+CORNER_EDGE :: 0xA82A2E
+LENS_TOP :: 0x3A3F5C
+LENS_BOTTOM :: 0x161827
+LENS_EDGE :: 0x0B0C14
+RING_TOP :: 0x8FA2FF
+RING_BOTTOM :: 0x4C5BD4
+SHINE :: 0xFFFFFF
 
 // The top left corner of a selection, as one outline: its outer corner at (x, y), its bars `t` thick and `a` long, their
 // ends round.
 @(private = "file")
 corner_path :: proc(p: ^paint.Path, x, y, t, a: f32) {
-	R :: 40.0       // the outer corner's radius
-	r := t * 0.35   // the inner corner's
+	R :: 40.0 // the outer corner's radius
+	r := t * 0.35 // the inner corner's
 	h := t / 2
 	paint.move_to(p, x + R, y)
 	paint.line_to(p, x + a - h, y)
@@ -51,19 +51,20 @@ corner_path :: proc(p: ^paint.Path, x, y, t, a: f32) {
 }
 
 // 1: everything (32 px and up); 0: the corners and a plain lens (16 to 24).
-detail_for :: proc(size: int) -> int { return size <= 24 ? 0 : 1 }
+detail_for :: proc(size: int) -> int { return size <= 24 ?0: 1 }
 
 // The picture `pixels` wide, with the details `size` keeps once shrunk.
 logo_draw :: proc(pixels, size: int, _: rawptr) -> paint.Canvas {
 	detail := detail_for(size)
-	c := paint.canvas_make(pixels, pixels)
-	k := f32(pixels) / LOGO_UNITS
+	c      := paint.canvas_make(pixels, pixels)
+	k      := f32(pixels) / LOGO_UNITS
 	c.transform = paint.scale(paint.IDENTITY, k, k)
 
 	// the four corners: one L each, round at its ends, turned a quarter for each; thicker when the picture is small
-	t: f32 = detail == 0 ? 72 : 60
-	a: f32 = detail == 0 ? 160 : 150
-	for quarter in 0 ..< 4 {
+	t: f32 = detail == 0 ?72: 60
+	a: f32 = detail == 0 ?160: 150
+
+	for quarter in 0..<4 {
 		l: paint.Path
 		defer paint.path_destroy(&l)
 		corner_path(&l, 20, 20, t, a)
@@ -72,7 +73,7 @@ logo_draw :: proc(pixels, size: int, _: rawptr) -> paint.Canvas {
 	}
 
 	// the lens: a dark disc, its glass ring, its highlight
-	R: f32 = detail == 0 ? 118 : 112
+	R: f32 = detail == 0 ?118: 112
 	mid :: LOGO_UNITS / 2
 	lens: paint.Path
 	defer paint.path_destroy(&lens)

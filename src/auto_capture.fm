@@ -27,7 +27,7 @@ i18n :: #import "trame:i18n"
 
 // What an auto capture may take: the captures with no overlay. A last region with none chosen yet opens the region's
 // overlay once (source_resolve), then each tick takes that rectangle.
-AUTO_CAPTURE_SOURCES :: bit_set[Source]{.Screen, .Window, .All_Screens, .Last_Region}
+AUTO_CAPTURE_SOURCES :: bit_set[Source] {.Screen, .Window, .All_Screens, .Last_Region}
 
 // Where a tick goes: `generation` is its run's (auto_capture_current tells whether it still counts).
 Auto_Post :: proc(user: rawptr, verb: Verb, generation: u64)
@@ -36,8 +36,8 @@ Auto_Post :: proc(user: rawptr, verb: Verb, generation: u64)
 Auto_Run :: struct {
 	mutex:      sync.Mutex,
 	cond:       sync.Cond,
-	stopping:   bool,            // guarded by `mutex`
-	refs:       int,             // atomic: 2 at the start; the one that takes it to 0 frees the run
+	stopping:   bool, // guarded by `mutex`
+	refs:       int, // atomic: 2 at the start; the one that takes it to 0 frees the run
 	interval:   time.Duration,
 	verb:       Verb,
 	generation: u64,
@@ -47,11 +47,11 @@ Auto_Run :: struct {
 
 // The owner's side: the interface thread's, but `generation`, which the posts and the inbox read.
 Auto_Capture :: struct {
-	run:        ^Auto_Run,       // nil: stopped
-	source:     Source,          // the current run's (the preferences it was started with)
+	run:        ^Auto_Run, // nil: stopped
+	source:     Source, // the current run's (the preferences it was started with)
 	interval:   time.Duration,
-	generation: u64,             // atomic: the current run's; 0 none
-	last:       u64,             // the last generation given
+	generation: u64, // atomic: the current run's; 0 none
+	last:       u64, // the last generation given
 }
 
 auto_capture_running :: proc(a: ^Auto_Capture) -> bool { return a.run != nil }
@@ -64,7 +64,7 @@ auto_capture_current :: proc(a: ^Auto_Capture, generation: u64) -> bool {
 // The command of a capture of `s` (one of AUTO_CAPTURE_SOURCES; another is the screen).
 auto_capture_verb :: proc(s: Source) -> Verb {
 	#partial switch s {
-	case .Window:      return .Window
+	case .Window: return .Window
 	case .All_Screens: return .All_Screens
 	case .Last_Region: return .Last_Region
 	}
@@ -78,8 +78,8 @@ auto_capture_start :: proc(a: ^Auto_Capture, source: Source, interval: time.Dura
 	auto_capture_stop(a)
 	// (the run on the heap allocator: the thread frees it on its own context, whatever the caller's)
 	a.last += 1
-	run := (memory.new(Auto_Run, os.heap_allocator()) or_else nil)
-	run^ = {refs = 2, interval = max(interval, time.Millisecond), verb = auto_capture_verb(source), generation = a.last, post = post, user = user}
+	run    := (memory.new(Auto_Run, os.heap_allocator()) or_else nil)
+	run^    = {refs = 2, interval = max(interval, time.Millisecond), verb = auto_capture_verb(source), generation = a.last, post = post, user = user}
 	a.run, a.source, a.interval = run, source, run.interval
 	intrinsics.atomic_store(&a.generation, run.generation)
 	if thread.create_and_start_with_poly_data(run, auto_capture_run, self_cleanup = true) == nil {
@@ -115,6 +115,7 @@ auto_run_release :: proc(run: ^Auto_Run) {
 auto_capture_run :: proc(run: ^Auto_Run) {
 	sync.mutex_lock(&run.mutex)
 	due := time.monotonic_advance(time.monotonic_now(), run.interval)
+
 	for !run.stopping {
 		left := time.monotonic_diff(time.monotonic_now(), due)
 		if left > 0 {
@@ -128,6 +129,7 @@ auto_capture_run :: proc(run: ^Auto_Run) {
 		due = time.monotonic_advance(due, run.interval)
 		if time.monotonic_diff(time.monotonic_now(), due) <= 0 { due = time.monotonic_advance(time.monotonic_now(), run.interval) }
 	}
+
 	sync.mutex_unlock(&run.mutex)
 	auto_run_release(run)
 }
@@ -143,7 +145,7 @@ app_auto_tick :: proc(user: rawptr, verb: Verb, generation: u64) {
 	app := (^App)(user)
 	if !auto_capture_current(&app.auto_capture, generation) { return }
 	sync.mutex_lock(&app.inbox_lock)
-	collections.append(&app.inbox, Inbox_Item{verb = verb, auto_generation = generation})
+	collections.append(&app.inbox, Inbox_Item {verb = verb, auto_generation = generation})
 	sync.mutex_unlock(&app.inbox_lock)
 	app_wake(app)
 }

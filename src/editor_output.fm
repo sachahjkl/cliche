@@ -23,9 +23,9 @@ i18n :: #import "trame:i18n"
 png :: #import "trame:png"
 #import "trame:ui"
 
-Editor_Save_As_Idle   :: struct {}
+Editor_Save_As_Idle :: struct {}
 Editor_Save_As_Asking :: struct { serial: u64 }
-Editor_Save_As_Chosen :: struct { path: string, format: Save_Format }   // path owned
+Editor_Save_As_Chosen :: struct { path: string, format: Save_Format } // path owned
 Editor_Save_As :: union #no_nil { Editor_Save_As_Idle, Editor_Save_As_Asking, Editor_Save_As_Chosen }
 
 // What a Save as's task holds: what the dialog needs, and its answer. The task owns it until its end.
@@ -36,10 +36,10 @@ Save_As_Ask :: struct {
 	serial:  u64,
 	owner:   ^platform.Window,
 	source:  Source,
-	pattern: string,   // owned
-	folder:  string,   // owned ("": the default one)
-	filter:  int,      // the filter selected first: the format chosen last
-	title:   string,   // owned
+	pattern: string, // owned
+	folder:  string, // owned ("": the default one)
+	filter:  int, // the filter selected first: the format chosen last
+	title:   string, // owned
 	result:  platform.Dialog_Result,
 }
 
@@ -49,40 +49,42 @@ editor_save_as_begin :: proc(ed: ^Editor) {
 	app := ed.app
 	if _, idle := ed.save_as.(Editor_Save_As_Idle); !idle || !ed.has_picture { return }
 	ed.save_as_serial += 1
-	ed.save_as = Editor_Save_As_Asking{serial = ed.save_as_serial}
+	ed.save_as         = Editor_Save_As_Asking {serial = ed.save_as_serial}
 	ask := (memory.new(Save_As_Ask, context.allocator) or_else nil)
 	ask^ = {
 		app = app, editor = ed.id, serial = ed.save_as_serial, owner = ed.host.win, source = ed.shot.source,
 		pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else ""),
-		folder = (strings.clone(app.settings.folder, context.allocator) or_else ""),
-		filter = save_as_index(app.settings.save_as_format),
-		title = (strings.clone(i18n.tr("Save the picture as"), context.allocator) or_else ""),
+		folder  = (strings.clone(app.settings.folder, context.allocator) or_else ""),
+		filter  = save_as_index(app.settings.save_as_format),
+		title   = (strings.clone(i18n.tr("Save the picture as"), context.allocator) or_else ""),
 	}
 	work :: proc(data: rawptr) {
-		ask := (^Save_As_Ask)(data)
-		format := SAVE_AS_FORMATS[ask.filter]
-		pattern := ask.pattern != "" ? ask.pattern : DEFAULT_NAME_PATTERN
-		name := name_with_extension(name_expand(pattern, stamp_now(), ask.source, context.temp_allocator), SAVE_FORMAT_EXTENSION[format])
-		folder := ask.folder != "" ? ask.folder : save_folder_default(context.temp_allocator)
-		png_pats := [1]string{"*.png"}
-		jpg_pats := [2]string{"*.jpg", "*.jpeg"}
-		webp_pats := [1]string{"*.webp"}
-		filters := [len(SAVE_AS_FORMATS)]platform.File_Filter{
+		ask       := (^Save_As_Ask)(data)
+		format    := SAVE_AS_FORMATS[ask.filter]
+		pattern   := ask.pattern != "" ?ask.pattern: DEFAULT_NAME_PATTERN
+		name      := name_with_extension(name_expand(pattern, stamp_now(), ask.source, context.temp_allocator), SAVE_FORMAT_EXTENSION[format])
+		folder    := ask.folder != "" ?ask.folder: save_folder_default(context.temp_allocator)
+		png_pats  := [1]string {"*.png"}
+		jpg_pats  := [2]string {"*.jpg", "*.jpeg"}
+		webp_pats := [1]string {"*.webp"}
+		filters := [len(SAVE_AS_FORMATS)]platform.File_Filter {
 			{name = "PNG", patterns = png_pats[:]},
 			{name = "JPEG", patterns = jpg_pats[:]},
 			{name = "WebP", patterns = webp_pats[:]},
 		}
 		ask.result = platform.save_file_dialog({
-			owner = ask.owner, title = ask.title, filters = filters[:], filter_index = ask.filter,
-			start_dir = folder, remember_id = "cliche-save-as", suggested_name = name,
-			default_ext = SAVE_FORMAT_EXTENSION[format][1:], overwrite_prompt = true,
-		})
+				owner = ask.owner, title = ask.title, filters = filters[:], filter_index = ask.filter,
+				start_dir = folder, remember_id = "cliche-save-as", suggested_name = name,
+				default_ext = SAVE_FORMAT_EXTENSION[format][1:], overwrite_prompt = true,
+			})
 	}
+
 	done :: proc(data: rawptr, _: u64) {
 		ask := (^Save_As_Ask)(data)
 		defer save_as_ask_free(ask)
 		editor_save_as_answer(ask.app, ask.editor, ask.serial, ask.result)
 	}
+
 	lost :: proc(data: rawptr) { save_as_ask_free((^Save_As_Ask)(data)) }
 	ui.task(&ed.host.state, work, done, ask, lost)
 }
@@ -103,7 +105,7 @@ editor_save_as_answer :: proc(app: ^App, editor, serial: u64, r: platform.Dialog
 	if ed == nil { return }
 	s, asking := ed.save_as.(Editor_Save_As_Asking)
 	if !asking || s.serial != serial { return }
-	ed.save_as = Editor_Save_As_Idle{}
+	ed.save_as = Editor_Save_As_Idle {}
 	switch r.status {
 	case .Chosen:
 		if len(r.paths) == 0 || !ed.has_picture { return }
@@ -113,7 +115,7 @@ editor_save_as_answer :: proc(app: ^App, editor, serial: u64, r: platform.Dialog
 			app.settings.save_as_format = format
 			_ = config_set_string(app, "save.as_format", SAVE_AS_NAMES[save_as_index(format)])
 		}
-		ed.save_as = Editor_Save_As_Chosen{path = (strings.clone(path, context.allocator) or_else ""), format = format}
+		ed.save_as = Editor_Save_As_Chosen {path = (strings.clone(path, context.allocator) or_else ""), format = format}
 		editor_export_start(ed, .Save_As)
 	case .Cancelled:
 	case .Unsupported, .Failed:
@@ -123,18 +125,18 @@ editor_save_as_answer :: proc(app: ^App, editor, serial: u64, r: platform.Dialog
 
 // The flattened picture for a Save as: to the worker, with the path chosen (`shot` taken).
 editor_save_as_write :: proc(ed: ^Editor, shot: Shot) {
-	shot := shot
+	shot      := shot
 	s, chosen := ed.save_as.(Editor_Save_As_Chosen)
-	ed.save_as = Editor_Save_As_Idle{}
+	ed.save_as = Editor_Save_As_Idle {}
 	if !chosen { shot_free(&shot); return }
-	save_submit(ed.app, Job_Save_As{editor = ed.id, shot = shot, path = s.path, format = s.format, quality = ed.app.settings.quality})
+	save_submit(ed.app, Job_Save_As {editor = ed.id, shot = shot, path = s.path, format = s.format, quality = ed.app.settings.quality})
 }
 
 // The picture goes, or its export failed: a path chosen is let go; a dialog open stays, its answer let go (serial).
 editor_save_as_stop :: proc(ed: ^Editor) {
 	if s, chosen := ed.save_as.(Editor_Save_As_Chosen); chosen { memory.free(s.path, context.allocator) }
 	ed.save_as_serial += 1
-	ed.save_as = Editor_Save_As_Idle{}
+	ed.save_as         = Editor_Save_As_Idle {}
 }
 
 // A preference set from the interface (written by the preferences' writer). False: refused.
@@ -156,14 +158,14 @@ editor_upload_work :: proc(j: ^Job_Upload) -> (out: Result_Uploaded) {
 		memory.free(j.uploader, context.allocator)
 		memory.free(j.pattern, context.allocator)
 	}
-	out = {editor = j.editor, size = j.shot.size, source = j.shot.source}
+	out   = {editor = j.editor, size = j.shot.size, source = j.shot.source}
 	file := png.encode(j.shot.rgba, j.shot.size.x, j.shot.size.y, .Fast)
 	defer memory.free(file, context.allocator)
 	if file == nil { out.problem = (strings.clone(i18n.tr(FLOW_ERROR_TEXT[.Empty]), context.allocator) or_else ""); return }
 	list, _ := uploaders_load(context.temp_allocator)
-	u, _ := uploader_find(list, j.uploader)
+	u, _    := uploader_find(list, j.uploader)
 	if u == nil { out.problem = (strings.clone(i18n.tr("no uploader is set up"), context.allocator) or_else ""); return }
-	file_name := name_with_extension(name_expand(j.pattern != "" ? j.pattern : DEFAULT_NAME_PATTERN, stamp_now(), j.shot.source, context.temp_allocator), ".png")
+	file_name    := name_with_extension(name_expand(j.pattern != "" ?j.pattern: DEFAULT_NAME_PATTERN, stamp_now(), j.shot.source, context.temp_allocator), ".png")
 	url, problem := upload_shot(u^, file, file_name)
 	if problem != "" { memory.free(url, context.allocator); out.problem = problem; return }
 	out.url = url
@@ -181,7 +183,7 @@ editor_uploaded :: proc(app: ^App, r: Result_Uploaded) {
 	}
 	copied := platform.clipboard_set(app.anchor, {text = r.url})
 	app.notice_entry = history_note(app, {kind = history_kind_of(r.source), url = r.url, size = r.size})
-	app_announce(app, .Good, copied ? i18n.tr("Uploaded: the address is on the clipboard") : i18n.tr("Uploaded"), r.url, window)
+	app_announce(app, .Good, copied ?i18n.tr("Uploaded: the address is on the clipboard"): i18n.tr("Uploaded"), r.url, window)
 }
 
 ////////////////////////////////
@@ -194,7 +196,7 @@ Print_Ask :: struct {
 	editor: u64,
 	owner:  ^platform.Window,
 	shot:   Shot,
-	title:  string,   // owned
+	title:  string, // owned
 	status: platform.Print_Status,
 }
 
@@ -204,20 +206,22 @@ editor_print :: proc(ed: ^Editor, shot: Shot) {
 	ask := (memory.new(Print_Ask, context.allocator) or_else nil)
 	ask^ = {app = ed.app, editor = ed.id, owner = ed.host.win, shot = shot, title = (strings.clone(i18n.tr("Screenshot"), context.allocator) or_else "")}
 	work :: proc(data: rawptr) {
-		ask := (^Print_Ask)(data)
+		ask       := (^Print_Ask)(data)
 		ask.status = platform.print_image(ask.owner, ask.title, ask.shot.rgba, ask.shot.size)
 	}
+
 	done :: proc(data: rawptr, _: u64) {
 		ask := (^Print_Ask)(data)
 		defer print_ask_free(ask)
 		window := editor_window(ask.app, ask.editor)
 		switch ask.status {
-		case .Printed:     app_announce(ask.app, .Good, i18n.tr("Sent to the printer"), "", window)
+		case .Printed: app_announce(ask.app, .Good, i18n.tr("Sent to the printer"), "", window)
 		case .Cancelled:
 		case .Unsupported: app_announce(ask.app, .Bad, i18n.tr("Printing is not available here"), i18n.tr("The desktop has no print dialog Cliche can use (Linux: the print portal)."), window)
-		case .Failed:      app_announce(ask.app, .Bad, i18n.tr("Not printed"), i18n.tr("The printer or its dialog refused the page."), window)
+		case .Failed: app_announce(ask.app, .Bad, i18n.tr("Not printed"), i18n.tr("The printer or its dialog refused the page."), window)
 		}
 	}
+
 	lost :: proc(data: rawptr) { print_ask_free((^Print_Ask)(data)) }
 	ui.task(&ed.host.state, work, done, ask, lost)
 }
@@ -250,9 +254,11 @@ EDITOR_DROP_MOST :: 8
 // left out (not a picture, or past the most). Temp allocator.
 drop_pictures :: proc(files: []string) -> (open: []string, left_out: bool) {
 	out := collections.array_make(string, min(len(files), EDITOR_DROP_MOST), context.temp_allocator)
+
 	for f in files {
 		if !picture_file(f) || out.count == EDITOR_DROP_MOST { left_out = true; continue }
 		collections.append(&out, f)
 	}
+
 	return collections.to_slice(&out), left_out
 }

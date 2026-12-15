@@ -12,25 +12,31 @@ config :: #import "trame:config"
 // palette's own keys are the toolkit's (ui.palette_keys): no table has a line of it.
 @(test)
 the_window_commands_are_read_in_every_mode :: proc(t: ^testing.T) {
-	window_actions := [6]History_Action{.Workflows, .Settings, .Keys, .About, .Close, .Quit}
+	window_actions := [6]History_Action {.Workflows, .Settings, .Keys, .About, .Close, .Quit}
+
 	for a in window_actions {
 		testing.expectf(t, HISTORY_ACTIONS[a].scope == .Window, "action {} is the window's", int(a))
 	}
+
 	testing.expect_value(t, len(ui.command_window_typing_keys(slice.enumerated_array(&HISTORY_ACTIONS))), 0)
+
 	for mode in History_Mode {
-		for typing in ([2]bool{false, true}) {
+		for typing in ([2]bool { false, true }) {
 			read := history_keys_read(mode, typing)
 			testing.expectf(t, .Keys not_in read, "mode {}, typing {}: the sheet is the window's, not the page's", int(mode), typing)
 		}
 	}
+
 	// (the history's own actions on the settings would act on rows nobody sees)
 	testing.expect(t, .Remove not_in history_keys_read(.Settings, false))
 	testing.expect(t, .Remove in history_keys_read(.History, false))
+
 	// the editor's: read before its guards (a shape's text typed, an export, a dialog)
 	for a in Editor_Action {
 		want := a == .Close || a == .Keys
 		testing.expectf(t, (EDITOR_ACTIONS[a].scope == .Window) == want, "the editor's {}: the window's is {}", int(a), want)
 	}
+
 	testing.expect_value(t, len(ui.command_window_typing_keys(slice.enumerated_array(&EDITOR_ACTIONS))), 0)
 }
 
@@ -54,7 +60,7 @@ the_palette_has_its_sources_in_every_mode :: proc(t: ^testing.T) {
 	settings_enter(app)
 	history_palette_feed(app)
 	prefixes := ui.palette_prefixes(&hw.palette)
-	expected_prefixes := [4]string{"> Commands", "@ Captures", "# Workflows", ": Settings"}
+	expected_prefixes := [4]string {"> Commands", "@ Captures", "# Workflows", ": Settings"}
 	testing.expectf(t, slice.equal(prefixes, expected_prefixes[:]), "the prefixes: {}", strings.join(prefixes, ", ", context.temp_allocator) or_else "")
 	table := hw.palette.commands.table
 	testing.expect_value(t, len(table), len(History_Action) + len(Settings_Action))
@@ -93,5 +99,6 @@ the_add_palette_is_a_chooser :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.add_flow.source.version, v)
 	items := ui.flow_palette_items(&wf.graph, &CATALOG, nil, context.temp_allocator)
 	testing.expect_value(t, len(items), len(CATALOG.nodes))
+
 	for it, k in items { testing.expect_value(t, it.id, CATALOG.nodes[k].name) }
 }

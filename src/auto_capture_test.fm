@@ -34,11 +34,13 @@ posted_wait :: proc(p: ^Posted, n: int, bound: time.Duration) -> bool {
 	sync.mutex_lock(&p.mutex)
 	defer sync.mutex_unlock(&p.mutex)
 	deadline := time.monotonic_advance(time.monotonic_now(), bound)
+
 	for p.verbs.count < n {
 		left := time.monotonic_diff(time.monotonic_now(), deadline)
 		if left <= 0 { return false }
 		sync.cond_wait_with_timeout(&p.cond, &p.mutex, left)
 	}
+
 	return true
 }
 
@@ -59,7 +61,7 @@ posted_destroy :: proc(p: ^Posted) {
 @(test)
 auto_capture_posts_its_capture :: proc(t: ^testing.T) {
 	a: Auto_Capture
-	p := Posted{owner = &a}
+	p := Posted {owner = &a}
 	defer posted_destroy(&p)
 	testing.expect(t, auto_capture_start(&a, .Window, 5 * time.Millisecond, posted_add, &p))
 	testing.expect(t, auto_capture_running(&a))
@@ -68,8 +70,11 @@ auto_capture_posts_its_capture :: proc(t: ^testing.T) {
 	auto_capture_stop(&a)
 	testing.expect(t, !auto_capture_running(&a))
 	sync.mutex_lock(&p.mutex)
+
 	for v, i in collections.to_slice(&p.verbs) { testing.expect(t, v == .Window && p.gens.data[i] == gen) }
+
 	sync.mutex_unlock(&p.mutex)
+
 	for s in AUTO_CAPTURE_SOURCES {
 		c, ok := command_parse(verb_message(auto_capture_verb(s)))
 		testing.expectf(t, ok && TRIGGER_SOURCE[trigger_of_verb(c.verb)] == s, "{}: its command captures it", SOURCE_NAMES[s])
@@ -82,7 +87,7 @@ auto_capture_posts_its_capture :: proc(t: ^testing.T) {
 @(test)
 auto_capture_stops_without_waiting :: proc(t: ^testing.T) {
 	a: Auto_Capture
-	p := Posted{owner = &a}
+	p := Posted {owner = &a}
 	defer posted_destroy(&p)
 	testing.expect(t, auto_capture_start(&a, .Screen, 5 * time.Millisecond, posted_add, &p))
 	old := intrinsics.atomic_load(&a.generation)
@@ -92,9 +97,9 @@ auto_capture_stops_without_waiting :: proc(t: ^testing.T) {
 	testing.expect(t, !auto_capture_current(&a, old), "the stopped run's ticks do not count")
 	n := posted_count(&p)
 	testing.expect(t, !posted_wait(&p, n + 1, 200 * time.Millisecond), "no tick after the stop")
-	posted_add(&p, .Screen, old)   // (a tick of the stopped run, late)
+	posted_add(&p, .Screen, old) // (a tick of the stopped run, late)
 	testing.expect_value(t, posted_count(&p), n)
-	auto_capture_stop(&a)   // (none runs: nothing)
+	auto_capture_stop(&a) // (none runs: nothing)
 
 	testing.expect(t, auto_capture_start(&a, .Screen, 5 * time.Millisecond, posted_add, &p))
 	now := intrinsics.atomic_load(&a.generation)
@@ -115,7 +120,7 @@ auto_capture_stops_without_waiting :: proc(t: ^testing.T) {
 @(private = "file")
 trigger_of_verb :: proc(v: Verb) -> Trigger {
 	#partial switch v {
-	case .Window:      return .Window
+	case .Window: return .Window
 	case .All_Screens: return .All_Screens
 	case .Last_Region: return .Last_Region
 	}

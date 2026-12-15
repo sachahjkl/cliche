@@ -5,7 +5,7 @@
 
 #import "trame:ui"
 
-THEME_CLICHE :: ui.Theme_Def{"cliche",
+THEME_CLICHE :: ui.Theme_Def {"cliche",
 	// dark: surfaces, text (faint to strong), hues (accent, blue, purple, green, yellow, red, teal, pink)
 	{{0x0d0e15ff, 0x12131cff, 0x181a25ff, 0x181a25ff, 0x21243aff, 0x2a2e45ff}, {0x5a5d70ff, 0x8a8ea3ff, 0xe8e9f0ff, 0xffffffff},
 		{0xff8a5bff, 0x8fa2ffff, 0xa99bc4ff, 0x46a758ff, 0xf5a524ff, 0xe5484dff, 0x7cc4cfff, 0xe58fb0ff}},

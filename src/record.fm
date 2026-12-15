@@ -36,63 +36,63 @@ timefmt :: #import "trame:timefmt"
 
 Record_Format :: enum u8 { Mp4, Gif }
 
-RECORD_FORMAT_EXTENSIONS := [Record_Format]string{.Mp4 = ".mp4", .Gif = ".gif"}
+RECORD_FORMAT_EXTENSIONS := [Record_Format]string {.Mp4 = ".mp4", .Gif = ".gif"}
 
 // Why a recording failed.
 Record_Error :: enum u8 {
 	None,
-	Unsupported,   // this desktop cannot stream the source (the portal backend, a window with wlr-screencopy)
+	Unsupported, // this desktop cannot stream the source (the portal backend, a window with wlr-screencopy)
 	Denied,
-	Gone,          // the screen or the window went away
-	Failed,        // the system stopped the capture
-	No_Encoder,    // no H.264 encoder on this system (no GPU encoder, no openh264)
-	Encoder,       // the encoder refused a frame
-	Empty,         // stopped before the first frame
-	Not_Saved,     // the file could not be written
+	Gone, // the screen or the window went away
+	Failed, // the system stopped the capture
+	No_Encoder, // no H.264 encoder on this system (no GPU encoder, no openh264)
+	Encoder, // the encoder refused a frame
+	Empty, // stopped before the first frame
+	Not_Saved, // the file could not be written
 }
 
-RECORD_ERROR_TEXT := [Record_Error]string{
-	.None        = "",
+RECORD_ERROR_TEXT := [Record_Error]string {
+	.None = "",
 	.Unsupported = i18n.later("this desktop offers no way to record this"),
-	.Denied      = i18n.later("the recording was refused"),
-	.Gone        = i18n.later("the screen or the window is gone"),
-	.Failed      = i18n.later("the system stopped the recording"),
-	.No_Encoder  = i18n.later("this system has no H.264 encoder (a GPU's, or openh264)"),
-	.Encoder     = i18n.later("the video encoder failed"),
-	.Empty       = i18n.later("the recording was stopped before it began"),
-	.Not_Saved   = i18n.later("the recording could not be saved"),
+	.Denied = i18n.later("the recording was refused"),
+	.Gone = i18n.later("the screen or the window is gone"),
+	.Failed = i18n.later("the system stopped the recording"),
+	.No_Encoder = i18n.later("this system has no H.264 encoder (a GPU's, or openh264)"),
+	.Encoder = i18n.later("the video encoder failed"),
+	.Empty = i18n.later("the recording was stopped before it began"),
+	.Not_Saved = i18n.later("the recording could not be saved"),
 }
 
 ////////////////////////////////
 // The flow
 
-Record_Idle       :: struct {}
-Record_Choosing   :: struct { format: Record_Format }                  // the overlay shows the frozen desktop
-Record_Ready      :: struct { format: Record_Format }                  // the region chosen: the Record button waits
-Record_Starting   :: struct { format: Record_Format }                  // the recorder opens the stream and the encoder
-Record_Recording  :: struct { format: Record_Format, elapsed_ms: i64 }
-Record_Stopping   :: struct { format: Record_Format }                  // the last frames encoded, the file closed
-Record_Discarding :: struct { format: Record_Format }                  // the recorder stops and deletes its file
-Record_Done       :: struct { format: Record_Format }
-Record_Failed     :: struct { format: Record_Format, error: Record_Error }
+Record_Idle :: struct {}
+Record_Choosing :: struct { format: Record_Format } // the overlay shows the frozen desktop
+Record_Ready :: struct { format: Record_Format } // the region chosen: the Record button waits
+Record_Starting :: struct { format: Record_Format } // the recorder opens the stream and the encoder
+Record_Recording :: struct { format: Record_Format, elapsed_ms: i64 }
+Record_Stopping :: struct { format: Record_Format } // the last frames encoded, the file closed
+Record_Discarding :: struct { format: Record_Format } // the recorder stops and deletes its file
+Record_Done :: struct { format: Record_Format }
+Record_Failed :: struct { format: Record_Format, error: Record_Error }
 
 Record_Flow :: union #no_nil {
 	Record_Idle, Record_Choosing, Record_Ready, Record_Starting, Record_Recording, Record_Stopping, Record_Discarding,
 	Record_Done, Record_Failed,
 }
 
-Record_Trigger   :: struct { format: Record_Format }   // `cliche --record`, `--record-gif`, the tray, a shortcut
-Record_Chosen    :: struct {}                          // the user took a rectangle: Ready
-Record_Format_Set :: struct { format: Record_Format }  // the format chosen on the overlay, while Ready
-Record_Start     :: struct {}                          // the Record button, the tray: the recorder starts
-Record_Cancelled :: struct {}                          // Escape on an overlay, Cancel while Ready
-Record_Started   :: struct {}                          // the recorder has its first frame
-Record_Progress  :: struct { elapsed_ms: i64 }
-Record_Stop      :: struct {}                          // the Stop button, the tray
-Record_Discard   :: struct {}                          // Cancel while recording: nothing is kept
-Record_Finished  :: struct {}                          // the recorder ended: the file written (a stop, the maximum length), or deleted
-Record_Fail      :: struct { error: Record_Error }
-Record_Reset     :: struct {}                          // the outcome was told
+Record_Trigger :: struct { format: Record_Format } // `cliche --record`, `--record-gif`, the tray, a shortcut
+Record_Chosen :: struct {} // the user took a rectangle: Ready
+Record_Format_Set :: struct { format: Record_Format } // the format chosen on the overlay, while Ready
+Record_Start :: struct {} // the Record button, the tray: the recorder starts
+Record_Cancelled :: struct {} // Escape on an overlay, Cancel while Ready
+Record_Started :: struct {} // the recorder has its first frame
+Record_Progress :: struct { elapsed_ms: i64 }
+Record_Stop :: struct {} // the Stop button, the tray
+Record_Discard :: struct {} // Cancel while recording: nothing is kept
+Record_Finished :: struct {} // the recorder ended: the file written (a stop, the maximum length), or deleted
+Record_Fail :: struct { error: Record_Error }
+Record_Reset :: struct {} // the outcome was told
 
 Record_Event :: union {
 	Record_Trigger, Record_Chosen, Record_Format_Set, Record_Start, Record_Cancelled, Record_Started, Record_Progress,
@@ -105,49 +105,49 @@ record_step :: proc(r: Record_Flow, e: Record_Event) -> (next: Record_Flow, ok: 
 	switch s in r {
 	case Record_Idle, Record_Done, Record_Failed:
 		#partial switch v in e {
-		case Record_Trigger: return Record_Choosing{v.format}, true
+		case Record_Trigger: return Record_Choosing {v.format}, true
 		case Record_Reset:
 			if _, idle := r.(Record_Idle); idle { break }
-			return Record_Idle{}, true
+			return Record_Idle {}, true
 		}
 	case Record_Choosing:
 		#partial switch v in e {
-		case Record_Chosen:    return Record_Ready{s.format}, true
-		case Record_Cancelled: return Record_Idle{}, true
-		case Record_Fail:      return Record_Failed{s.format, v.error}, true
+		case Record_Chosen: return Record_Ready {s.format}, true
+		case Record_Cancelled: return Record_Idle {}, true
+		case Record_Fail: return Record_Failed {s.format, v.error}, true
 		}
 	case Record_Ready:
 		#partial switch v in e {
-		case Record_Format_Set:           return Record_Ready{v.format}, true
-		case Record_Start, Record_Trigger: return Record_Starting{s.format}, true
-		case Record_Cancelled:            return Record_Idle{}, true
-		case Record_Fail:                 return Record_Failed{s.format, v.error}, true
+		case Record_Format_Set: return Record_Ready {v.format}, true
+		case Record_Start, Record_Trigger: return Record_Starting {s.format}, true
+		case Record_Cancelled: return Record_Idle {}, true
+		case Record_Fail: return Record_Failed {s.format, v.error}, true
 		}
 	case Record_Starting:
 		#partial switch v in e {
-		case Record_Started:              return Record_Recording{s.format, 0}, true
-		case Record_Trigger, Record_Stop: return Record_Stopping{s.format}, true
-		case Record_Discard:              return Record_Discarding{s.format}, true
-		case Record_Finished:             return Record_Done{s.format}, true
-		case Record_Fail:                 return Record_Failed{s.format, v.error}, true
+		case Record_Started: return Record_Recording {s.format, 0}, true
+		case Record_Trigger, Record_Stop: return Record_Stopping {s.format}, true
+		case Record_Discard: return Record_Discarding {s.format}, true
+		case Record_Finished: return Record_Done {s.format}, true
+		case Record_Fail: return Record_Failed {s.format, v.error}, true
 		}
 	case Record_Recording:
 		#partial switch v in e {
-		case Record_Progress:             return Record_Recording{s.format, max(v.elapsed_ms, s.elapsed_ms)}, true
-		case Record_Trigger, Record_Stop: return Record_Stopping{s.format}, true
-		case Record_Discard:              return Record_Discarding{s.format}, true
-		case Record_Finished:             return Record_Done{s.format}, true
-		case Record_Fail:                 return Record_Failed{s.format, v.error}, true
+		case Record_Progress: return Record_Recording {s.format, max(v.elapsed_ms, s.elapsed_ms)}, true
+		case Record_Trigger, Record_Stop: return Record_Stopping {s.format}, true
+		case Record_Discard: return Record_Discarding {s.format}, true
+		case Record_Finished: return Record_Done {s.format}, true
+		case Record_Fail: return Record_Failed {s.format, v.error}, true
 		}
 	case Record_Stopping:
 		#partial switch v in e {
-		case Record_Finished: return Record_Done{s.format}, true
-		case Record_Fail:     return Record_Failed{s.format, v.error}, true
+		case Record_Finished: return Record_Done {s.format}, true
+		case Record_Fail: return Record_Failed {s.format, v.error}, true
 		}
 	case Record_Discarding:
 		// (whatever the recorder says at its end: nothing was kept, nothing is told)
 		#partial switch _ in e {
-		case Record_Finished, Record_Fail: return Record_Idle{}, true
+		case Record_Finished, Record_Fail: return Record_Idle {}, true
 		}
 	}
 	return r, false
@@ -178,15 +178,15 @@ record_ready :: proc(r: Record_Flow) -> bool {
 // The format of the recording under way (Mp4 at rest).
 record_format :: proc(r: Record_Flow) -> Record_Format {
 	switch s in r {
-	case Record_Idle:       return .Mp4
-	case Record_Choosing:   return s.format
-	case Record_Ready:      return s.format
-	case Record_Starting:   return s.format
-	case Record_Recording:  return s.format
-	case Record_Stopping:   return s.format
+	case Record_Idle: return .Mp4
+	case Record_Choosing: return s.format
+	case Record_Ready: return s.format
+	case Record_Starting: return s.format
+	case Record_Recording: return s.format
+	case Record_Stopping: return s.format
 	case Record_Discarding: return s.format
-	case Record_Done:       return s.format
-	case Record_Failed:     return s.format
+	case Record_Done: return s.format
+	case Record_Failed: return s.format
 	}
 	return .Mp4
 }
@@ -194,11 +194,11 @@ record_format :: proc(r: Record_Flow) -> Record_Format {
 // The recording's error for a trame:capture error.
 record_error_of :: proc(e: capture.Error) -> Record_Error {
 	switch e {
-	case .None:        return .None
+	case .None: return .None
 	case .Unsupported: return .Unsupported
-	case .Denied:      return .Denied
-	case .Gone:        return .Gone
-	case .Failed:      return .Failed
+	case .Denied: return .Denied
+	case .Gone: return .Gone
+	case .Failed: return .Failed
 	}
 	return .Failed
 }
@@ -217,23 +217,29 @@ gif_size :: proc(width, height, max_width: int) -> (w, h: int) {
 // the mean of the source pixels it covers, so that text stays readable, not the nearest one.
 scale_down :: proc(dst: []u8, dw, dh: int, src: []u8, sw, sh, stride: int) #no_bounds_check {
 	if dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 || len(dst) < dw * dh * 4 { return }
-	for y in 0 ..< dh {
+
+	for y in 0..<dh {
 		y0 := y * sh / dh
 		y1 := max((y + 1) * sh / dh, y0 + 1)
-		for x in 0 ..< dw {
+
+		for x in 0..<dw {
 			x0 := x * sw / dw
 			x1 := max((x + 1) * sw / dw, x0 + 1)
 			sum: [4]u32
-			for sy in y0 ..< y1 {
+
+			for sy in y0..<y1 {
 				row := src[sy * stride:]
-				for sx in x0 ..< x1 {
-					p := row[sx * 4:][:4]
-					sum += [4]u32{u32(p[0]), u32(p[1]), u32(p[2]), u32(p[3])}
+
+				for sx in x0..<x1 {
+					p   := row[sx * 4:][:4]
+					sum += [4]u32 {u32(p[0]), u32(p[1]), u32(p[2]), u32(p[3])}
 				}
 			}
+
 			n := u32((y1 - y0) * (x1 - x0))
 			d := dst[(y * dw + x) * 4:][:4]
-			for c in 0 ..< 4 { d[c] = u8((sum[c] + n / 2) / n) }
+
+			for c in 0..<4 { d[c] = u8((sum[c] + n / 2) / n) }
 		}
 	}
 }
@@ -245,7 +251,8 @@ copy_fit :: proc(dst: []u8, dw, dh: int, src: []u8, sw, sh, stride: int) {
 	cw, ch := min(dw, sw), min(dh, sh)
 	if cw < dw || ch < dh { memory.zero_slice(dst[:dw * dh * 4]) }
 	if cw <= 0 { return }
-	for y in 0 ..< ch {
+
+	for y in 0..<ch {
 		copy(dst[y * dw * 4:][:cw * 4], src[y * stride:][:cw * 4])
 	}
 }
@@ -267,8 +274,8 @@ packet_duration :: proc(from, to: i64, fps: int) -> f64 {
 // The file name of a recording: save.name's pattern (the screenshots'), with the format's extension for ".png".
 record_name :: proc(pattern: string, t: Stamp, source: Source, format: Record_Format, allocator: Allocator = context.allocator) -> string {
 	name := name_expand(pattern, t, source, context.temp_allocator)
-	name = strings.trim_suffix(name, ".png")
-	return (strings.concatenate([]string{name, RECORD_FORMAT_EXTENSIONS[format]}, allocator) or_else "")
+	name  = strings.trim_suffix(name, ".png")
+	return (strings.concatenate([]string {name, RECORD_FORMAT_EXTENSIONS[format]}, allocator) or_else "")
 }
 
 // The notification's body at the end of a recording: where it is, its size and its length. (A size in powers of 1000,
@@ -289,14 +296,14 @@ record_notice_body :: proc(path: string, bytes, length_ms: i64, allocator: Alloc
 Record_Job :: struct {
 	format:    Record_Format,
 	source:    capture.Stream_Source,
-	kind:      Source,          // the source's word in the file name (%s)
-	fps:       int,             // MP4: frames a second at the most
+	kind:      Source, // the source's word in the file name (%s)
+	fps:       int, // MP4: frames a second at the most
 	gif_fps:   int,
-	gif_width: int,             // the GIF's largest width (0: the frames' own)
-	cursor:    bool,            // the pointer drawn in, where the desktop can
-	max_ms:    i64,             // the longest recording, in milliseconds (0: until stopped)
-	folder:    string,          // "": the default folder (save_folder_default)
-	pattern:   string,          // save.name
+	gif_width: int, // the GIF's largest width (0: the frames' own)
+	cursor:    bool, // the pointer drawn in, where the desktop can
+	max_ms:    i64, // the longest recording, in milliseconds (0: until stopped)
+	folder:    string, // "": the default folder (save_folder_default)
+	pattern:   string, // save.name
 }
 
 // The recorder has its first frame and its file (the size of the picture written).
@@ -311,11 +318,11 @@ Record_Message :: union { Record_Opened, Record_Tick, Record_Ended }
 
 Recorder :: struct {
 	thread:    ^thread.Thread,
-	job:       Record_Job,                         // the recorder thread's
-	stop:      bool,                               // atomic: asked by the interface's thread
-	cancel:    bool,                               // atomic: with `stop`, the file is deleted, not saved
+	job:       Record_Job, // the recorder thread's
+	stop:      bool, // atomic: asked by the interface's thread
+	cancel:    bool, // atomic: with `stop`, the file is deleted, not saved
 	mutex:     sync.Mutex,
-	messages:  collections.Array(Record_Message),  // guarded by `mutex`
+	messages:  collections.Array(Record_Message), // guarded by `mutex`
 	wake:      proc(user: rawptr),
 	wake_user: rawptr,
 }
@@ -358,7 +365,9 @@ recorder_join :: proc(r: ^Recorder) {
 	thread.destroy(r.thread)
 	r.thread = nil
 	record_job_free(&r.job)
+
 	for &m in collections.to_slice(&r.messages) { record_message_free(&m) }
+
 	collections.destroy(&r.messages)
 	r.messages = {}
 }
@@ -395,7 +404,7 @@ recorder_post :: proc(r: ^Recorder, m: Record_Message) {
 
 @(private = "file")
 recorder_run :: proc(t: ^thread.Thread) {
-	r := (^Recorder)(t.data)
+	r     := (^Recorder)(t.data)
 	ended := record(r)
 	recorder_post(r, ended)
 	memory.free_all(context.temp_allocator)
@@ -405,28 +414,30 @@ recorder_run :: proc(t: ^thread.Thread) {
 // allocator is freed here; the path given back is the caller's.
 @(private = "file")
 record :: proc(r: ^Recorder) -> Record_Ended {
-	job := &r.job
+	job         := &r.job
 	s, open_err := capture.open()
-	if open_err != .None { return {error = record_error_of(open_err)} }
+	if open_err != .None { return { error = record_error_of(open_err) } }
 	defer capture.close(s)
-	fps := job.format == .Gif ? job.gif_fps : job.fps
+	fps := job.format == .Gif ?job.gif_fps: job.fps
 	st, stream_err := capture.stream_open(s, job.source, {fps = fps, cursor = job.cursor})
-	if stream_err != .None { return {error = record_error_of(stream_err)} }
+	if stream_err != .None { return { error = record_error_of(stream_err) } }
 	defer capture.stream_close(st)
 
 	// The first frame gives the size of the file's picture; the clock starts with it.
 	first: capture.Stream_Frame
+
 	for {
 		if intrinsics.atomic_load(&r.cancel) { return {} }
-		if intrinsics.atomic_load(&r.stop) { return {error = .Empty} }
+		if intrinsics.atomic_load(&r.stop) { return { error = .Empty } }
 		f, ok, err := capture.stream_next(st, RECORD_POLL)
-		if err != .None { return {error = record_error_of(err)} }
+		if err != .None { return { error = record_error_of(err) } }
 		if ok { first = f; break }
 	}
+
 	started := time.monotonic_now()
 
 	folder, name, part, named := record_paths(job)
-	if !named { return {error = .Not_Saved} }
+	if !named { return { error = .Not_Saved } }
 	defer memory.free(folder, context.allocator)
 	defer memory.free(name, context.allocator)
 	defer memory.free(part, context.allocator)
@@ -438,15 +449,16 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 		_ = os.remove(part)
 		return {error = failed}
 	}
-	recorder_post(r, Record_Opened{k.width, k.height})
+	recorder_post(r, Record_Opened {k.width, k.height})
 
 	last_tick := started
+
 	for !intrinsics.atomic_load(&r.stop) {
 		elapsed := time.monotonic_since(started)
 		if job.max_ms > 0 && i64(elapsed) >= job.max_ms * i64(time.Millisecond) { break }
 		if time.monotonic_since(last_tick) >= RECORD_TICK {
 			last_tick = time.monotonic_now()
-			recorder_post(r, Record_Tick{i64(elapsed / time.Millisecond), k.bytes})
+			recorder_post(r, Record_Tick {i64(elapsed / time.Millisecond), k.bytes})
 		}
 		f, ok, err := capture.stream_next(st, RECORD_POLL)
 		// (the source went away, a window closed: what was recorded is kept, as after a stop)
@@ -459,6 +471,7 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 		}
 		memory.free_all(context.temp_allocator)
 	}
+
 	if intrinsics.atomic_load(&r.cancel) {
 		sink_free(&k)
 		_ = os.remove(part)
@@ -482,13 +495,13 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 // Prepares the folder, the target file name, and a uniquely reserved ".part" file (all owned).
 @(private = "file")
 record_paths :: proc(job: ^Record_Job) -> (folder, name, part: string, ok: bool) {
-	folder = job.folder != "" ? path_native(job.folder, context.allocator) : save_folder_default(context.allocator)
+	folder = job.folder != "" ?path_native(job.folder, context.allocator): save_folder_default(context.allocator)
 	if os.make_directory_all(folder) != .None && !folder_exists(folder) {
 		memory.free(folder, context.allocator)
 		return "", "", "", false
 	}
-	name = record_name(job.pattern, stamp_now(), job.kind, job.format, context.allocator)
-	part_name := strings.concatenate([]string{name, ".part"}, context.temp_allocator) or_else ""
+	name       = record_name(job.pattern, stamp_now(), job.kind, job.format, context.allocator)
+	part_name := strings.concatenate([]string {name, ".part"}, context.temp_allocator) or_else ""
 	f, created, made := fsx.create_unique(folder, part_name)
 	if !made {
 		memory.free(folder, context.allocator)
@@ -516,29 +529,29 @@ record_rename :: proc(part, folder, name: string) -> string {
 @(private = "file")
 Record_Sink :: struct {
 	format:        Record_Format,
-	source_size:   [2]int,         // the first frame's: a later frame of another size is fitted to it
-	width, height: int,            // the file's picture
-	fps:           int,
-	fit:           collections.Array(u8),
-	bytes:         i64,            // encoded so far
+	source_size:   [2]int, // the first frame's: a later frame of another size is fitted to it
+	width, height: int, // the file's picture
+	fps:   int,
+	fit:   collections.Array(u8),
+	bytes: i64, // encoded so far
 
 	// MP4
-	encoder:       ^h264.Encoder,
-	muxer:         ^mux.Muxer,
-	track:         mux.Track,
-	held:          collections.Array(u8),    // the last packet: its duration is known when the next one comes
-	held_at:       i64,
-	held_key:      bool,
-	has_held:      bool,
+	encoder:  ^h264.Encoder,
+	muxer:    ^mux.Muxer,
+	track:    mux.Track,
+	held:     collections.Array(u8), // the last packet: its duration is known when the next one comes
+	held_at:  i64,
+	held_key: bool,
+	has_held: bool,
 
 	// GIF
-	gif:           gif.Encoder,
-	gif_open:      bool,
-	file:          os.File,
-	pending:       collections.Array(u8),    // the last frame at the GIF's size: its delay is known when the next one comes
-	pending_at:    i64,
-	has_pending:   bool,
-	scaled:        collections.Array(u8),
+	gif:         gif.Encoder,
+	gif_open:    bool,
+	file:        os.File,
+	pending:     collections.Array(u8), // the last frame at the GIF's size: its delay is known when the next one comes
+	pending_at:  i64,
+	has_pending: bool,
+	scaled:      collections.Array(u8),
 }
 
 @(private = "file")
@@ -547,10 +560,10 @@ sink_open :: proc(k: ^Record_Sink, job: ^Record_Job, width, height, fps: int, pa
 	switch job.format {
 	case .Mp4:
 		encoder, err := h264.open(width, height, fps)
-		if err != .None { return err == .Unavailable ? .No_Encoder : .Encoder }
-		k.encoder = encoder
+		if err != .None { return err == .Unavailable ? .No_Encoder: .Encoder }
+		k.encoder         = encoder
 		k.width, k.height = encoder.width, encoder.height
-		muxer, mux_err := mux.mp4_open_file(path, {fast_start = .Fragmented})
+		muxer, mux_err   := mux.mp4_open_file(path, {fast_start = .Fragmented})
 		if mux_err != .None { return .Not_Saved }
 		k.muxer = muxer
 		track, track_err := mux.add_video_track(muxer, {codec = .AVC, width = encoder.width, height = encoder.height, frame_rate = f64(fps)})
@@ -558,7 +571,7 @@ sink_open :: proc(k: ^Record_Sink, job: ^Record_Job, width, height, fps: int, pa
 		k.track = track
 	case .Gif:
 		k.width, k.height = gif_size(width, height, job.gif_width)
-		file, file_err := os.create(path)
+		file, file_err   := os.create(path)
 		if file_err != .None { return .Not_Saved }
 		k.file = file
 		// (streamed to the file: a long recording is never held whole in memory)
@@ -572,15 +585,15 @@ sink_open :: proc(k: ^Record_Sink, job: ^Record_Job, width, height, fps: int, pa
 
 @(private = "file")
 sink_gif_write :: proc(user: rawptr, data: []u8) -> bool {
-	k := (^Record_Sink)(user)
-	n, err := os.write(k.file, data)
+	k       := (^Record_Sink)(user)
+	n, err  := os.write(k.file, data)
 	k.bytes += i64(max(n, 0))
 	return err == .None && n == len(data)
 }
 
 @(private = "file")
 sink_frame :: proc(k: ^Record_Sink, f: capture.Stream_Frame) -> Record_Error {
-	sw, sh := k.source_size.x, k.source_size.y
+	sw, sh         := k.source_size.x, k.source_size.y
 	pixels, stride := f.pixels, int(f.stride)
 	if int(f.width) != sw || int(f.height) != sh {
 		_ = collections.resize(&k.fit, sw * sh * 4)
@@ -599,7 +612,7 @@ sink_frame :: proc(k: ^Record_Sink, f: capture.Stream_Frame) -> Record_Error {
 			scale_down(collections.to_slice(&k.scaled), k.width, k.height, pixels, sw, sh, stride)
 		}
 		if k.has_pending && !gif.add_frame(&k.gif, collections.to_slice(&k.pending), 0, gif_delay_cs(k.pending_at, f.timestamp)) { return .Not_Saved }
-		k.pending, k.scaled = k.scaled, k.pending
+		k.pending, k.scaled         = k.scaled, k.pending
 		k.pending_at, k.has_pending = f.timestamp, true
 	}
 	return .None
@@ -620,6 +633,7 @@ sink_packets :: proc(k: ^Record_Sink, packets: []h264.Packet) -> Record_Error {
 		k.held_at, k.held_key, k.has_held = at, p.keyframe, true
 		k.bytes += i64(len(p.data))
 	}
+
 	return .None
 }
 
@@ -639,12 +653,12 @@ sink_close :: proc(k: ^Record_Sink, end: i64) -> (err: Record_Error) {
 			}
 		}
 		_, finalize_err := mux.finalize(k.muxer)
-		k.muxer = nil   // (finalize freed it)
+		k.muxer = nil // (finalize freed it)
 		if finalize_err != .None { return .Not_Saved }
 	case .Gif:
 		if k.has_pending && !gif.add_frame(&k.gif, collections.to_slice(&k.pending), 0, gif_delay_cs(k.pending_at, end)) { return .Not_Saved }
-		_, ended := gif.end(&k.gif)
-		k.gif_open = false   // (end freed it)
+		_, ended  := gif.end(&k.gif)
+		k.gif_open = false // (end freed it)
 		if os.close(k.file) != .None { ended = false }
 		k.file = {}
 		if !ended { return .Not_Saved }
@@ -662,7 +676,7 @@ sink_free :: proc(k: ^Record_Sink) {
 	collections.destroy(&k.held)
 	collections.destroy(&k.pending)
 	collections.destroy(&k.scaled)
-	bytes := k.bytes   // (what record reports when the file cannot be read back)
-	k^ = {}
+	bytes  := k.bytes // (what record reports when the file cannot be read back)
+	k^      = {}
 	k.bytes = bytes
 }

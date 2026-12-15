@@ -39,6 +39,7 @@ window_title_bar :: proc(h: ^host.Host, title: string, em: f32) {
 app_title_follow :: proc(app: ^App) {
 	integrated := !app.settings.system_title
 	if app.history_window.opened { window_title_set(app.history_window.host.win, integrated) }
+
 	for ed in collections.to_slice(&app.editors) { window_title_set(ed.host.win, integrated) }
 }
 

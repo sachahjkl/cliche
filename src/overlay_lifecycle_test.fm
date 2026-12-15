@@ -14,7 +14,7 @@ prefs_page :: #import "trame:prefs_page"
 
 @(test)
 host_surface_state_machine_bumps_shown_again_on_windows_reopen :: proc(t: ^testing.T) {
-	state := Host_Surface_State.Ready
+	state       := Host_Surface_State.Ready
 	shown_again := u32(0)
 
 	// First show of a freshly opened window does not spuriously bump shown_again.
@@ -57,9 +57,9 @@ host_surface_state_machine_bumps_shown_again_on_windows_reopen :: proc(t: ^testi
 
 @(test)
 record_overlay_input_rects_keeps_frame_visible_and_interior_open :: proc(t: ^testing.T) {
-	area := Rect{100, 50, 1920, 1080}
-	region := Rect{300, 250, 400, 300} // window-relative: x=200, y=200, w=400, h=300
-	bar := [4]int{250, 510, 300, 40}
+	area   := Rect {100, 50, 1920, 1080}
+	region := Rect {300, 250, 400, 300} // window-relative: x=200, y=200, w=400, h=300
+	bar    := [4]int {250, 510, 300, 40}
 
 	// Non-Windows: input region holds only the control bar.
 	linux_rects, linux_n := record_overlay_input_rects(bar, region, area, RECORD_FRAME_PX, include_frame = false)
@@ -70,10 +70,10 @@ record_overlay_input_rects_keeps_frame_visible_and_interior_open :: proc(t: ^tes
 	win_rects, win_n := record_overlay_input_rects(bar, region, area, RECORD_FRAME_PX, include_frame = true)
 	testing.expect_value(t, win_n, 5)
 	testing.expect_value(t, win_rects[0], bar)
-	testing.expect_value(t, win_rects[1], [4]int{198, 198, 404, 2}) // top strip
-	testing.expect_value(t, win_rects[2], [4]int{198, 500, 404, 2}) // bottom strip
-	testing.expect_value(t, win_rects[3], [4]int{198, 200, 2, 300}) // left strip
-	testing.expect_value(t, win_rects[4], [4]int{600, 200, 2, 300}) // right strip
+	testing.expect_value(t, win_rects[1], [4]int {198, 198, 404, 2}) // top strip
+	testing.expect_value(t, win_rects[2], [4]int {198, 500, 404, 2}) // bottom strip
+	testing.expect_value(t, win_rects[3], [4]int {198, 200, 2, 300}) // left strip
+	testing.expect_value(t, win_rects[4], [4]int {600, 200, 2, 300}) // right strip
 
 	// None of the four border strips overlap the recorded region interior (200..600, 200..500).
 	for r in win_rects[1:win_n] {
@@ -86,15 +86,15 @@ record_overlay_input_rects_keeps_frame_visible_and_interior_open :: proc(t: ^tes
 	edge_rects, edge_n := record_overlay_input_rects(bar, {100, 50, 400, 300}, area, RECORD_FRAME_PX, include_frame = true)
 	testing.expect_value(t, edge_n, 3)
 	testing.expect_value(t, edge_rects[0], bar)
-	testing.expect_value(t, edge_rects[1], [4]int{0, 300, 402, 2}) // bottom strip
-	testing.expect_value(t, edge_rects[2], [4]int{400, 0, 2, 300}) // right strip
+	testing.expect_value(t, edge_rects[1], [4]int {0, 300, 402, 2}) // bottom strip
+	testing.expect_value(t, edge_rects[2], [4]int {400, 0, 2, 300}) // right strip
 }
 
 @(test)
 overlay_show_rejects_empty_frame_before_opening_windows :: proc(t: ^testing.T) {
 	app := (memory.new(App, context.allocator) or_else nil)
 	defer memory.free(app, context.allocator)
-	app.has_desktop = true
+	app.has_desktop     = true
 	app.desktop.outputs = (memory.make_slice(capture.Output, 1, context.allocator) or_else nil)
 	defer memory.free(app.desktop.outputs, context.allocator)
 	app.desktop.outputs[0] = {id = 1, rect = {0, 0, 1280, 720}, scale = 1}
@@ -110,11 +110,11 @@ overlay_draw_renders_selection_with_and_without_texture :: proc(t: ^testing.T) {
 	defer memory.free(app, context.allocator)
 	app.prefs = config.prefs_make()
 	prefs_register(&app.prefs)
-	app.settings = prefs_read(&app.prefs)
+	app.settings     = prefs_read(&app.prefs)
 	app.settings.dim = 0.5
 	app.settings.magnifier = false
-	app.flow = Flow_Idle{}
-	app.record = Record_Idle{}
+	app.flow   = Flow_Idle {}
+	app.record = Record_Idle {}
 	app_keymap_start(app)
 	prefs_page.themes_file_init(&app.themes_file, "", themes())
 	licence_init(app, memory = true)
@@ -136,7 +136,7 @@ overlay_draw_renders_selection_with_and_without_texture :: proc(t: ^testing.T) {
 	w := (memory.new(Overlay_Window, context.allocator) or_else nil)
 	defer memory.free(w, context.allocator)
 	w.out = {0, 0, 64, 64}
-	if !testing.expect(t, host.host_open(&w.host, &app.shared, {title = "overlay test", size = {64, 64}, headless = true}, overlay_build, app), "headless overlay host opens") {
+	if !testing.expect(t, host.host_open(&w.host, &app.shared, { title = "overlay test", size = { 64, 64 }, headless = true }, overlay_build, app), "headless overlay host opens") {
 		return
 	}
 	defer host.host_close(&w.host)
@@ -144,22 +144,25 @@ overlay_draw_renders_selection_with_and_without_texture :: proc(t: ^testing.T) {
 
 	// Build a solid bright desktop frame and select the center square (16..48, 16..48).
 	pixels := (memory.make_slice(u8, 64 * 64 * 4, context.allocator) or_else nil)
+
 	for i := 0; i < len(pixels); i += 4 {
 		pixels[i + 0], pixels[i + 1], pixels[i + 2], pixels[i + 3] = 200, 160, 120, 255
 	}
-	app.desktop.frame = {width = 64, height = 64, stride = 64 * 4, scale = 1, pixels = pixels, order = .RGBA, allocator = context.allocator}
-	app.has_desktop = true
-	app.overlay.mode = .Region
+
+	app.desktop.frame      = {width = 64, height = 64, stride = 64 * 4, scale = 1, pixels = pixels, order = .RGBA, allocator = context.allocator}
+	app.has_desktop        = true
+	app.overlay.mode       = .Region
 	app.overlay.sel.bounds = w.out
 	selection_set(&app.overlay.sel, {16, 16, 32, 32})
 
-	for _ in 0 ..< 2 { w.host.settle = 1; host.host_frame(&w.host) }
+	for _ in 0..<2 { w.host.settle = 1; host.host_frame(&w.host) }
+
 	px := render.read_pixels(&app.shared.r, context.temp_allocator)
 	if !testing.expect(t, len(px) == 64 * 64 * 4, "rendered overlay pixel buffer matches size") { return }
 
 	// Selected interior (32, 32) stays brighter than dimmed exterior (4, 4), and outline pixel (16, 32) is bright white.
-	ext_i := (4 * 64 + 4) * 4
-	int_i := (32 * 64 + 32) * 4
+	ext_i  := (4 * 64 + 4) * 4
+	int_i  := (32 * 64 + 32) * 4
 	edge_i := (32 * 64 + 16) * 4
 	testing.expect(t, px[int_i] > px[ext_i] + 20, "selection interior is brighter than dimmed background")
 	testing.expect(t, px[edge_i] > 200 && px[edge_i + 1] > 200 && px[edge_i + 2] > 200, "selection outline draws white")
@@ -168,7 +171,9 @@ overlay_draw_renders_selection_with_and_without_texture :: proc(t: ^testing.T) {
 	overlay_texture_drop(app)
 	desktop_free(&app.desktop)
 	app.has_desktop = false
-	for _ in 0 ..< 2 { w.host.settle = 1; host.host_frame(&w.host) }
+
+	for _ in 0..<2 { w.host.settle = 1; host.host_frame(&w.host) }
+
 	fallback := render.read_pixels(&app.shared.r, context.temp_allocator)
 	if !testing.expect(t, len(fallback) == 64 * 64 * 4, "fallback overlay renders frame") { return }
 	testing.expect(t, fallback[edge_i] > 180 && fallback[edge_i + 3] > 180, "selection outline still renders without desktop texture")

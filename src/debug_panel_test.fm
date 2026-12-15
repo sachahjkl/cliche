@@ -20,10 +20,12 @@ the_debug_panel_shows_the_state_and_sets_a_setting :: proc(t: ^testing.T) {
 	sb := strings.builder_make(0, context.temp_allocator)
 	debug.list(&state, &sb)
 	listed := strings.to_string(&sb)
-	paths := [5]string{"Cliche/Capture/flow", "Cliche/Overlay/mode", "Cliche/Recording/state", "Cliche/Region/magnifier", "Cliche/Region"}
+	paths  := [5]string {"Cliche/Capture/flow", "Cliche/Overlay/mode", "Cliche/Recording/state", "Cliche/Region/magnifier", "Cliche/Region"}
+
 	for path in paths {
 		testing.expectf(t, strings.contains(listed, path), "{} is not listed", path)
 	}
+
 	testing.expect_value(t, debug.set(&state, "Cliche/Region/magnifier", "false"), "")
 	testing.expect(t, !app.settings.magnifier)
 }

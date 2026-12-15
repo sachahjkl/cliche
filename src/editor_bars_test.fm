@@ -14,25 +14,27 @@ editor_save_menu_keeps_direct_save :: proc(t: ^testing.T) {
 	edit_model_init(&ed.model, {800, 600}, 1, nil, nil)
 	defer edit_model_destroy(&ed.model)
 	ed.has_picture = true
-	s := session.start(t, {size = {1180, 360}, no_renderer = true, user = ed, build = proc(s: ^session.Session) {
-		editor_actions_bar((^Editor)(s.user), ui.font_size())
-	}})
-	for width in ([4]int{1180, 560, 520, 420}) {
+	s := session.start(t, { size = { 1180, 360 }, no_renderer = true, user = ed, build = proc(s: ^session.Session) {
+				editor_actions_bar((^Editor)(s.user), ui.font_size())
+			}})
+
+	for width in ([4]int { 1180, 560, 520, 420 }) {
 		session.resize(s, {width, 360})
 		session.frames(s, 4)
-		save := session.get(s, "split_primary").rect
-		arrow := session.get(s, "split_arrow").rect
+		save   := session.get(s, "split_primary").rect
+		arrow  := session.get(s, "split_arrow").rect
 		cancel := session.get(s, "cancel").rect
-		done := session.get(s, "done").rect
+		done   := session.get(s, "done").rect
 		testing.expect(t, save.min.x >= 0 && save.max.x == arrow.min.x && save.min.y == arrow.min.y)
 		testing.expect(t, arrow.max.y <= cancel.min.y || arrow.max.x <= cancel.min.x)
 		testing.expect(t, cancel.min.y == done.min.y && done.max.x <= f32(width))
 	}
+
 	session.click(s, "split_arrow")
 	testing.expect(t, session.find_text(s, i18n.tr(EDITOR_ACTIONS[.Save_As].label)) != nil && !ed.exporting)
 	session.key(s, .Escape)
 	testing.expect(t, !ed.exporting && !ed.close_due)
-	ed.save_as = Editor_Save_As_Asking{serial = 1}
+	ed.save_as = Editor_Save_As_Asking {serial = 1}
 	session.click(s, "split_arrow")
 	item := session.find_text(s, i18n.tr(EDITOR_ACTIONS[.Save_As].label))
 	testing.expect(t, item != nil && .Disabled in item.flags)
@@ -47,20 +49,22 @@ editor_wraps_picture_commands_together :: proc(t: ^testing.T) {
 	defer memory.free(ed, context.allocator)
 	edit_model_init(&ed.model, {800, 600}, 1, nil, nil)
 	defer edit_model_destroy(&ed.model)
-	s := session.start(t, {size = {1180, 640}, no_renderer = true, user = ed, build = proc(s: ^session.Session) {
-		editor_tools_bar((^Editor)(s.user), ui.font_size())
-	}})
+	s := session.start(t, { size = { 1180, 640 }, no_renderer = true, user = ed, build = proc(s: ^session.Session) {
+				editor_tools_bar((^Editor)(s.user), ui.font_size())
+			}})
 	TOOL_COUNT :: int(Edit_Tool.Cut_Out) + 1
-	for width in ([6]int{1180, 640, 600, 560, 520, 420}) {
+
+	for width in ([6]int { 1180, 640, 600, 560, 520, 420 }) {
 		session.resize(s, {width, 640})
 		session.frames(s, 4)
-		insert := session.get(s, "insert")
+		insert  := session.get(s, "insert")
 		picture := session.get(s, "picture")
 		testing.expect(t, insert.a11y != nil && insert.a11y.name == i18n.tr("Insert a picture, a pointer, an emoji"))
 		testing.expect(t, picture.a11y != nil && picture.a11y.name == i18n.tr("Turn, mirror, resize or trim the picture"))
 		previous: ^ui.Box
-		for i in 0 ..< TOOL_COUNT + 2 {
-			name := i == TOOL_COUNT ? "insert" : i == TOOL_COUNT + 1 ? "picture" : fmt.temp("tool{}", i)
+
+		for i in 0..<TOOL_COUNT + 2 {
+			name := i == TOOL_COUNT ?"insert": i == TOOL_COUNT + 1 ?"picture": fmt.temp("tool{}", i)
 			if width == 560 {
 				session.key(s, .Tab)
 				testing.expectf(t, session.focused_name(s) == name, "Tab expected {}, got {}", name, session.focused_name(s))
@@ -83,6 +87,7 @@ editor_wraps_picture_commands_together :: proc(t: ^testing.T) {
 			}
 			previous = b
 		}
+
 		swatch := session.get(s, "swatch0").rect
 		testing.expectf(t, swatch.min.y >= picture.rect.max.y || swatch.min.x >= picture.rect.max.x,
 			"{}: the colours must not overlap Picture", width)

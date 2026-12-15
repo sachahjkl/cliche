@@ -25,7 +25,7 @@ i18n :: #import "trame:i18n"
 // as ShareX does; the others are read, and refused at upload.
 Uploader_Body :: enum u8 { None, Multipart_Form_Data, Form_Url_Encoded, Json, Xml, Binary }
 
-UPLOADER_BODY_NAMES := [Uploader_Body]string{
+UPLOADER_BODY_NAMES := [Uploader_Body]string {
 	.None = "None", .Multipart_Form_Data = "MultipartFormData", .Form_Url_Encoded = "FormURLEncoded",
 	.Json = "JSON", .Xml = "XML", .Binary = "Binary",
 }
@@ -34,34 +34,34 @@ UPLOADER_BODY_NAMES := [Uploader_Body]string{
 Destination :: enum u8 { Image_Uploader, Text_Uploader, File_Uploader, Url_Shortener, Url_Sharing_Service }
 Destinations :: bit_set[Destination; u8]
 
-DESTINATION_NAMES := [Destination]string{
+DESTINATION_NAMES := [Destination]string {
 	.Image_Uploader = "ImageUploader", .Text_Uploader = "TextUploader", .File_Uploader = "FileUploader",
 	.Url_Shortener = "URLShortener", .Url_Sharing_Service = "URLSharingService",
 }
 
 // ShareX's HttpMethod, in its order (a file may give the number).
-UPLOADER_METHODS := [5]string{"GET", "POST", "PUT", "PATCH", "DELETE"}
+UPLOADER_METHODS := [5]string {"GET", "POST", "PUT", "PATCH", "DELETE"}
 
 // One uploader, as its .sxcu file says. Its strings and lists are the allocator's of uploader_parse: uploader_destroy.
 // Parameters, Headers and Arguments are JSON objects, whose order std:encoding/json does not keep: they are sorted by
 // name, so a request is the same at every upload.
 Uploader :: struct {
-	file:           string,         // the .sxcu file it was read from ("": built in)
-	version:        string,         // the ShareX version that wrote it
-	name:           string,         // its Name, else the host of its RequestURL
-	destinations:   Destinations,
-	method:         string,         // GET, POST, PUT, PATCH or DELETE
-	request_url:    string,
-	parameters:     []http.Param,   // added to the URL's query
-	headers:        []http.Header,
-	body:           Uploader_Body,
-	arguments:      []http.Param,   // the text fields of a form
-	file_form_name: string,         // the form field of the file
-	data:           string,         // a JSON or XML body
-	url:            string,         // the URL of the upload, read from the answer ("": the answer itself)
-	thumbnail_url:  string,
-	deletion_url:   string,
-	error_message:  string,         // the host's reason, read from an answer that is not 2xx
+	file:         string, // the .sxcu file it was read from ("": built in)
+	version:      string, // the ShareX version that wrote it
+	name:         string, // its Name, else the host of its RequestURL
+	destinations: Destinations,
+	method:       string, // GET, POST, PUT, PATCH or DELETE
+	request_url:  string,
+	parameters:   []http.Param, // added to the URL's query
+	headers:      []http.Header,
+	body:         Uploader_Body,
+	arguments:    []http.Param, // the text fields of a form
+	file_form_name: string, // the form field of the file
+	data: string, // a JSON or XML body
+	url:  string, // the URL of the upload, read from the answer ("": the answer itself)
+	thumbnail_url: string,
+	deletion_url:  string,
+	error_message: string, // the host's reason, read from an answer that is not 2xx
 }
 
 uploader_destroy :: proc(u: ^Uploader, allocator: Allocator = context.allocator) {
@@ -70,20 +70,26 @@ uploader_destroy :: proc(u: ^Uploader, allocator: Allocator = context.allocator)
 	memory.free(u.name, allocator)
 	memory.free(u.method, allocator)
 	memory.free(u.request_url, allocator)
+
 	for p in u.parameters {
 		memory.free(p.name, allocator)
 		memory.free(p.value, allocator)
 	}
+
 	memory.free(u.parameters, allocator)
+
 	for h in u.headers {
 		memory.free(h.name, allocator)
 		memory.free(h.value, allocator)
 	}
+
 	memory.free(u.headers, allocator)
+
 	for p in u.arguments {
 		memory.free(p.name, allocator)
 		memory.free(p.value, allocator)
 	}
+
 	memory.free(u.arguments, allocator)
 	memory.free(u.file_form_name, allocator)
 	memory.free(u.data, allocator)
@@ -96,6 +102,7 @@ uploader_destroy :: proc(u: ^Uploader, allocator: Allocator = context.allocator)
 
 uploaders_destroy :: proc(list: []Uploader, allocator: Allocator = context.allocator) {
 	for &u in list { uploader_destroy(&u, allocator) }
+
 	memory.free(list, allocator)
 }
 
@@ -123,7 +130,7 @@ BUILTIN_UPLOADER :: `{
 // (.sxcu) in the uploaders' folder is offered beside them.
 BUILTIN_SHORTENER_NAME :: "is.gd"
 
-BUILTIN_SHORTENERS :: [2]string{`{
+BUILTIN_SHORTENERS :: [2]string {`{
   "Version": "17.0.0",
   "Name": "is.gd",
   "DestinationType": "URLShortener",
@@ -154,9 +161,9 @@ Uploader_Use :: enum u8 { Upload, Shorten, Share }
 // Whether `u` serves `use`. A file that says no destination is a picture's host.
 uploader_fits :: proc(u: Uploader, use: Uploader_Use) -> bool {
 	switch use {
-	case .Upload:  return u.destinations & {.Image_Uploader, .Text_Uploader, .File_Uploader} != {} || u.destinations == {}
+	case .Upload: return u.destinations & {.Image_Uploader, .Text_Uploader, .File_Uploader} != {} || u.destinations == {}
 	case .Shorten: return .Url_Shortener in u.destinations
-	case .Share:   return .Url_Sharing_Service in u.destinations
+	case .Share: return .Url_Sharing_Service in u.destinations
 	}
 	return false
 }
@@ -164,21 +171,23 @@ uploader_fits :: proc(u: Uploader, use: Uploader_Use) -> bool {
 // The names of the uploaders that serve `use`, in the list's order (allocator).
 uploaders_names :: proc(list: []Uploader, use: Uploader_Use, allocator: Allocator = context.allocator) -> []string {
 	out := collections.array_make(string, len(list), allocator)
+
 	for u in list {
 		if uploader_fits(u, use) { collections.append(&out, (strings.clone(u.name, allocator) or_else "")) }
 	}
+
 	collections.shrink(&out)
 	return collections.to_slice(&out)
 }
 
 // The answer's body kept at most, and the time an upload may take.
 UPLOAD_ANSWER_MAX :: 1 << 20
-UPLOAD_TIMEOUT    :: 2 * time.Minute
+UPLOAD_TIMEOUT :: 2 * time.Minute
 
 // The oldest ShareX versions: before 12.4 the format differs (ShareX refuses those files too); up to 13.7.1 the syntax
 // was $name$, rewritten as {name}.
 @(private = "file") UNSUPPORTED_UP_TO :: "12.3.1"
-@(private = "file") OLD_SYNTAX_UP_TO  :: "13.7.1"
+@(private = "file") OLD_SYNTAX_UP_TO :: "13.7.1"
 
 // An uploader from the text of a .sxcu file. file: where it was read ("": built in). problem: why it cannot be used, in
 // the temp allocator ("": none).
@@ -188,7 +197,7 @@ uploader_parse :: proc(text: []u8, file: string, allocator: Allocator = context.
 	root, is_object := value.(json.Object)
 	if !is_object { return {}, i18n.tr("the file is not a JSON object") }
 
-	t: Uploader   // (temp allocator until it is whole; cloned at the end)
+	t: Uploader // (temp allocator until it is whole; cloned at the end)
 	t.version = json_text(&root, "Version")
 	if t.version == "" || version_compare(t.version, UNSUPPORTED_UP_TO) <= 0 {
 		return {}, i18n.tr("the file is for a ShareX older than 12.4: export it again from a recent ShareX")
@@ -214,9 +223,11 @@ uploader_parse :: proc(text: []u8, file: string, allocator: Allocator = context.
 		#partial switch b in bv {
 		case json.String:
 			found := false
+
 			for name, kind in UPLOADER_BODY_NAMES {
 				if ascii.equal_fold(name, string(b)) { t.body, found = kind, true }
 			}
+
 			if !found { return {}, fmt.temp(i18n.tr("the Body {:q} is not one of ShareX's"), string(b)) }
 		case json.Integer:
 			if b < 0 || int(b) > int(max(Uploader_Body)) { return {}, i18n.tr("the Body is not one of ShareX's") }
@@ -228,26 +239,29 @@ uploader_parse :: proc(text: []u8, file: string, allocator: Allocator = context.
 		#partial switch d in dv {
 		case json.String:
 			parts, _ := strings.split(string(d), ",", context.temp_allocator)
+
 			for part in parts {
 				for name, kind in DESTINATION_NAMES {
-					if ascii.equal_fold(name, strings.trim_space(part)) { t.destinations += {kind} }
+					if ascii.equal_fold(name, strings.trim_space(part)) { t.destinations += { kind } }
 				}
 			}
 		case json.Integer:
-			for kind in Destination { if d & (1 << uint(kind)) != 0 { t.destinations += {kind} } }
+			for kind in Destination { if d & (1 << uint(kind)) != 0 { t.destinations += { kind } } }
 		}
 	}
 
-	t.parameters = json_pairs(&root, "Parameters")
+	t.parameters  = json_pairs(&root, "Parameters")
 	header_pairs := json_pairs(&root, "Headers")
-	t.headers = (memory.make_slice(http.Header, len(header_pairs), context.temp_allocator) or_else nil)
-	for p, i in header_pairs { t.headers[i] = {p.name, p.value} }
-	t.arguments = json_pairs(&root, "Arguments")
+	t.headers     = (memory.make_slice(http.Header, len(header_pairs), context.temp_allocator) or_else nil)
+
+	for p, i in header_pairs { t.headers[i] = { p.name, p.value } }
+
+	t.arguments      = json_pairs(&root, "Arguments")
 	t.file_form_name = json_text(&root, "FileFormName")
 	t.data = json_text(&root, "Data")
-	t.url = json_text(&root, "URL")
+	t.url  = json_text(&root, "URL")
 	t.thumbnail_url = json_text(&root, "ThumbnailURL")
-	t.deletion_url = json_text(&root, "DeletionURL")
+	t.deletion_url  = json_text(&root, "DeletionURL")
 	t.error_message = json_text(&root, "ErrorMessage")
 
 	if version_compare(t.version, OLD_SYNTAX_UP_TO) <= 0 { uploader_migrate(&t) }
@@ -260,10 +274,10 @@ uploader_parse :: proc(text: []u8, file: string, allocator: Allocator = context.
 @(private = "file")
 json_value_text :: proc(val: json.Value) -> string {
 	switch v in val {
-	case json.String:  return string(v)
+	case json.String: return string(v)
 	case json.Integer: return fmt.temp("{}", v)
-	case json.Float:   return fmt.temp("{}", v)
-	case json.Boolean: return v ? "true" : "false"
+	case json.Float: return fmt.temp("{}", v)
+	case json.Boolean: return v ?"true": "false"
 	case json.Null, json.Array, json.Object:
 	}
 	return ""
@@ -285,35 +299,43 @@ json_pairs :: proc(obj: ^json.Object, key: string) -> []http.Param {
 	inner, ok := val.(json.Object)
 	if !ok { return nil }
 	out := (memory.make_slice(http.Param, json.object_len(&inner), context.temp_allocator) or_else nil)
-	i := 0
+	i   := 0
+
 	for entry in json.object_entries(&inner) {
 		if entry.state != .Occupied { continue }
 		out[i] = {entry.key, json_value_text(entry.value)}
-		i += 1
+		i     += 1
 	}
+
 	slice.sort_by(out, proc(a, b: http.Param) -> bool { return a.name < b.name })
 	return out
 }
 
 @(private = "file")
 uploader_clone :: proc(t: Uploader, allocator: Allocator = context.allocator) -> (u: Uploader) {
-	u = t
-	u.file = (strings.clone(t.file, allocator) or_else "")
+	u         = t
+	u.file    = (strings.clone(t.file, allocator) or_else "")
 	u.version = (strings.clone(t.version, allocator) or_else "")
-	u.name = (strings.clone(t.name, allocator) or_else "")
-	u.method = (strings.clone(t.method, allocator) or_else "")
+	u.name    = (strings.clone(t.name, allocator) or_else "")
+	u.method  = (strings.clone(t.method, allocator) or_else "")
 	u.request_url = (strings.clone(t.request_url, allocator) or_else "")
-	u.parameters = (memory.make_slice(http.Param, len(t.parameters), allocator) or_else nil)
-	for p, i in t.parameters { u.parameters[i] = {(strings.clone(p.name, allocator) or_else ""), (strings.clone(p.value, allocator) or_else "")} }
+	u.parameters  = (memory.make_slice(http.Param, len(t.parameters), allocator) or_else nil)
+
+	for p, i in t.parameters { u.parameters[i] = { (strings.clone(p.name, allocator) or_else ""), (strings.clone(p.value, allocator) or_else "") } }
+
 	u.headers = (memory.make_slice(http.Header, len(t.headers), allocator) or_else nil)
-	for h, i in t.headers { u.headers[i] = {(strings.clone(h.name, allocator) or_else ""), (strings.clone(h.value, allocator) or_else "")} }
+
+	for h, i in t.headers { u.headers[i] = { (strings.clone(h.name, allocator) or_else ""), (strings.clone(h.value, allocator) or_else "") } }
+
 	u.arguments = (memory.make_slice(http.Param, len(t.arguments), allocator) or_else nil)
-	for p, i in t.arguments { u.arguments[i] = {(strings.clone(p.name, allocator) or_else ""), (strings.clone(p.value, allocator) or_else "")} }
+
+	for p, i in t.arguments { u.arguments[i] = { (strings.clone(p.name, allocator) or_else ""), (strings.clone(p.value, allocator) or_else "") } }
+
 	u.file_form_name = (strings.clone(t.file_form_name, allocator) or_else "")
 	u.data = (strings.clone(t.data, allocator) or_else "")
-	u.url = (strings.clone(t.url, allocator) or_else "")
+	u.url  = (strings.clone(t.url, allocator) or_else "")
 	u.thumbnail_url = (strings.clone(t.thumbnail_url, allocator) or_else "")
-	u.deletion_url = (strings.clone(t.deletion_url, allocator) or_else "")
+	u.deletion_url  = (strings.clone(t.deletion_url, allocator) or_else "")
 	u.error_message = (strings.clone(t.error_message, allocator) or_else "")
 	return
 }
@@ -322,33 +344,39 @@ uploader_clone :: proc(t: Uploader, allocator: Allocator = context.allocator) ->
 @(private = "file")
 uploader_migrate :: proc(t: ^Uploader) {
 	old :: proc(s: string) -> string {
-		b := strings.builder_make(0, context.temp_allocator)
+		b     := strings.builder_make(0, context.temp_allocator)
 		start := true
+
 		for i := 0; i < len(s); i += 1 {
 			switch s[i] {
 			case '$':
-				strings.builder_write_byte(&b, start ? '{' : '}')
+				strings.builder_write_byte(&b, start ?'{': '}')
 				start = !start
 				continue
 			case '\\':
-				i += 1   // (ShareX drops the backslash and the character after it)
+				i += 1 // (ShareX drops the backslash and the character after it)
 				continue
 			case '{', '}':
 				strings.builder_write_byte(&b, '\\')
 			}
 			strings.builder_write_byte(&b, s[i])
 		}
+
 		return strings.to_string(&b)
 	}
 	t.request_url = old(t.request_url)
+
 	for &p in t.parameters { p.value = old(p.value) }
+
 	for &h in t.headers { h.value = old(h.value) }
+
 	for &a in t.arguments { a.value = old(a.value) }
+
 	t.data, _ = strings.replace_all(t.data, "$input$", "{input}", context.temp_allocator)
 	t.data, _ = strings.replace_all(t.data, "$filename$", "{filename}", context.temp_allocator)
-	t.url = old(t.url)
+	t.url     = old(t.url)
 	t.thumbnail_url = old(t.thumbnail_url)
-	t.deletion_url = old(t.deletion_url)
+	t.deletion_url  = old(t.deletion_url)
 	t.error_message = old(t.error_message)
 }
 
@@ -356,12 +384,14 @@ uploader_migrate :: proc(t: ^Uploader) {
 version_compare :: proc(a, b: string) -> int {
 	pa, _ := strings.split(a, ".", context.temp_allocator)
 	pb, _ := strings.split(b, ".", context.temp_allocator)
-	for i in 0 ..< max(len(pa), len(pb)) {
+
+	for i in 0..<max(len(pa), len(pb)) {
 		x, y := 0, 0
 		if i < len(pa) { x = strconv.parse_int(strings.trim_space(pa[i]), 10) or_else 0 }
 		if i < len(pb) { y = strconv.parse_int(strings.trim_space(pb[i]), 10) or_else 0 }
-		if x != y { return x < y ? -1 : 1 }
+		if x != y { return x < y ? - 1: 1 }
 	}
+
 	return 0
 }
 
@@ -389,28 +419,32 @@ Upload_Request :: struct {
 // The request that uploads `file` (named file_name) with `u`, its syntax expanded; or, with no file, the one that sends
 // `input` (an address to shorten or to share: {input}). problem: why it cannot be made (temp allocator; "": none).
 uploader_request :: proc(u: Uploader, file: []u8, file_name: string, input: string = "") -> (r: Upload_Request, problem: string) {
-	in_url := Syntax{file_name = file_name, input = input, url_encode = true}
-	in_text := Syntax{file_name = file_name, input = input}
-	r.method = u.method
+	in_url   := Syntax {file_name = file_name, input = input, url_encode = true}
+	in_text  := Syntax {file_name = file_name, input = input}
+	r.method  = u.method
 	url, why := syntax_expand(u.request_url, in_url)
 	if why != "" { return {}, why }
 	url = strings.trim_space(url)
-	if !strings.contains(url, "://") { url = strings.concatenate([]string{"https://", url}, context.temp_allocator) or_else "" }   // (ShareX's FixPrefix)
+	if !strings.contains(url, "://") { url = strings.concatenate([]string { "https://", url }, context.temp_allocator) or_else "" } // (ShareX's FixPrefix)
 	params := (memory.make_slice(http.Param, len(u.parameters), context.temp_allocator) or_else nil)
+
 	for p, i in u.parameters {
 		value, bad := syntax_expand(p.value, in_text)
 		if bad != "" { return {}, bad }
 		params[i] = {p.name, value}
 	}
+
 	r.url = http.query_append(url, params, context.temp_allocator)
 
 	headers := collections.array_make(http.Header, 0, context.temp_allocator)
+
 	for h in u.headers {
 		value, bad := syntax_expand(h.value, in_text)
 		if bad != "" { return {}, bad }
-		collections.append(&headers, http.Header{h.name, value})
+		collections.append(&headers, http.Header {h.name, value})
 	}
-	_, has_type := http.header_value(collections.to_slice(&headers), "Content-Type")
+
+	_, has_type  := http.header_value(collections.to_slice(&headers), "Content-Type")
 	content_type := ""
 	if input != "" {
 		// (a text sent, not a file: a URL shortener's or a sharing service's request, whose body is any of ShareX's but a
@@ -419,7 +453,8 @@ uploader_request :: proc(u: Uploader, file: []u8, file_name: string, input: stri
 		case .None:
 		case .Multipart_Form_Data, .Form_Url_Encoded:
 			fields := collections.array_make(http.Form_Field, 0, context.temp_allocator)
-			pairs := strings.builder_make(0, context.temp_allocator)
+			pairs  := strings.builder_make(0, context.temp_allocator)
+
 			for a in u.arguments {
 				value, bad := syntax_expand(a.value, in_text)
 				if bad != "" { return {}, bad }
@@ -429,19 +464,20 @@ uploader_request :: proc(u: Uploader, file: []u8, file_name: string, input: stri
 				strings.builder_write_byte(&pairs, '=')
 				strings.builder_write_string(&pairs, http.form_encode(value, context.temp_allocator))
 			}
+
 			if u.body == .Multipart_Form_Data {
 				r.body, content_type = http.multipart(collections.to_slice(&fields), context.temp_allocator)
 			} else {
-				r.body, content_type = transmute([]u8)strings.to_string(&pairs), "application/x-www-form-urlencoded"
+				r.body, content_type = transmute([]u8) strings.to_string(&pairs), "application/x-www-form-urlencoded"
 			}
 		case .Json, .Xml:
 			data, bad := syntax_expand(u.data, in_text)
 			if bad != "" { return {}, bad }
-			r.body, content_type = transmute([]u8)data, u.body == .Json ? "application/json" : "application/xml"
+			r.body, content_type = transmute([]u8) data, u.body == .Json ?"application/json": "application/xml"
 		case:
 			return {}, fmt.temp(i18n.tr("the uploader's body is {}: it sends a file, not an address"), UPLOADER_BODY_NAMES[u.body])
 		}
-		if content_type != "" && !has_type { collections.append(&headers, http.Header{"Content-Type", content_type}) }
+		if content_type != "" && !has_type { collections.append(&headers, http.Header { "Content-Type", content_type }) }
 		r.headers = collections.to_slice(&headers)
 		return r, ""
 	}
@@ -449,11 +485,13 @@ uploader_request :: proc(u: Uploader, file: []u8, file_name: string, input: stri
 	case .Multipart_Form_Data:
 		if u.file_form_name == "" { return {}, i18n.tr("the uploader has no FileFormName: the form field of the file") }
 		fields := collections.array_make(http.Form_Field, 0, context.temp_allocator)
+
 		for a in u.arguments {
 			value, bad := syntax_expand(a.value, in_text)
 			if bad != "" { return {}, bad }
 			collections.append(&fields, http.form_text(a.name, value))
 		}
+
 		collections.append(&fields, http.form_file(u.file_form_name, file_name, mime_type(file_name), file))
 		r.body, content_type = http.multipart(collections.to_slice(&fields), context.temp_allocator)
 	case .Binary:
@@ -461,7 +499,7 @@ uploader_request :: proc(u: Uploader, file: []u8, file_name: string, input: stri
 	case:
 		return {}, fmt.temp(i18n.tr("the uploader's body is {}: Cliche sends a file as MultipartFormData or Binary"), UPLOADER_BODY_NAMES[u.body])
 	}
-	if !has_type { collections.append(&headers, http.Header{"Content-Type", content_type}) }
+	if !has_type { collections.append(&headers, http.Header { "Content-Type", content_type }) }
 	r.headers = collections.to_slice(&headers)
 	return r, ""
 }
@@ -469,15 +507,15 @@ uploader_request :: proc(u: Uploader, file: []u8, file_name: string, input: stri
 // The type of a file by its extension: what a host needs to show it.
 mime_type :: proc(file_name: string) -> string {
 	dot := strings.last_index_byte(file_name, '.')
-	ext := dot < 0 ? "" : (ascii.lower(file_name[dot + 1:], context.temp_allocator) or_else "")
+	ext := dot < 0 ?"": (ascii.lower(file_name[dot + 1:], context.temp_allocator) or_else "")
 	switch ext {
-	case "png":         return "image/png"
+	case "png": return "image/png"
 	case "jpg", "jpeg": return "image/jpeg"
-	case "gif":         return "image/gif"
-	case "webp":        return "image/webp"
-	case "mp4":         return "video/mp4"
-	case "webm":        return "video/webm"
-	case "txt":         return "text/plain"
+	case "gif": return "image/gif"
+	case "webp": return "image/webp"
+	case "mp4": return "video/mp4"
+	case "webm": return "video/webm"
+	case "txt": return "text/plain"
 	}
 	return "application/octet-stream"
 }
@@ -487,7 +525,7 @@ mime_type :: proc(file_name: string) -> string {
 uploader_answer :: proc(u: Uploader, a: Answer, file_name: string) -> (url: string, problem: string) {
 	if why := uploader_refused(u, a, file_name); why != "" { return "", why }
 	answer := a
-	s := Syntax{file_name = file_name, url_encode = true, answer = &answer}
+	s      := Syntax {file_name = file_name, url_encode = true, answer = &answer}
 	if u.url == "" {
 		url = strings.trim_space(a.text)
 	} else {
@@ -504,7 +542,7 @@ uploader_answer :: proc(u: Uploader, a: Answer, file_name: string) -> (url: stri
 uploader_refused :: proc(u: Uploader, a: Answer, file_name: string) -> string {
 	if a.status >= 200 && a.status <= 299 { return "" }
 	answer := a
-	s := Syntax{file_name = file_name, url_encode = true, answer = &answer}
+	s      := Syntax {file_name = file_name, url_encode = true, answer = &answer}
 	if u.error_message != "" {
 		if message, _ := syntax_expand(u.error_message, s); strings.trim_space(message) != "" {
 			return fmt.temp(i18n.tr("{} answered: {}"), u.name, strings.trim_space(message))
@@ -522,7 +560,7 @@ uploader_refused :: proc(u: Uploader, a: Answer, file_name: string) -> string {
 upload_shot :: proc(u: Uploader, png: []u8, file_name: string, allocator: Allocator = context.allocator) -> (url: string, problem: string) {
 	r, why := uploader_request(u, png, file_name)
 	if why != "" { return "", (strings.clone(why, allocator) or_else "") }
-	req := http.Request{
+	req := http.Request {
 		max_bytes = UPLOAD_ANSWER_MAX, user_agent = APP_NAME, timeout = UPLOAD_TIMEOUT,
 		headers = r.headers, body = r.body,
 	}
@@ -538,7 +576,7 @@ upload_shot :: proc(u: Uploader, png: []u8, file_name: string, allocator: Alloca
 shorten_url :: proc(u: Uploader, address: string, allocator: Allocator = context.allocator) -> (short: string, problem: string) {
 	r, why := uploader_request(u, nil, "", input = address)
 	if why != "" { return "", (strings.clone(why, allocator) or_else "") }
-	req := http.Request{
+	req := http.Request {
 		max_bytes = UPLOAD_ANSWER_MAX, user_agent = APP_NAME, timeout = UPLOAD_TIMEOUT,
 		headers = r.headers, body = r.body,
 	}
@@ -559,7 +597,7 @@ shorten_url :: proc(u: Uploader, address: string, allocator: Allocator = context
 share_url :: proc(u: Uploader, address: string, allocator: Allocator = context.allocator) -> (problem: string) {
 	r, why := uploader_request(u, nil, "", input = address)
 	if why != "" { return (strings.clone(why, allocator) or_else "") }
-	req := http.Request{
+	req := http.Request {
 		max_bytes = UPLOAD_ANSWER_MAX, user_agent = APP_NAME, timeout = UPLOAD_TIMEOUT,
 		headers = r.headers, body = r.body,
 	}
@@ -583,22 +621,25 @@ uploaders_folder :: proc(allocator: Allocator = context.temp_allocator) -> strin
 // ("name.sxcu: why"). All of it is the allocator's (uploaders_destroy, and each problem). It reads the disk: the worker
 // calls it.
 uploaders_load :: proc(allocator: Allocator = context.allocator) -> (list: []Uploader, problems: []string) {
-	out := collections.array_make(Uploader, 0, allocator)
-	bad := collections.array_make(string, 0, allocator)
-	builtin, _ := uploader_parse(transmute([]u8)string(BUILTIN_UPLOADER), "", allocator)
+	out        := collections.array_make(Uploader, 0, allocator)
+	bad        := collections.array_make(string, 0, allocator)
+	builtin, _ := uploader_parse(transmute([]u8) string(BUILTIN_UPLOADER), "", allocator)
 	collections.append(&out, builtin)
 	shorteners := BUILTIN_SHORTENERS
+
 	for text in shorteners {
-		s, _ := uploader_parse(transmute([]u8)string(text), "", allocator)
+		s, _ := uploader_parse(transmute([]u8) string(text), "", allocator)
 		collections.append(&out, s)
 	}
-	folder := uploaders_folder()
+
+	folder       := uploaders_folder()
 	entries, err := os.read_directory(folder, context.temp_allocator)
 	if err == .None {
 		slice.sort_by(entries, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
+
 		for e in entries {
 			if e.is_dir || !strings.has_suffix((ascii.lower(e.name, context.temp_allocator) or_else ""), UPLOADER_EXTENSION) { continue }
-			path := path_join(folder, e.name)
+			path     := path_join(folder, e.name)
 			data, ok := fsx.read_all(path, context.temp_allocator)
 			if !ok { collections.append(&bad, fmt.to_string(i18n.tr("{}: cannot be read"), e.name, allocator = allocator)); continue }
 			u, problem := uploader_parse(data, path, allocator)
@@ -615,8 +656,11 @@ uploaders_load :: proc(allocator: Allocator = context.allocator) -> (list: []Upl
 // default), the first built-in one of that use, else the first of the folder (no sharing service is built in).
 uploader_find :: proc(list: []Uploader, name: string, use: Uploader_Use = .Upload) -> (u: ^Uploader, found: bool) {
 	for &x in list { if x.name == name && uploader_fits(x, use) { return &x, true } }
+
 	for &x in list { if x.file == "" && uploader_fits(x, use) { return &x, false } }
+
 	for &x in list { if uploader_fits(x, use) { return &x, false } }
+
 	return nil, false
 }
 
@@ -631,7 +675,7 @@ uploader_import :: proc(path: string, allocator: Allocator = context.allocator) 
 	folder := uploaders_folder()
 	if os.make_directory_all(folder) != .None && !folder_exists(folder) { return "", (strings.clone(i18n.tr("the uploaders' folder cannot be made"), allocator) or_else "") }
 	stem := fsx.safe_file_name(u.name, "uploader")
-	file := strings.concatenate([]string{stem, UPLOADER_EXTENSION}, context.temp_allocator) or_else ""
+	file := strings.concatenate([]string {stem, UPLOADER_EXTENSION}, context.temp_allocator) or_else ""
 	if _, wrote := fsx.write_unique(folder, file, data, allocator = context.temp_allocator); !wrote {
 		return "", (strings.clone(i18n.tr("the file cannot be written in the uploaders' folder"), allocator) or_else "")
 	}
@@ -640,35 +684,38 @@ uploader_import :: proc(path: string, allocator: Allocator = context.allocator) 
 
 // Deep copy of an uploader (owned by allocator: uploader_destroy).
 uploader_clone :: proc(u: Uploader, allocator: Allocator = context.allocator) -> Uploader {
-	out := Uploader{
-		file           = strings.clone(u.file, allocator) or_else "",
-		version        = strings.clone(u.version, allocator) or_else "",
-		name           = strings.clone(u.name, allocator) or_else "",
-		destinations   = u.destinations,
-		method         = strings.clone(u.method, allocator) or_else "",
-		request_url    = strings.clone(u.request_url, allocator) or_else "",
-		body           = u.body,
+	out := Uploader {
+		file         = strings.clone(u.file, allocator) or_else "",
+		version      = strings.clone(u.version, allocator) or_else "",
+		name         = strings.clone(u.name, allocator) or_else "",
+		destinations = u.destinations,
+		method       = strings.clone(u.method, allocator) or_else "",
+		request_url  = strings.clone(u.request_url, allocator) or_else "",
+		body         = u.body,
 		file_form_name = strings.clone(u.file_form_name, allocator) or_else "",
-		data           = strings.clone(u.data, allocator) or_else "",
-		url            = strings.clone(u.url, allocator) or_else "",
-		thumbnail_url  = strings.clone(u.thumbnail_url, allocator) or_else "",
-		deletion_url   = strings.clone(u.deletion_url, allocator) or_else "",
-		error_message  = strings.clone(u.error_message, allocator) or_else "",
+		data = strings.clone(u.data, allocator) or_else "",
+		url  = strings.clone(u.url, allocator) or_else "",
+		thumbnail_url = strings.clone(u.thumbnail_url, allocator) or_else "",
+		deletion_url  = strings.clone(u.deletion_url, allocator) or_else "",
+		error_message = strings.clone(u.error_message, allocator) or_else "",
 	}
 	if len(u.parameters) > 0 {
 		out.parameters = memory.make_slice(http.Param, len(u.parameters), allocator) or_else nil
+
 		for p, i in u.parameters {
 			out.parameters[i] = {strings.clone(p.name, allocator) or_else "", strings.clone(p.value, allocator) or_else ""}
 		}
 	}
 	if len(u.headers) > 0 {
 		out.headers = memory.make_slice(http.Header, len(u.headers), allocator) or_else nil
+
 		for h, i in u.headers {
 			out.headers[i] = {strings.clone(h.name, allocator) or_else "", strings.clone(h.value, allocator) or_else ""}
 		}
 	}
 	if len(u.arguments) > 0 {
 		out.arguments = memory.make_slice(http.Param, len(u.arguments), allocator) or_else nil
+
 		for p, i in u.arguments {
 			out.arguments[i] = {strings.clone(p.name, allocator) or_else "", strings.clone(p.value, allocator) or_else ""}
 		}
@@ -679,10 +726,11 @@ uploader_clone :: proc(u: Uploader, allocator: Allocator = context.allocator) ->
 @(private = "file")
 sxcu_write_json_string :: proc(b: ^strings.Builder, s: string) {
 	strings.builder_write_byte(b, '"')
-	for i in 0 ..< len(s) {
+
+	for i in 0..<len(s) {
 		ch := s[i]
 		switch ch {
-		case '"':  strings.builder_write_string(b, `\"`)
+		case '"': strings.builder_write_string(b, `\"`)
 		case '\\': strings.builder_write_string(b, `\\`)
 		case '\n': strings.builder_write_string(b, `\n`)
 		case '\r': strings.builder_write_string(b, `\r`)
@@ -695,6 +743,7 @@ sxcu_write_json_string :: proc(b: ^strings.Builder, s: string) {
 			}
 		}
 	}
+
 	strings.builder_write_byte(b, '"')
 }
 
@@ -716,6 +765,7 @@ sxcu_write_pairs :: proc(b: ^strings.Builder, first: ^bool, key: string, pairs: 
 	strings.builder_write_string(b, "  ")
 	sxcu_write_json_string(b, key)
 	strings.builder_write_string(b, ": {\n")
+
 	for p, i in pairs {
 		if i > 0 { strings.builder_write_string(b, ",\n") }
 		strings.builder_write_string(b, "    ")
@@ -723,6 +773,7 @@ sxcu_write_pairs :: proc(b: ^strings.Builder, first: ^bool, key: string, pairs: 
 		strings.builder_write_string(b, ": ")
 		sxcu_write_json_string(b, p.value)
 	}
+
 	strings.builder_write_string(b, "\n  }")
 }
 
@@ -734,6 +785,7 @@ sxcu_write_headers :: proc(b: ^strings.Builder, first: ^bool, key: string, heade
 	strings.builder_write_string(b, "  ")
 	sxcu_write_json_string(b, key)
 	strings.builder_write_string(b, ": {\n")
+
 	for h, i in headers {
 		if i > 0 { strings.builder_write_string(b, ",\n") }
 		strings.builder_write_string(b, "    ")
@@ -741,6 +793,7 @@ sxcu_write_headers :: proc(b: ^strings.Builder, first: ^bool, key: string, heade
 		strings.builder_write_string(b, ": ")
 		sxcu_write_json_string(b, h.value)
 	}
+
 	strings.builder_write_string(b, "\n  }")
 }
 
@@ -748,22 +801,24 @@ sxcu_write_headers :: proc(b: ^strings.Builder, first: ^bool, key: string, heade
 uploader_serialize :: proc(u: Uploader, allocator: Allocator = context.allocator) -> string {
 	b := strings.builder_make(0, allocator)
 	strings.builder_write_string(&b, "{\n")
-	first := true
-	version := u.version != "" ? u.version : "17.0.0"
+	first   := true
+	version := u.version != "" ?u.version: "17.0.0"
 	sxcu_write_field(&b, &first, "Version", version)
 	if u.name != "" { sxcu_write_field(&b, &first, "Name", u.name) }
 
 	dests := u.destinations
-	if dests == {} { dests = {.Image_Uploader, .File_Uploader} }
+	if dests == {} { dests = { .Image_Uploader, .File_Uploader } }
 	dest_b := strings.builder_make(0, context.temp_allocator)
+
 	for d in Destination {
 		if d not_in dests { continue }
 		if strings.builder_len(&dest_b) > 0 { strings.builder_write_string(&dest_b, ", ") }
 		strings.builder_write_string(&dest_b, DESTINATION_NAMES[d])
 	}
+
 	sxcu_write_field(&b, &first, "DestinationType", strings.to_string(&dest_b))
 
-	method := u.method != "" ? u.method : "POST"
+	method := u.method != "" ?u.method: "POST"
 	sxcu_write_field(&b, &first, "RequestMethod", method)
 	sxcu_write_field(&b, &first, "RequestURL", u.request_url)
 	sxcu_write_pairs(&b, &first, "Parameters", u.parameters)
@@ -794,8 +849,8 @@ path_in_uploaders_folder :: proc(file: string) -> bool {
 
 // Writes a new or edited uploader to the uploaders' folder (worker).
 uploader_save :: proc(u: Uploader, existing_file: string, allocator: Allocator = context.allocator) -> (name: string, problem: string) {
-	text := uploader_serialize(u, context.temp_allocator)
-	parsed, why := uploader_parse(transmute([]u8)text, existing_file, context.temp_allocator)
+	text        := uploader_serialize(u, context.temp_allocator)
+	parsed, why := uploader_parse(transmute([]u8) text, existing_file, context.temp_allocator)
 	if why != "" { return "", (strings.clone(why, allocator) or_else "") }
 	folder := uploaders_folder(context.temp_allocator)
 	if os.make_directory_all(folder) != .None && !folder_exists(folder) {
@@ -805,13 +860,13 @@ uploader_save :: proc(u: Uploader, existing_file: string, allocator: Allocator =
 		if !path_in_uploaders_folder(existing_file) {
 			return "", (strings.clone(i18n.tr("the file cannot be written in the uploaders' folder"), allocator) or_else "")
 		}
-		if !write_file(existing_file, transmute([]u8)text) {
+		if !write_file(existing_file, transmute([]u8) text) {
 			return "", (strings.clone(i18n.tr("the file cannot be written in the uploaders' folder"), allocator) or_else "")
 		}
 	} else {
 		stem := fsx.safe_file_name(parsed.name, "uploader")
-		file := strings.concatenate([]string{stem, UPLOADER_EXTENSION}, context.temp_allocator) or_else ""
-		if _, wrote := fsx.write_unique(folder, file, transmute([]u8)text, allocator = context.temp_allocator); !wrote {
+		file := strings.concatenate([]string {stem, UPLOADER_EXTENSION}, context.temp_allocator) or_else ""
+		if _, wrote := fsx.write_unique(folder, file, transmute([]u8) text, allocator = context.temp_allocator); !wrote {
 			return "", (strings.clone(i18n.tr("the file cannot be written in the uploaders' folder"), allocator) or_else "")
 		}
 	}
