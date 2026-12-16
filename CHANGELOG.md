@@ -3,6 +3,14 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.38.5] - 2026-12-16 23:12
+
+### Changed
+- **Formula diagnostics.** Builds now report all Formula diagnostics as errors in the project’s sources and tools.
+
+### Fixed
+- **Window resizing on Linux.** Cliche redraws the window when you switch between floating and tiled layouts.
+
 ## [0.38.4] - 2026-12-14 09:51
 
 ### Fixed
@@ -556,6 +564,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.38.5]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.5
 [0.38.4]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.4
 [0.38.3]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.3
 [0.38.2]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.2
