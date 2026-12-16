@@ -28,7 +28,7 @@ cliche_update :: #import "../../src/update"
 
 // What a build on Linux needs: POSIX threads for std:threads.
 @(private = "file")
-LINUX_DEFINES := [1]string {"THREADS_PTHREAD=true"}
+LINUX_DEFINES := ["THREADS_PTHREAD=true"]
 
 project :: proc() -> toolbox.Project {
 	return {

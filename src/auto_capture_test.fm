@@ -20,7 +20,7 @@ Posted :: struct {
 @(private = "file")
 posted_add :: proc(user: rawptr, verb: Verb, generation: u64) {
 	p := (^Posted)(user)
-	if !auto_capture_current(p.owner, generation) { return }
+	if !auto_capture_current(p.owner, generation) do return
 	sync.mutex_lock(&p.mutex)
 	collections.append(&p.verbs, verb)
 	collections.append(&p.gens, generation)
@@ -37,7 +37,7 @@ posted_wait :: proc(p: ^Posted, n: int, bound: time.Duration) -> bool {
 
 	for p.verbs.count < n {
 		left := time.monotonic_diff(time.monotonic_now(), deadline)
-		if left <= 0 { return false }
+		if left <= 0 do return false
 		sync.cond_wait_with_timeout(&p.cond, &p.mutex, left)
 	}
 

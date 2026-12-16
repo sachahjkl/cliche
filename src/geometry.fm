@@ -57,7 +57,7 @@ rect_from_points :: proc(a, b: Point) -> Rect {
 rect_clamp :: proc(r, bounds: Rect) -> Rect {
 	x0, y0 := max(r.x, bounds.x), max(r.y, bounds.y)
 	x1, y1 := min(r.x + r.w, bounds.x + bounds.w), min(r.y + r.h, bounds.y + bounds.h)
-	if x1 <= x0 || y1 <= y0 { return { x0, y0, 0, 0 } }
+	if x1 <= x0 || y1 <= y0 do return { x0, y0, 0, 0 }
 	return {x0, y0, x1 - x0, y1 - y0}
 }
 
@@ -67,7 +67,7 @@ point_clamp :: proc(p: Point, bounds: Rect) -> Point {
 }
 
 selection_reset :: proc(s: ^Selection, bounds: Rect) {
-	s^ = {bounds = bounds}
+	s^ = {.bounds}
 }
 
 // A press that draws a new rectangle (what was chosen is dropped).
@@ -85,7 +85,7 @@ selection_press :: proc(s: ^Selection, p: Point) {
 // nothing taken (a press there draws a new rectangle: selection_press).
 selection_take :: proc(s: ^Selection, p: Point, reach: i32 = GRIP_REACH) -> Grip {
 	g := selection_grip_at(s, p, reach)
-	if g == .None { return .None }
+	if g == .None do return .None
 	s.anchor   = point_clamp(p, s.bounds)
 	s.dragging = true
 	s.moved    = false
@@ -95,11 +95,11 @@ selection_take :: proc(s: ^Selection, p: Point, reach: i32 = GRIP_REACH) -> Grip
 }
 
 selection_move :: proc(s: ^Selection, p: Point) {
-	if !s.dragging { return }
+	if !s.dragging do return
 	q := point_clamp(p, s.bounds)
 	if !s.moved {
 		d := q - s.anchor
-		if abs(d.x) < DRAG_THRESHOLD && abs(d.y) < DRAG_THRESHOLD { return }
+		if abs(d.x) < DRAG_THRESHOLD && abs(d.y) < DRAG_THRESHOLD do return
 		s.moved = true
 	}
 	if s.grip != .None {
@@ -111,20 +111,20 @@ selection_move :: proc(s: ^Selection, p: Point) {
 }
 
 selection_release :: proc(s: ^Selection, p: Point) -> Release {
-	if !s.dragging { return .None }
+	if !s.dragging do return .None
 	selection_move(s, p)
 	s.dragging = false
 	held      := s.grip != .None
 	s.grip     = .None
-	if held { return s.moved ? .Adjusted: .Held }
-	if !s.moved { return .Click }
+	if held do return s.moved ? .Adjusted: .Held
+	if !s.moved do return .Click
 	return s.has_rect ? .Rect: .Click
 }
 
 // The grip of the rectangle chosen under `p`: a corner, an edge (within `reach` of it, inside or out), the inside;
 // .None elsewhere, or with no rectangle. On a rectangle narrower than two reaches, the nearer edge wins.
 selection_grip_at :: proc(s: ^Selection, p: Point, reach: i32 = GRIP_REACH) -> Grip {
-	if !s.has_rect { return .None }
+	if !s.has_rect do return .None
 	r := s.rect
 	x0, y0, x1, y1 := r.x, r.y, r.x + r.w, r.y + r.h
 	if p.x < x0 - reach || p.x > x1 + reach || p.y < y0 - reach || p.y > y1 + reach { return .None }
@@ -191,7 +191,7 @@ Click_Track :: struct {
 // forgotten (a third press starts again).
 click_double :: proc(c: ^Click_Track, p: Point, ms: f64) -> bool {
 	double := c.has && ms - c.ms <= DOUBLE_CLICK_MS && abs(p.x - c.at.x) <= DRAG_THRESHOLD && abs(p.y - c.at.y) <= DRAG_THRESHOLD
-	c^      = double ?Click_Track {}: Click_Track {at = p, ms = ms, has = true}
+	c^      = double ?Click_Track {}: Click_Track {at = p, .ms, has = true}
 	return double
 }
 
@@ -204,7 +204,7 @@ selection_set :: proc(s: ^Selection, r: Rect) {
 
 // Moves the selection by `d`, its size kept: it stops at the edges of `bounds`.
 selection_nudge :: proc(s: ^Selection, d: Point) {
-	if !s.has_rect { return }
+	if !s.has_rect do return
 	r     := s.rect
 	r.x    = clamp(r.x + d.x, s.bounds.x, s.bounds.x + s.bounds.w - r.w)
 	r.y    = clamp(r.y + d.y, s.bounds.y, s.bounds.y + s.bounds.h - r.h)
@@ -213,7 +213,7 @@ selection_nudge :: proc(s: ^Selection, d: Point) {
 
 // Grows or shrinks the selection by `d` from its bottom-right corner: at least one pixel, never past `bounds`.
 selection_resize :: proc(s: ^Selection, d: Point) {
-	if !s.has_rect { return }
+	if !s.has_rect do return
 	r     := s.rect
 	r.w    = clamp(r.w + d.x, 1, s.bounds.x + s.bounds.w - r.x)
 	r.h    = clamp(r.h + d.y, 1, s.bounds.y + s.bounds.h - r.y)
@@ -223,16 +223,16 @@ selection_resize :: proc(s: ^Selection, d: Point) {
 // The window to frame under `p`: the frontmost whose rect holds it, clamped to `bounds`. False when the system does not say
 // where windows are, or no window is there.
 frame_pick :: proc(wins: []capture.Window, p: Point, bounds: Rect, have_rects: bool) -> (r: Rect, ok: bool) {
-	if !have_rects { return }
+	if !have_rects do return
 	w := capture.window_at(wins, p)
-	if w == nil { return }
+	if w == nil do return
 	r = rect_clamp(w.rect, bounds)
 	return r, !rect_empty(r)
 }
 
 // The box around every output: where a selection across outputs stays. Empty when there is no output.
 outputs_bounds :: proc(outs: []capture.Output) -> Rect {
-	if len(outs) == 0 { return {} }
+	if len(outs) == 0 do return {}
 	r := outs[0].rect
 	x0, y0, x1, y1 := r.x, r.y, r.x + r.w, r.y + r.h
 
@@ -246,7 +246,7 @@ outputs_bounds :: proc(outs: []capture.Output) -> Rect {
 
 // The output whose rect holds `p`, -1 when none does.
 output_at :: proc(outs: []capture.Output, p: Point) -> int {
-	for o, i in outs { if rect_contains(o.rect, p) { return i } }
+	for o, i in outs { if rect_contains(o.rect, p) do return i }
 
 	return -1
 }
@@ -257,17 +257,17 @@ output_at :: proc(outs: []capture.Output, p: Point) -> int {
 //   else the outputs of that size; among several, the one that holds `hint` (the pointer, when known), else the first.
 // -1: no output (the list is empty).
 output_for_window :: proc(outs: []capture.Output, size: [2]i32, at: Maybe(Point), hint: Maybe(Point)) -> int {
-	if len(outs) == 0 { return -1 }
+	if len(outs) == 0 do return -1
 	if p, ok := at.?; ok {
 		if i := output_at(outs, p); i >= 0 { return i }
 	}
 	first := -1
 
 	for o, i in outs {
-		if abs(o.rect.w - size.x) > 1 || abs(o.rect.h - size.y) > 1 { continue }
+		if abs(o.rect.w - size.x) > 1 || abs(o.rect.h - size.y) > 1 do continue
 		if first < 0 { first = i }
 		if p, ok := hint.?; ok && rect_contains(o.rect, p) { return i }
 	}
 
-	return first >= 0 ?first: 0
+	return max(first, 0)
 }

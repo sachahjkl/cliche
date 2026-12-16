@@ -1,6 +1,5 @@
 #module cliche
 
-#import "std:os"
 #import "std:strings"
 #import "std:testing"
 http :: #import "trame:http"
@@ -208,18 +207,18 @@ uploader_answers :: proc(t: ^testing.T) {
 	link, problem := uploader_answer(catbox, {status = 200, text = "https://files.catbox.moe/abc.png\n"}, "a.png")
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, link, "https://files.catbox.moe/abc.png") // (no URL: the answer, trimmed)
-	link, problem = uploader_answer(catbox, {status = 200, text = "  "}, "a.png")
+	_, problem = uploader_answer(catbox, {status = 200, text = "  "}, "a.png")
 	testing.expect(t, problem != "", "an empty answer has no URL")
-	link, problem = uploader_answer(catbox, {status = 412, text = "File too big.\nmore"}, "a.png")
+	_, problem = uploader_answer(catbox, {status = 412, text = "File too big.\nmore"}, "a.png")
 	testing.expect_value(t, problem, "catbox.moe answered with the status 412: File too big.")
 
 	example, _   := uploader_parse(transmute([]u8) string(JSON_SXCU), "", context.temp_allocator)
 	link, problem = uploader_answer(example, {status = 201, text = `{"files": [{"url": "https://e.com/x.png"}]}`}, "a.png")
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, link, "https://e.com/x.png")
-	link, problem = uploader_answer(example, {status = 403, text = `{"error": {"message": "bad key"}}`}, "a.png")
+	_, problem = uploader_answer(example, {status = 403, text = `{"error": {"message": "bad key"}}`}, "a.png")
 	testing.expect_value(t, problem, "Example answered: bad key")
-	link, problem = uploader_answer(example, {status = 500, text = ""}, "a.png")
+	_, problem = uploader_answer(example, {status = 500, text = ""}, "a.png")
 	testing.expect_value(t, problem, "Example answered with the status 500")
 }
 

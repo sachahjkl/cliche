@@ -14,7 +14,6 @@
 
 #import "std:math"
 #import "std:memory"
-#import "std:os"
 #import "std:slice"
 time :: #import "std:temporal"
 thread :: #import "std:threads"
@@ -93,8 +92,8 @@ scroll_step :: proc(r: ^Scroll_Run, e: Scroll_Event) -> (act: Scroll_Act, ok: bo
 	switch _ in r.state {
 	case Scroll_Idle:
 		v, start := e.(Scroll_Start)
-		if !start { break }
-		if !v.can_wheel { return { kind = .Unavailable }, true }
+		if !start do break
+		if !v.can_wheel do return { kind = .Unavailable }, true
 		r^ = {state = Scroll_Choosing {}, notches = max(v.notches, 1), max_frames = max(v.max_frames, 1)}
 		return {kind = .Choose}, true
 	case Scroll_Choosing:
@@ -140,7 +139,7 @@ scroll_frame :: proc(r: ^Scroll_Run, f: Scroll_Frame) -> Scroll_Act {
 	case .Added:
 		r.frames += 1
 		r.retried = false
-		if r.frames >= r.max_frames { return scroll_ending(r, .Done) }
+		if r.frames >= r.max_frames do return scroll_ending(r, .Done)
 		r.state = Scroll_Wheeling {}
 		return {kind = .Wheel, notches = r.notches}
 	case .Full:
@@ -150,10 +149,10 @@ scroll_frame :: proc(r: ^Scroll_Run, f: Scroll_Frame) -> Scroll_Act {
 		return scroll_ending(r, .Done)
 	case .Refused:
 		// (the rectangle changed size: an output went; with nothing gathered there is no picture)
-		if r.frames == 0 { return scroll_ending(r, .Failed, .Gone) }
+		if r.frames == 0 do return scroll_ending(r, .Failed, .Gone)
 		return scroll_ending(r, .Done)
 	case .No_Overlap:
-		if r.retried || r.notches <= 1 { return scroll_ending(r, .Done) }
+		if r.retried || r.notches <= 1 do return scroll_ending(r, .Done)
 		// The step moved more than a screen. Back up by the difference: the page then stands a smaller step after the
 		// last frame added, and the stitcher, which kept nothing of the refused frame, joins the next one to it.
 		smaller := max(r.notches / 2, 1)
@@ -225,7 +224,7 @@ Scroll_Stitch :: struct {
 // The frame's columns left out of the comparison for `logical` pixels at the frame's `scale` (rounded up: a column
 // half covered by the scroll bar still changes with its thumb).
 scroll_ignore_columns :: proc(logical: int, scale: f32) -> int {
-	if logical <= 0 { return 0 }
+	if logical <= 0 do return 0
 	s := scale > 0 ?scale: 1
 	return int(math.ceiling(f32(logical) * s))
 }
@@ -244,7 +243,7 @@ scroll_frame_work :: proc(st: ^Scroll_Stitch, s: ^capture.Session, job: Job_Scro
 	}
 	capture.set_cursor(s, false)
 	shot, err := scroll_settle(st.last, first, time.Duration(job.settle_ms) * time.Millisecond, grab, &g)
-	if err != .None { return { error = err } }
+	if err != .None do return { error = err }
 	if first {
 		bar        := job.bar_px > 0 ?job.bar_px: scroll_bar_auto_px()
 		st.stitcher = pic.stitch_begin({ignore_right = scroll_ignore_columns(bar, shot.scale)})
@@ -253,16 +252,16 @@ scroll_frame_work :: proc(st: ^Scroll_Stitch, s: ^capture.Session, job: Job_Scro
 	moved, result := pic.stitch_add(&st.stitcher, {pixels = shot.rgba, width = shot.size.x, height = shot.size.y})
 	memory.free(st.last, context.allocator)
 	st.last, st.scale = shot.rgba, shot.scale
-	return {result = result, moved = moved}
+	return {.result, .moved}
 }
 
 // The end: the picture (keep), else nothing; the stitch is freed either way.
 scroll_end_work :: proc(st: ^Scroll_Stitch, keep: bool) -> Result_Scroll_Done {
 	defer scroll_stitch_free(st)
-	if !st.active { return {} }
+	if !st.active do return {}
 	img, ok  := pic.stitch_end(&st.stitcher)
 	st.active = false // (stitch_end freed the stitch: the deferred free must not end it again)
-	if !ok { return {} }
+	if !ok do return {}
 	if !keep {
 		pic.destroy(&img)
 		return {}
@@ -347,7 +346,7 @@ app_scroll_act :: proc(app: ^App, act: Scroll_Act) {
 		case .Wheel:
 			ok := platform.send_wheel(app.anchor, act.notches)
 			next, stepped := scroll_step(&app.scroll, Scroll_Wheeled {ok})
-			if !stepped { return }
+			if !stepped do return
 			act = next
 		case .Keep, .Drop:
 			app_scroll_escape_release(app)

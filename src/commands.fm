@@ -32,10 +32,10 @@ Command :: struct {
 
 // The verb of a command-line flag ("--region"), ok false for another argument.
 verb_of_flag :: proc(arg: string) -> (v: Verb, ok: bool) {
-	if !strings.has_prefix(arg, "--") { return }
+	if !strings.has_prefix(arg, "--") do return
 
 	for name, verb in VERB_NAMES {
-		if verb != .Ping && name == arg[2:] { return verb, true }
+		if verb != .Ping && name == arg[2:] do return verb, true
 	}
 
 	return
@@ -60,12 +60,12 @@ command_format :: proc(c: Command, allocator: Allocator = context.temp_allocator
 
 command_parse :: proc(text: string) -> (c: Command, ok: bool) {
 	f, _ := strings.fields(text, context.temp_allocator)
-	if len(f) == 0 || len(f) > 2 { return }
+	if len(f) == 0 || len(f) > 2 do return
 
 	for v in Verb {
-		if verb_message(v) != f[0] { continue }
+		if verb_message(v) != f[0] do continue
 		if len(f) == 2 {
-			if v not_in VERBS_WITH_TOKEN { return }
+			if v not_in VERBS_WITH_TOKEN do return
 			c.token = f[1]
 		}
 		c.verb = v

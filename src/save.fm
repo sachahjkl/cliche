@@ -32,7 +32,7 @@ save_shot :: proc(j: ^Job_Save) -> (out: Saved) {
 	file := png.encode(j.shot.rgba, j.shot.size.x, j.shot.size.y, .Small)
 	defer memory.free(file, context.allocator)
 	if file == nil { out.error = .Empty; return }
-	if !save_commit(j.control) { return }
+	if !save_commit(j.control) do return
 	pattern := j.pattern != "" ?j.pattern: DEFAULT_NAME_PATTERN
 	name    := name_expand(pattern, stamp_now(), j.shot.source, context.temp_allocator)
 	out.path, out.error = save_file(file, j.folder, name)
@@ -44,7 +44,7 @@ save_file :: proc(file: []u8, folder_pref, name: string) -> (path: string, err: 
 	folder := folder_pref != "" ?path_native(folder_pref, context.temp_allocator): save_folder_default(context.temp_allocator)
 	if os.make_directory_all(folder) != .None && !folder_exists(folder) { return "", .Not_Saved }
 	out, ok := fsx.write_unique(folder, name, file, flush = true)
-	if !ok { return "", .Not_Saved }
+	if !ok do return "", .Not_Saved
 	return out, .None
 }
 
@@ -70,18 +70,18 @@ save_encode :: proc(shot: Shot, format: Save_Format, quality: f32) -> (file: []u
 // The editor's Save as: the formats its dialog offers, in its filters' order, with their names in the preferences
 // (save.as_format).
 SAVE_AS_FORMATS := [3]Save_Format {.Png_Small, .Jpeg, .Webp}
-SAVE_AS_NAMES   := [3]string {"png", "jpeg", "webp"}
+SAVE_AS_NAMES   := ["png", "jpeg", "webp"]
 
 // The filter's index of a format of the dialog (PNG for one it does not offer).
 save_as_index :: proc(f: Save_Format) -> int {
-	for x, i in SAVE_AS_FORMATS { if x == f { return i } }
+	for x, i in SAVE_AS_FORMATS { if x == f do return i }
 
 	return 0
 }
 
 // The format save.as_format names; PNG for another word.
 save_as_format_named :: proc(name: string) -> Save_Format {
-	for n, i in SAVE_AS_NAMES { if n == name { return SAVE_AS_FORMATS[i] } }
+	for n, i in SAVE_AS_NAMES { if n == name do return SAVE_AS_FORMATS[i] }
 
 	return .Png_Small
 }
@@ -107,7 +107,7 @@ file_extension :: proc(path: string) -> string {
 	name := path
 	if slash := strings.last_index_any(path, "/\\"); slash >= 0 { name = path[slash + 1:] }
 	dot := strings.last_index_byte(name, '.')
-	if dot <= 0 { return "" }
+	if dot <= 0 do return ""
 	return name[dot:]
 }
 
@@ -118,7 +118,7 @@ save_as_shot :: proc(j: ^Job_Save_As) -> (out: Saved) {
 	file, problem := save_encode(j.shot, j.format, j.quality)
 	defer memory.free(file, context.allocator)
 	if problem != "" { out.error = .Empty; out.problem = (strings.clone(problem, context.allocator) or_else ""); return }
-	if !save_commit(j.control) { return }
+	if !save_commit(j.control) do return
 	// (the person's file, often written over: it keeps its mode and owner, and a link to it stays a link)
 	if !write_file(j.path, file, fsx.DOCUMENT) { out.error = .Not_Saved; return }
 	out.path = (strings.clone(j.path, context.allocator) or_else "")

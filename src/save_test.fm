@@ -22,7 +22,7 @@ save_file_numbers_collisions :: proc(t: ^testing.T) {
 
 	for c, i in cases {
 		body     := [1]u8 {u8('A' + i)}
-		got, err := save_file(body[:], dir, c[0])
+		got, err := save_file(body, dir, c[0])
 		defer memory.free(got, context.allocator)
 		testing.expect_value(t, err, Flow_Error.None)
 		testing.expect_value(t, got, path_join(dir, c[1]))
@@ -37,7 +37,7 @@ save_file_numbers_collisions :: proc(t: ^testing.T) {
 
 	for c, i in more {
 		body     := [1]u8 {u8('x' + i)}
-		got, err := save_file(body[:], dir, c[0])
+		got, err := save_file(body, dir, c[0])
 		defer memory.free(got, context.allocator)
 		testing.expect_value(t, err, Flow_Error.None)
 		testing.expect_value(t, got, path_join(dir, c[1]))

@@ -95,7 +95,7 @@ edit_mosaic_make :: proc(rgba: []u8, size: [2]int, cell: int, cancel: ^bool = ni
 	sums    := (memory.make_slice([4]u32, m.cols, context.temp_allocator) or_else nil)
 
 	for gy in 0..<m.rows {
-		if cancel != nil && intrinsics.atomic_load(cancel) { break }
+		if cancel != nil && intrinsics.atomic_load(cancel) do break
 
 		for &s in sums { s = {} }
 
@@ -115,7 +115,7 @@ edit_mosaic_make :: proc(rgba: []u8, size: [2]int, cell: int, cancel: ^bool = ni
 
 		for gx in 0..<m.cols {
 			s := sums[gx]
-			if s[3] == 0 { continue }
+			if s[3] == 0 do continue
 			m.colors[gy * m.cols + gx] = {u8(s[0] / s[3]), u8(s[1] / s[3]), u8(s[2] / s[3]), 255}
 		}
 	}
@@ -134,7 +134,7 @@ edit_blur_make :: proc(rgba: []u8, size: [2]int, radius: int, cancel: ^bool = ni
 	cell = max(radius / EDIT_BLUR_DOWN, 1)
 	mos := edit_mosaic_make(rgba, size, cell, cancel)
 	defer edit_mosaic_free(&mos)
-	if len(mos.colors) == 0 { return nil, {}, cell }
+	if len(mos.colors) == 0 do return nil, {}, cell
 	small := pic.Image {pixels = slice.to_bytes(mos.colors), width = mos.cols, height = mos.rows}
 	out   := pic.blur(small, f32(radius) / f32(cell), allocator)
 	return out.pixels, {out.width, out.height}, cell
@@ -190,7 +190,7 @@ edit_picture_make :: proc(rgba: []u8, size: [2]int, ops: []Edit_Op, allocator: A
 		}
 		if owned { memory.free(img.pixels, allocator) }
 		img, owned = next, true
-		if img.width <= 0 || img.height <= 0 { return nil, {} }
+		if img.width <= 0 || img.height <= 0 do return nil, {}
 	}
 
 	if !owned { img.pixels = (slice.clone(rgba, allocator) or_else nil) }
@@ -211,7 +211,7 @@ edit_edge_color :: proc(rgba: []u8, size: [2]int, box: Edit_Box) -> u32 {
 // border, or the picture is of one colour. It reads every pixel: the window runs it on the chores.
 edit_trim_box :: proc(rgba: []u8, size: [2]int) -> (box: Edit_Box, ok: bool) {
 	r := pic.trim_bounds(pic.Image {pixels = rgba, width = size.x, height = size.y}, EDIT_TRIM_TOLERANCE)
-	if r.w <= 0 || r.h <= 0 || (r.w == size.x && r.h == size.y) { return {}, false }
+	if r.w <= 0 || r.h <= 0 || (r.w == size.x && r.h == size.y) do return {}, false
 	return {{f32(r.x), f32(r.y)}, {f32(r.x + r.w), f32(r.y + r.h)}}, true
 }
 
@@ -264,9 +264,9 @@ paint_body :: proc(dc: ^draw.Context, p: ^Edit_Paint, s: ^Edit_Shape) {
 		stroke(dc, &path, w, color, s.style.dash)
 	case .Arrow:
 		pts := [2]Edit_Vec {target(p, s.a), target(p, s.b)}
-		paint_arrow(dc, pts[:], w, doc.scale * p.zoom, color, s.style.heads, s.style.dash)
+		paint_arrow(dc, pts, w, doc.scale * p.zoom, color, s.style.heads, s.style.dash)
 	case .Pen:
-		if s.points.count == 0 { return }
+		if s.points.count == 0 do return
 		pts := (memory.make_slice(Edit_Vec, s.points.count, context.temp_allocator) or_else nil)
 
 		for q, i in collections.to_slice(&s.points) { pts[i] = target(p, q) }
@@ -314,7 +314,7 @@ stroke :: proc(dc: ^draw.Context, path: ^draw.Path, w: f32, color: draw.Color, d
 		draw.path_stroke(dc, path, w, color)
 	case .Dashed, .Dotted:
 		pattern := (dash == .Dashed ?EDIT_DASHED: EDIT_DOTTED) * w
-		dashes  := draw.path_dash(path, pattern[:], allocator = context.temp_allocator)
+		dashes  := draw.path_dash(path, pattern, allocator = context.temp_allocator)
 		draw.path_stroke(dc, &dashes, w, color)
 	}
 }
@@ -351,7 +351,7 @@ balloon_outline :: proc(path: ^draw.Path, r: draw.Rect, radius: f32, tip: Edit_V
 	tail :: proc(path: ^draw.Path, from, to: f32, along: f32, k: f32, fixed: f32, tip: Edit_Vec, across: bool) {
 		lo, hi := min(from, to), max(from, to)
 		room   := (hi - lo) - 2 * k
-		if room <= 1 { return }
+		if room <= 1 do return
 		half   := min(room * EDIT_BALLOON_BASE, room) * 0.5
 		centre := clamp(along, lo + k + half, hi - k - half)
 		// (in the travel's direction: from `from` towards `to`)
@@ -461,7 +461,7 @@ paint_text :: proc(dc: ^draw.Context, p: ^Edit_Paint, s: ^Edit_Shape) {
 		sh   := font.shape(p.fonts, face, size, line, {}, context.temp_allocator)
 		draw.glyph_run_stroke(dc, size, {at.x, y}, other, sh.glyphs, size * EDIT_TEXT_OUTLINE)
 		draw.glyph_run(dc, size, {at.x, y}, color, sh.glyphs)
-		if nl < 0 { break }
+		if nl < 0 do break
 		rest = rest[nl + 1:]
 		y   += m.line_height
 	}
@@ -480,7 +480,7 @@ paint_lines :: proc(dc: ^draw.Context, p: ^Edit_Paint, s: ^Edit_Shape, origin: E
 	for {
 		nl := strings.index_byte(rest, '\n')
 		draw.text(dc, face, size, {at.x, y}, color, nl < 0 ?rest: rest[:nl])
-		if nl < 0 { break }
+		if nl < 0 do break
 		rest = rest[nl + 1:]
 		y   += m.line_height
 	}
@@ -492,7 +492,7 @@ paint_lines :: proc(dc: ^draw.Context, p: ^Edit_Paint, s: ^Edit_Shape, origin: E
 @(private = "file")
 paint_arrow :: proc(dc: ^draw.Context, pts: []Edit_Vec, w, k: f32, color: draw.Color, heads: Edit_Heads, dash: Edit_Dash) {
 	n := len(pts)
-	if n == 0 { return }
+	if n == 0 do return
 	full: f32
 
 	for i in 1..<n { full += vec_length(pts[i] - pts[i - 1]) }
@@ -571,7 +571,7 @@ paint_step :: proc(dc: ^draw.Context, p: ^Edit_Paint, s: ^Edit_Shape) {
 	if filled { draw.rect(dc, { c - r, c + r }, edit_color(s.style.color), r, max(r * EDIT_STEP_RING, 1)) }
 	size := edit_text_px(p.doc, s) * p.zoom * 0.8
 	buf: [32]u8
-	text := edit_step_label(buf[:], s.number, s.style.step_format)
+	text := edit_step_label(buf, s.number, s.style.step_format)
 	tw   := font.text_width(p.fonts, p.font_id, size, text)
 	if tw > r * EDIT_STEP_LABEL {
 		size *= r * EDIT_STEP_LABEL / tw
@@ -592,10 +592,10 @@ picture_cut :: proc(p: ^Edit_Paint, box: Edit_Box) -> (r: Edit_Box, ok: bool) {
 @(private = "file")
 paint_blur :: proc(dc: ^draw.Context, p: ^Edit_Paint, box: Edit_Box, radius: int) {
 	r, inside := picture_cut(p, box)
-	if !inside { return }
+	if !inside do return
 
 	for b in p.blurs {
-		if b.radius != radius || b.tex == 0 { continue }
+		if b.radius != radius || b.tex == 0 do continue
 		c := f32(b.cell)
 		draw.image(dc, b.tex, target_box(p, r), {r.min / c, r.max / c})
 		return
@@ -608,7 +608,7 @@ paint_blur :: proc(dc: ^draw.Context, p: ^Edit_Paint, box: Edit_Box, radius: int
 @(private = "file")
 paint_mosaic :: proc(dc: ^draw.Context, p: ^Edit_Paint, box: Edit_Box, cell_px: int) {
 	r, inside := picture_cut(p, box)
-	if !inside { return }
+	if !inside do return
 	m: ^Edit_Mosaic
 
 	for &x in p.mosaics { if x.cell == cell_px && len(x.colors) > 0 { m = &x; break } }
@@ -627,7 +627,7 @@ paint_mosaic :: proc(dc: ^draw.Context, p: ^Edit_Paint, box: Edit_Box, cell_px: 
 		for gx in x0..<x1 {
 			cell := Edit_Box {{f32(gx) * c, f32(gy) * c}, {f32(gx + 1) * c + seam, f32(gy + 1) * c + seam}}
 			cut  := Edit_Box {{max(cell.min.x, r.min.x), max(cell.min.y, r.min.y)}, {min(cell.max.x, r.max.x), min(cell.max.y, r.max.y)}}
-			if cut.max.x <= cut.min.x || cut.max.y <= cut.min.y { continue }
+			if cut.max.x <= cut.min.x || cut.max.y <= cut.min.y do continue
 			v := m.colors[gy * m.cols + gx]
 			draw.rect(dc, target_box(p, cut), draw.srgb(f32(v[0]) / 255, f32(v[1]) / 255, f32(v[2]) / 255))
 		}
@@ -661,7 +661,7 @@ Edit_Export :: struct {
 edit_export_begin :: proc(ex: ^Edit_Export, purpose: Edit_Export_Purpose, doc: ^Edit_Doc) {
 	edit_export_free(ex)
 	x, y, w, h := edit_output_box(doc)
-	ex^         = {purpose = purpose, box = {x, y, w, h}, due = true}
+	ex^         = {.purpose, box = {x, y, w, h}, due = true}
 }
 
 edit_export_free :: proc(ex: ^Edit_Export) {
@@ -674,7 +674,7 @@ edit_export_free :: proc(ex: ^Edit_Export) {
 // In a frame of the editor (a custom draw): the composition drawn into offscreen targets, their copies recorded.
 // `paint` is the screen's: its place is changed here.
 edit_export_record :: proc(dc: ^draw.Context, ex: ^Edit_Export, paint: Edit_Paint) {
-	if !ex.due { return }
+	if !ex.due do return
 	ex.due      = false
 	ex.recorded = true
 	p     := paint
@@ -690,19 +690,19 @@ edit_export_record :: proc(dc: ^draw.Context, ex: ^Edit_Export, paint: Edit_Pain
 			edit_paint(dc, &p)
 			id := draw.offscreen_end(dc)
 			if id == 0 { ex.failed = true; return }
-			collections.append(&ex.tiles, Edit_Tile {id = id, at = {tx, ty}, size = size})
+			collections.append(&ex.tiles, Edit_Tile {.id, at = {tx, ty}, .size})
 		}
 	}
 }
 
 // After a frame: the tiles read so far. Ready: `shot` is the picture (owned), at the size of the part kept.
 edit_export_poll :: proc(r: ^render.Renderer, ex: ^Edit_Export, source: Source) -> (shot: Shot, status: render.Capture_Status) {
-	if ex.failed { return {}, .Failed }
-	if !ex.recorded { return {}, .Pending }
+	if ex.failed do return {}, .Failed
+	if !ex.recorded do return {}, .Pending
 	waiting := false
 
 	for &t in collections.to_slice(&ex.tiles) {
-		if t.pixels != nil { continue }
+		if t.pixels != nil do continue
 		pixels, size, st := render.readback_poll(r, t.id)
 		switch st {
 		case .Ready:
@@ -716,7 +716,7 @@ edit_export_poll :: proc(r: ^render.Renderer, ex: ^Edit_Export, source: Source) 
 		}
 	}
 
-	if waiting { return {}, .Pending }
+	if waiting do return {}, .Pending
 	w, h       := ex.box[2], ex.box[3]
 	shot.size   = {w, h}
 	shot.source = source

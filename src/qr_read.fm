@@ -10,7 +10,7 @@ qr :: #import "trame:qr"
 qr_read :: proc(shot: Shot, allocator: Allocator = context.allocator) -> (text: string, ok: bool) {
 	d, err := qr.decode_rgba(shot.rgba, shot.size.x, shot.size.y, shot.size.x * 4)
 	defer qr.decoded_destroy(&d)
-	if err != .None { return "", false }
+	if err != .None do return "", false
 	return qr_text(d.data, allocator), true
 }
 

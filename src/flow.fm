@@ -37,7 +37,7 @@ SOURCES_SELECTED :: bit_set[Source] {.Region, .Color, .Ruler}
 
 // The source a capture of `s` takes: a last region with none chosen yet is a region chosen now.
 source_resolve :: proc(s: Source, has_last_region: bool) -> Source {
-	if s == .Last_Region && !has_last_region { return .Region }
+	if s == .Last_Region && !has_last_region do return .Region
 	return s
 }
 
@@ -110,7 +110,7 @@ flow_step :: proc(f: Flow, e: Flow_Event) -> (next: Flow, ok: bool) {
 	case Flow_Capturing:
 		#partial switch v in e {
 		case Flow_Captured:
-			if s.source in SOURCES_SELECTED { return Flow_Selecting { s.source }, true }
+			if s.source in SOURCES_SELECTED do return Flow_Selecting { s.source }, true
 			return Flow_Encoding {s.source}, true
 		case Flow_Capture_Failed: return Flow_Failed {s.source, v.error}, true
 		case Flow_Cancelled: return Flow_Idle {}, true
@@ -118,10 +118,10 @@ flow_step :: proc(f: Flow, e: Flow_Event) -> (next: Flow, ok: bool) {
 	case Flow_Selecting:
 		#partial switch v in e {
 		case Flow_Confirmed:
-			if s.source != .Region { break } // (a colour is picked, not confirmed; the ruler takes nothing)
+			if s.source != .Region do break // (a colour is picked, not confirmed; the ruler takes nothing)
 			return Flow_Encoding {.Region}, true
 		case Flow_Picked:
-			if s.source != .Color { break }
+			if s.source != .Color do break
 			return Flow_Idle {}, true
 		case Flow_Cancelled: return Flow_Idle {}, true
 		case Flow_Capture_Failed: return Flow_Failed {s.source, v.error}, true

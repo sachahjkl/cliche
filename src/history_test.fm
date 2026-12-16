@@ -3,13 +3,12 @@
 #import "base:target"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 #import "std:strings"
 #import "std:testing"
 
 @(private = "file")
 entry :: proc(id: u64, time_ms: i64, kind: History_Kind, path: string = "", url: string = "", text: string = "", bytes: i64 = 0) -> History_Entry {
-	return {id = id, time_ms = time_ms, kind = kind, path = path, url = url, text = text, bytes = bytes}
+	return {.id, .time_ms, .kind, .path, .url, .text, .bytes}
 }
 
 @(private = "file")
@@ -269,9 +268,9 @@ missing_files_are_marked :: proc(t: ^testing.T) {
 
 @(private = "file")
 slice_is :: proc(a, b: []u64) -> bool {
-	if len(a) != len(b) { return false }
+	if len(a) != len(b) do return false
 
-	for x, i in a { if x != b[i] { return false } }
+	for x, i in a { if x != b[i] do return false }
 
 	return true
 }

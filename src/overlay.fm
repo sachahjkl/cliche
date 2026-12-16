@@ -97,11 +97,11 @@ Overlay :: struct {
 // ruler (`mode`). False: no window could open.
 overlay_show :: proc(app: ^App, mode: Overlay_Mode) -> bool {
 	o := &app.overlay
-	if !app.has_desktop { return false }
+	if !app.has_desktop do return false
 	f := app.desktop.frame
 	// Validate the frame before opening overlay windows so Windows never leaks an unrendered topmost window.
-	if f.width <= 0 || f.height <= 0 || len(f.pixels) == 0 { return false }
-	if !overlay_windows_match(app) { return false }
+	if f.width <= 0 || f.height <= 0 || len(f.pixels) == 0 do return false
+	if !overlay_windows_match(app) do return false
 	r    := &app.shared.r
 	most := render.max_texture_size(r)
 	// While resting on Vulkan, max_texture_size returns a fallback limit; check against the real limit only when awake.
@@ -126,7 +126,7 @@ overlay_show :: proc(app: ^App, mode: Overlay_Mode) -> bool {
 	// (the pointer's window last: where the system gives the keyboard to the last shown, it is there)
 	for last in ([2]bool { false, true }) {
 		for w in collections.to_slice(&o.windows) {
-			if (w.out == at) != last { continue }
+			if (w.out == at) != last do continue
 			if !o.placed { platform.set_fullscreen(w.host.win, true) }
 			if !w.visible {
 				app_host_show(&w.host, &w.surface_state)
@@ -148,8 +148,8 @@ overlay_show :: proc(app: ^App, mode: Overlay_Mode) -> bool {
 overlay_windows_match :: proc(app: ^App) -> bool {
 	o    := &app.overlay
 	outs := app.desktop.outputs
-	if len(outs) == 0 { return false }
-	if o.windows.count > 0 && !o.placed { return true } // (one fullscreen window: on the compositor's output)
+	if len(outs) == 0 do return false
+	if o.windows.count > 0 && !o.placed do return true // (one fullscreen window: on the compositor's output)
 	wanted := collections.array_make(Rect, len(outs), context.temp_allocator)
 
 	for out in outs {
@@ -184,7 +184,7 @@ overlay_windows_match :: proc(app: ^App) -> bool {
 			continue
 		}
 		collections.append(&o.windows, w)
-		if !o.placed { break } // (one fullscreen window covers what the compositor chooses)
+		if !o.placed do break // (one fullscreen window covers what the compositor chooses)
 	}
 
 	for w in collections.to_slice(&spare) { overlay_window_close(app, w) }
@@ -202,11 +202,11 @@ overlay_open :: proc(app: ^App, w: ^Overlay_Window, out: Rect) -> bool {
 	o      := &app.overlay
 	area   := overlay_area(out)
 	title  := APP_TITLE + " region"
-	opts   := host.Open_Options {title = title, size = {max(area[2], 1), max(area[3], 1)}, overlay = true, overlay_area = area, overlay_keyboard = .Exclusive}
+	opts   := host.Open_Options {.title, size = {max(area[2], 1), max(area[3], 1)}, overlay = true, overlay_area = area, overlay_keyboard = .Exclusive}
 	placed := host.host_open(&w.host, &app.shared, opts, overlay_build, app)
 	if !placed {
 		// (a fullscreen window cannot join placed ones: the compositor could put it on any output)
-		if o.windows.count > 0 || !host.host_open(&w.host, &app.shared, { title = title, size = { 1280, 720 } }, overlay_build, app) {
+		if o.windows.count > 0 || !host.host_open(&w.host, &app.shared, { .title, size = { 1280, 720 } }, overlay_build, app) {
 			log.error("the region's window cannot open")
 			return false
 		}
@@ -251,7 +251,7 @@ overlay_hide_windows :: proc(app: ^App) {
 
 overlay_hide :: proc(app: ^App) {
 	o := &app.overlay
-	if !o.visible { return }
+	if !o.visible do return
 	overlay_hide_windows(app)
 	overlay_texture_drop(app)
 	o.visible  = false
@@ -268,17 +268,17 @@ overlay_texture_drop :: proc(app: ^App) {
 // Ensures the frozen desktop picture is uploaded on `r` for the current device generation (handling row stride).
 overlay_texture :: proc(app: ^App, r: ^render.Renderer) -> render.Texture {
 	o := &app.overlay
-	if !app.has_desktop || r == nil { return 0 }
+	if !app.has_desktop || r == nil do return 0
 	f    := app.desktop.frame
 	w, h := int(f.width), int(f.height)
-	if w <= 0 || h <= 0 || len(f.pixels) == 0 { return 0 }
+	if w <= 0 || h <= 0 || len(f.pixels) == 0 do return 0
 	if o.tex != 0 && o.tex_size != { w, h } {
 		render.destroy_texture(r, o.tex)
 		o.tex, o.tex_size, o.tex_uploaded = 0, {}, false
 	}
 	if o.tex == 0 {
 		o.tex = render.create_texture_rgba(r, w, h, mips = false)
-		if o.tex == 0 { return 0 }
+		if o.tex == 0 do return 0
 		o.tex_size     = {w, h}
 		o.tex_uploaded = false
 	}
@@ -308,7 +308,7 @@ overlay_free :: proc(app: ^App) {
 // Before the frames: the output the fullscreen window covers now (its size is known once it is fullscreen).
 overlay_prepare :: proc(app: ^App) {
 	o := &app.overlay
-	if o.placed || o.windows.count == 0 { return } // (a placed window is on the output it was made for)
+	if o.placed || o.windows.count == 0 do return // (a placed window is on the output it was made for)
 	w   := o.windows.data[0]
 	out := overlay_output(app, w)
 	if out != w.out {
@@ -340,8 +340,8 @@ overlay_after_frame :: proc(app: ^App) {
 @(private = "file")
 overlay_bounds_at :: proc(app: ^App, p: Point) -> Rect {
 	o := &app.overlay
-	if !o.placed && o.windows.count > 0 { return o.windows.data[0].out }
-	if app.capture_use != .Picture { return overlay_output_at(app, p) }
+	if !o.placed && o.windows.count > 0 do return o.windows.data[0].out
+	if app.capture_use != .Picture do return overlay_output_at(app, p)
 	return outputs_bounds(app.desktop.outputs)
 }
 
@@ -355,9 +355,9 @@ overlay_output_at :: proc(app: ^App, p: Point) -> Rect {
 @(private = "file")
 overlay_pointer_output :: proc(app: ^App) -> Rect {
 	outs := app.desktop.outputs
-	if len(outs) == 0 { return {} }
+	if len(outs) == 0 do return {}
 	if app.desktop.has_pointer_output {
-		for o in outs { if o.id == app.desktop.pointer_output { return o.rect } }
+		for o in outs { if o.id == app.desktop.pointer_output do return o.rect }
 	}
 	return outs[0].rect
 }
@@ -369,7 +369,7 @@ overlay_output :: proc(app: ^App, w: ^Overlay_Window) -> Rect {
 	if len(outs) == 0 { return { app.desktop.frame.origin.x, app.desktop.frame.origin.y, 0, 0 } }
 	// (the compositor's word first: two monitors of the same size cannot be told apart by the window's)
 	if name := platform.window_output_name(w.host.win); name != "" {
-		for out in outs { if out.name == name { return out.rect } }
+		for out in outs { if out.name == name do return out.rect }
 	}
 	scale := overlay_scale(w)
 	size  := [2]i32 {i32(math.round(f32(w.host.win.size.x) / scale)), i32(math.round(f32(w.host.win.size.y) / scale))}
@@ -414,7 +414,7 @@ overlay_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Eve
 			p := overlay_point(w, e.pos)
 			o.pointer, o.has_pointer = p, true
 			if e.button == .Right { overlay_escape(o); continue }
-			if e.button != .Left { continue }
+			if e.button != .Left do continue
 			switch o.mode {
 			case .Picker: overlay_pick(app, p, .Shift in e.mods); continue
 			case .Ruler: ruler_press(&o.ruler, p); continue
@@ -426,11 +426,11 @@ overlay_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Eve
 				overlay_confirm(o, o.sel.rect)
 				continue
 			}
-			if selection_take(&o.sel, p) != .None { continue } // (a grip of what is chosen: moved or resized)
+			if selection_take(&o.sel, p) != .None do continue // (a grip of what is chosen: moved or resized)
 			o.sel.bounds = overlay_bounds_at(app, p) // (a recording's: the output of the press)
 			selection_press(&o.sel, p)
 		case .Mouse_Release:
-			if e.button != .Left || o.mode == .Picker { continue }
+			if e.button != .Left || o.mode == .Picker do continue
 			p := overlay_point(w, e.pos)
 			if o.mode == .Ruler {
 				ruler_release(&o.ruler, p, .Shift in e.mods)
@@ -511,7 +511,7 @@ overlay_picker_key :: proc(app: ^App, e: platform.Event) {
 	case .Down: d = {0, step}
 	case: return
 	}
-	if !o.has_pointer { return }
+	if !o.has_pointer do return
 	b        := o.sel.bounds
 	o.pointer = point_clamp(o.pointer + d, {b.x, b.y, b.w - 1, b.h - 1})
 }
@@ -521,7 +521,7 @@ overlay_picker_key :: proc(app: ^App, e: platform.Event) {
 overlay_pick :: proc(app: ^App, p: Point, rgb: bool) {
 	o     := &app.overlay
 	c, ok := frame_pixel(app.desktop.frame, p)
-	if !ok { return }
+	if !ok do return
 	o.picked, o.pick_rgb = c, rgb
 	o.decision = .Pick
 }
@@ -529,7 +529,7 @@ overlay_pick :: proc(app: ^App, p: Point, rgb: bool) {
 // The pointer's shape over the overlay: the grip it is on or holds, else a cross.
 @(private = "file")
 overlay_cursor :: proc(o: ^Overlay) -> platform.Cursor {
-	if o.mode != .Region { return .Crosshair }
+	if o.mode != .Region do return .Crosshair
 	g := o.hover_grip
 	if o.sel.dragging { g = o.sel.grip } // (a new rectangle being drawn: None, a cross)
 	switch g {
@@ -554,7 +554,7 @@ overlay_escape :: proc(o: ^Overlay) {
 
 @(private = "file")
 overlay_confirm :: proc(o: ^Overlay, r: Rect) {
-	if rect_empty(r) { return }
+	if rect_empty(r) do return
 	o.chosen   = r
 	o.decision = .Confirm
 }
@@ -597,7 +597,7 @@ overlay_build :: proc(h: ^host.Host, size: ui.Vec2) {
 	// (the magnifier on the window the pointer is over only: the others show what is chosen)
 	here := o.has_pointer && rect_contains(w.out, o.pointer)
 	d    := ui.frame_new(Overlay_Draw)
-	d^ = {app = app, frame = {app.desktop.frame.origin, app.desktop.frame.scale}, out = w.out, win_scale = overlay_scale(w), dim = app.settings.dim,
+	d^ = {.app, frame = {app.desktop.frame.origin, app.desktop.frame.scale}, out = w.out, win_scale = overlay_scale(w), dim = app.settings.dim,
 		pointer = o.pointer, magnifier = app.settings.magnifier && here, font = app.shared.font, font_size = ui.font_size()}
 	// (no widget takes the pointer here: the shape is asked of the state, which the host gives the window after the build)
 	h.state.cursor_request = overlay_cursor(o)
@@ -657,7 +657,7 @@ to_picture :: proc(d: ^Overlay_Draw, r: Rect) -> draw.Rect {
 }
 
 @(private = "file")
-overlay_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+overlay_draw :: proc(_: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	d    := (^Overlay_Draw)(user)
 	d.tex = overlay_texture(d.app, dc.renderer)
 	win  := to_window(d, d.out)
@@ -767,9 +767,9 @@ overlay_magnifier :: proc(d: ^Overlay_Draw, dc: ^draw.Context, win: draw.Rect) {
 		x := dst.min.x + fs * 0.5
 		if d.has_swatch {
 			// (the colour taken, as a square before its words)
-			sw := draw.Rect {{x, strip.min.y + fs * 0.3}, {x + fs, strip.min.y + fs * 1.3}}
-			c  := d.swatch
-			draw.rect(dc, sw, draw.srgb(f32(c.r) / 255, f32(c.g) / 255, f32(c.b) / 255)) // (a pixel's values are sRGB)
+			sw     := draw.Rect {{x, strip.min.y + fs * 0.3}, {x + fs, strip.min.y + fs * 1.3}}
+			swatch := d.swatch
+			draw.rect(dc, sw, draw.srgb(f32(swatch.r) / 255, f32(swatch.g) / 255, f32(swatch.b) / 255)) // (a pixel's values are sRGB)
 			draw.rect(dc, sw, {1, 1, 1, 0.8}, 0, max(math.round(s), 1))
 			x += fs * 1.5
 		}

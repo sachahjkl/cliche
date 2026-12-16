@@ -34,7 +34,7 @@ the_file_gives_back_the_workflows :: proc(t: ^testing.T) {
 	param(mark, "color").color = {1, 2, 3, 4}
 
 	for &n in collections.to_slice(&wf.graph.nodes) {
-		if Node_Kind(n.kind) != .Capture { continue }
+		if Node_Kind(n.kind) != .Capture do continue
 		keys := param(&n, "shortcut")
 		memory.free(keys.text, context.allocator)
 		keys.text = (strings.clone("Ctrl+Alt+E", context.allocator) or_else "")
@@ -116,7 +116,7 @@ a_broken_or_missing_file_gives_the_defaults :: proc(t: ^testing.T) {
 	testing.expect(t, why != "")
 
 	dir, err := os.temp_directory(context.temp_allocator)
-	if err != .None { return }
+	if err != .None do return
 	path  := strings.concatenate([]string {dir, "/cliche-test-workflows.json"}, context.temp_allocator) or_else ""
 	aside := strings.concatenate([]string {path, ".broken"}, context.temp_allocator) or_else ""
 	defer { _ = os.remove(path); _ = os.remove(aside) }
@@ -185,8 +185,8 @@ an_edit_keeps_the_graph_valid :: proc(t: ^testing.T) {
 	replaced, linked := flowgraph.link(&g, &CATALOG, {capture, 0, b, 0})
 	testing.expect(t, linked)
 	testing.expect_value(t, replaced.?, flowgraph.Link {a, 0, b, 0}) // (an input takes one link)
-	deleted := [2]u64 {capture, a}
-	testing.expect_value(t, flowgraph.nodes_delete(&g, &CATALOG, deleted[:]), 1) // (Capture stays: its min_count)
+	deleted := [capture, a]
+	testing.expect_value(t, flowgraph.nodes_delete(&g, &CATALOG, deleted), 1) // (Capture stays: its min_count)
 
 	for l in collections.to_slice(&g.links) { testing.expect(t, l.from_node != a && l.to_node != a) }
 }
@@ -243,7 +243,7 @@ the_catalog_follows_the_node_kinds :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(CATALOG.nodes), len(Node_Kind))
 
 	for k in Node_Kind {
-		if int(k) >= len(CATALOG.nodes) { break }
+		if int(k) >= len(CATALOG.nodes) do break
 		testing.expect_value(t, CATALOG.nodes[int(k)].name, strings.to_lower(node_kind_name(k), context.temp_allocator) or_else "")
 	}
 }

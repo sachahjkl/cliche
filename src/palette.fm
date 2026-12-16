@@ -20,7 +20,7 @@ EDITOR_PALETTE_CHOICES_FILE :: "editor_palette_choices.txt"
 
 // Where a palette's usage memory is ("" in a headless window: the screenshots, the tests, memory only).
 palette_choices_path :: proc(name: string, headless: bool, allocator: Allocator = context.temp_allocator) -> string {
-	if headless { return "" }
+	if headless do return ""
 	return path_join(platform.user_dir(.State, APP_FOLDER, context.temp_allocator), name, allocator)
 }
 
@@ -50,12 +50,12 @@ captures_source :: proc(app: ^App) -> ui.Palette_Source {
 
 // (at each build while the palette is open) The history changed: the captures are read again.
 @(private = "file")
-captures_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
+captures_poll :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	src.version = (^App)(src.user).history_window.history.version + 1
 }
 
 @(private = "file")
-captures_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+captures_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app     := (^App)(src.user)
 	h       := &app.history_window.history
 	entries := collections.to_slice(&h.entries)
@@ -67,9 +67,9 @@ captures_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 		e         := entries[len(entries) - 1 - i]
 		detail    := e.url != "" ?e.url: e.path
 		kind_text := history_kind_text(e.kind)
-		tags      := [1]string {kind_text}
+		tags      := [kind_text]
 		a.items[i] = ui.palette_item_clone({
-				id = palette_id(e.id), title = history_name(e), detail = detail, icon = capture_icon(e), group = kind_text,
+				id = palette_id(e.id), title = history_name(e), .detail, icon = capture_icon(e), group = kind_text,
 				tags = tags[:],
 			}, al)
 	}
@@ -79,7 +79,7 @@ captures_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 
 @(private = "file")
 capture_icon :: proc(e: History_Entry) -> string {
-	if e.missing { return lucide.FILE }
+	if e.missing do return lucide.FILE
 	switch e.kind {
 	case .Region, .Screen, .Window, .Picture: return lucide.IMAGE
 	case .Video, .Gif: return lucide.FILM
@@ -104,12 +104,12 @@ workflows_source :: proc(app: ^App) -> ui.Palette_Source {
 
 // (at each build while the palette is open) The workflows changed: they are read again.
 @(private = "file")
-workflows_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
+workflows_poll :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	src.version = (^App)(src.user).workflows.version + 1
 }
 
 @(private = "file")
-workflows_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+workflows_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app  := (^App)(src.user)
 	list := collections.to_slice(&app.workflows.set.list)
 	a: ui.Palette_Answer

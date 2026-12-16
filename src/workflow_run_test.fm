@@ -14,7 +14,7 @@ picture :: proc(w, h: int) -> Shot {
 
 	for &b in rgba { b = 128 }
 
-	return {rgba = rgba, size = {w, h}, source = .Region, scale = 1}
+	return {.rgba, size = {w, h}, source = .Region, scale = 1}
 }
 
 // A graph of `kinds` (Capture first), linked port 0 to port 0 by `links` (places in `kinds`). The node ids are the
@@ -61,7 +61,7 @@ done_with_picture :: proc(run: ^Run, node: int, w, h: int) -> bool {
 @(private = "file")
 done_with_text :: proc(run: ^Run, node: int, kind: flowgraph.Port_Kind, text: string, origin: Node_Kind) -> bool {
 	r: flowgraph.Result
-	r.outputs[0] = run_value(kind, {text = (strings.clone(text, context.allocator) or_else ""), origin = origin})
+	r.outputs[0] = run_value(kind, {text = (strings.clone(text, context.allocator) or_else ""), .origin})
 	return flowgraph.run_finish(&run.flow, node, r)
 }
 
@@ -183,7 +183,7 @@ the_capture_node_says_its_shortcut_delay_and_pointer :: proc(t: ^testing.T) {
 	capture_shortcut_set(shot, "Ctrl+Alt+E")
 
 	for &n in collections.to_slice(&shot.graph.nodes) {
-		if Node_Kind(n.kind) != .Capture { continue }
+		if Node_Kind(n.kind) != .Capture do continue
 		flowgraph.param(&CATALOG, &n, "source").number = f64(Source.All_Screens)
 		flowgraph.param(&CATALOG, &n, "delay").number  = 3
 		flowgraph.param(&CATALOG, &n, "cursor").number = 1
@@ -201,7 +201,7 @@ the_capture_node_says_its_shortcut_delay_and_pointer :: proc(t: ^testing.T) {
 @(private = "file")
 capture_shortcut_set :: proc(wf: ^flowgraph.Graph_Entry, keys: string) {
 	for &n in collections.to_slice(&wf.graph.nodes) {
-		if Node_Kind(n.kind) != .Capture { continue }
+		if Node_Kind(n.kind) != .Capture do continue
 		p := flowgraph.param(&CATALOG, &n, "shortcut")
 		memory.free(p.text, context.allocator)
 		p.text = (strings.clone(keys, context.allocator) or_else "")
@@ -222,7 +222,7 @@ a_default_region_is_kept_only_when_edited :: proc(t: ^testing.T) {
 		testing.expect(t, other != nil && other != wf && !workflow_has(other, .Annotate), "the other captures skip the editor")
 	}
 
-	if wf == nil { return }
+	if wf == nil do return
 	annotate := -1
 
 	for n, i in collections.to_slice(&wf.graph.nodes) { if Node_Kind(n.kind) == .Annotate { annotate = i } }
@@ -444,7 +444,7 @@ a_run_copies_its_workflow :: proc(t: ^testing.T) {
 	defer run_free(&run)
 	// (the user changes the workflow while it runs: the run keeps what it started with)
 	gone := [1]u64 {2}
-	flowgraph.nodes_delete(&g, &CATALOG, gone[:])
+	flowgraph.nodes_delete(&g, &CATALOG, gone)
 	testing.expect_value(t, len(run_tasks(&run)), 1)
 }
 
@@ -495,7 +495,7 @@ a_run_starts_from_a_file_or_a_text :: proc(t: ^testing.T) {
 	defer workflows_free(&ws)
 	wf := workflows_for(&ws, .Clipboard)
 	testing.expect(t, wf != nil && wf == workflows_for(&ws, .Upload_File), "the clipboard and the files run one workflow")
-	if wf == nil { return }
+	if wf == nil do return
 	upload := -1
 
 	for n, i in collections.to_slice(&wf.graph.nodes) { if Node_Kind(n.kind) == .Upload { upload = i } }

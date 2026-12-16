@@ -29,8 +29,8 @@ app_record_trigger :: proc(app: ^App, format: Record_Format) {
 		app_record_stop(app)
 		return
 	}
-	if record_busy(app.record) { return } // (its region being chosen, or its end being written)
-	if !app_record_step(app, Record_Trigger { format }) { return }
+	if record_busy(app.record) do return // (its region being chosen, or its end being written)
+	if !app_record_step(app, Record_Trigger { format }) do return
 	if !app_capture_start(app, .Region, { trigger = .Region }, .Record) {
 		// (a screenshot is being taken: the recording waits for none)
 		app_record_step(app, Record_Cancelled {})
@@ -49,12 +49,12 @@ app_record_chosen :: proc(app: ^App, r: Rect) {
 	app_step(app, Flow_Cancelled {})
 	app.record_output = overlay_output_at(app, {r.x, r.y}) // (a recording's rectangle stays on one output)
 	app_desktop_drop(app)
-	if !app_record_step(app, Record_Chosen {}) { return }
+	if !app_record_step(app, Record_Chosen {}) do return
 	app.record_region = r
 	app_tray_menu(app)
-	if record_overlay_show(app) { return }
+	if record_overlay_show(app) do return
 	app_record_start(app)
-	if !record_running(app.record) || !app.settings.record_notify { return }
+	if !record_running(app.record) || !app.settings.record_notify do return
 	keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif: .Record]
 	body := keys != "" ?fmt.temp(i18n.tr("Press {} again, or click Cliche's icon, to stop it."), keys): i18n.tr("Click Cliche's icon in the notification area to stop it.")
 	app_announce(app, .Info, i18n.tr("Recording"), body)
@@ -62,7 +62,7 @@ app_record_chosen :: proc(app: ^App, r: Rect) {
 
 // The Record button, the same keys, the tray: the recorder starts on the live screen.
 app_record_start :: proc(app: ^App) {
-	if !app_record_step(app, Record_Start {}) { return }
+	if !app_record_step(app, Record_Start {}) do return
 	s := &app.settings
 	job := Record_Job {
 		format = record_format(app.record), source = capture.Stream_Region {app.record_region}, kind = .Region,
@@ -114,8 +114,8 @@ app_record_abandoned :: proc(app: ^App, failed: bool) {
 
 // The recorder's messages, in order.
 app_record_messages :: proc(app: ^App) {
-	for m in recorder_take(&app.recorder) {
-		m := m
+	for message in recorder_take(&app.recorder) {
+		m := message
 		defer record_message_free(&m)
 		switch v in m {
 		case Record_Opened:
@@ -130,7 +130,7 @@ app_record_messages :: proc(app: ^App) {
 			if v.error == .None { app_record_step(app, Record_Finished {}) } else { app_record_step(app, Record_Fail { v.error }) }
 			recorder_join(&app.recorder)
 			app_record_end(app)
-			if discarding { continue } // (the file is deleted: nothing to tell)
+			if discarding do continue // (the file is deleted: nothing to tell)
 			app_record_told(app, v.path, v.bytes, v.length_ms)
 			if v.error == .None && v.path != "" && app.settings.record_reveal { ui.open(v.path, .Reveal) }
 		}
@@ -154,7 +154,7 @@ app_record_told :: proc(app: ^App, path: string, bytes, length_ms: i64) {
 	case Record_Done:
 		title = s.format == .Gif ?i18n.tr("GIF saved"): i18n.tr("Recording saved")
 		size := [2]int {int(app.record_region.w), int(app.record_region.h)}
-		app.notice_entry = history_note(app, {kind = s.format == .Gif ? .Gif: .Video, path = path, size = size, bytes = bytes, length_ms = length_ms})
+		app.notice_entry = history_note(app, {kind = s.format == .Gif ? .Gif: .Video, .path, .size, .bytes, .length_ms})
 		body = record_notice_body(path, bytes, length_ms)
 	case Record_Failed:
 		title, body = i18n.tr("No recording"), i18n.tr(RECORD_ERROR_TEXT[s.error])

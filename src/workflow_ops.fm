@@ -103,11 +103,11 @@ node_work :: proc(j: ^Job_Node, fonts: ^host.Worker_Fonts) -> (out: Result_Node)
 		if len(out.clipboard_png) == 0 { return node_failed(out, i18n.tr("the picture cannot go to the clipboard")) }
 	case .Save_File:
 		path, size, bytes, err := node_save(n, shot, j.defaults)
-		if err != "" { return node_failed(out, err) }
-		out.result.outputs[0] = run_value(PORT_FILE, {text = path, size = size, bytes = bytes, origin = .Save_File})
+		if err != "" do return node_failed(out, err)
+		out.result.outputs[0] = run_value(PORT_FILE, {text = path, .size, .bytes, origin = .Save_File})
 	case .Upload:
 		url, problem := node_upload(n, out.input, j.defaults)
-		if problem != "" { return node_failed(out, problem) }
+		if problem != "" do return node_failed(out, problem)
 		out.result.outputs[0] = run_value(PORT_URL, {text = url, origin = .Upload})
 	case .Shorten_Url:
 		address := strings.trim_space(in_text)
@@ -146,20 +146,20 @@ node_work :: proc(j: ^Job_Node, fonts: ^host.Worker_Fonts) -> (out: Result_Node)
 		if os.remove(in_text) != .None && os.exists(in_text) { return node_failed(out, i18n.tr("the file cannot be deleted")) }
 	case .Make_Qr:
 		made, problem := qr_picture(n, in_text)
-		if problem != "" { return node_failed(out, problem) }
+		if problem != "" do return node_failed(out, problem)
 		out.result.outputs[0] = run_value(PORT_IMAGE, {shot = made, origin = .Make_Qr})
 		if j.thumbnail { out.thumbnail, out.thumbnail_size = thumbnail_of(made) }
 		return
 	case .Read_Qr:
 		text, ok := qr_read(shot)
 		if !ok { return node_failed(out, i18n.tr(FLOW_ERROR_TEXT[.No_Qr])) }
-		out.result.outputs[0] = run_value(PORT_TEXT, {text = text, origin = .Read_Qr})
+		out.result.outputs[0] = run_value(PORT_TEXT, {.text, origin = .Read_Qr})
 	case .Read_Text:
 		langs := flowgraph.param_text(&CATALOG, n, "languages")
 		if langs == "" { langs = j.defaults.languages }
 		text, err := ocr_read(shot, strings.trim_space(langs))
 		if err != .None { return node_failed(out, i18n.tr(FLOW_ERROR_TEXT[err])) }
-		out.result.outputs[0] = run_value(PORT_TEXT, {text = text, origin = .Read_Text})
+		out.result.outputs[0] = run_value(PORT_TEXT, {.text, origin = .Read_Text})
 	case .Show_In_Folder:
 		if in_text == "" || !platform.reveal_in_folder(in_text) { return node_failed(out, i18n.tr("the file cannot be shown in its folder")) }
 	case:
@@ -197,10 +197,10 @@ node_transform :: proc(n: ^flowgraph.Node, shot: Shot, fonts: ^host.Worker_Fonts
 	case .Crop:
 		l, t, r, b := flowgraph.param_int(&CATALOG, n, "left"), flowgraph.param_int(&CATALOG, n, "top"), flowgraph.param_int(&CATALOG, n, "right"), flowgraph.param_int(&CATALOG, n, "bottom")
 		w, h       := shot.size.x - l - r, shot.size.y - t - b
-		if w <= 0 || h <= 0 { return }
+		if w <= 0 || h <= 0 do return
 		made = pic.crop(src, l, t, w, h)
 	case .Rotate:
-		quarters := [3]int {1, 2, 3} // (90° right, 180°, 90° left: quarter turns clockwise)
+		quarters := [1, 2, 3] // (90° right, 180°, 90° left: quarter turns clockwise)
 		made      = pic.rotate(src, quarters[flowgraph.param_int(&CATALOG, n, "turn")])
 	case .Flip:
 		made = pic.flip(src, horizontal = flowgraph.param_int(&CATALOG, n, "direction") == 0)
@@ -255,7 +255,7 @@ node_transform :: proc(n: ^flowgraph.Node, shot: Shot, fonts: ^host.Worker_Fonts
 	case .Capture, .Annotate, .Ask, .Condition, .Copy_Image, .Save_File, .Upload, .Shorten_Url, .Share_Url, .Copy_Text, .Read_Qr, .Read_Text, .Make_Qr, .Notify, .Show_In_Folder, .Open, .Pin, .Delete_File, .Add_To_History:
 		return
 	}
-	if made.pixels == nil || made.width <= 0 || made.height <= 0 { return }
+	if made.pixels == nil || made.width <= 0 || made.height <= 0 do return
 	return {rgba = made.pixels, size = {made.width, made.height}}, true
 }
 
@@ -331,13 +331,13 @@ UPLOAD_FILE_MAX :: 1 << 30
 @(private = "file")
 node_upload :: proc(n: ^flowgraph.Node, input: flowgraph.Value, d: Node_Defaults) -> (url: string, problem: string) {
 	data := run_data(input)
-	if data == nil { return "", i18n.tr("nothing came in") }
+	if data == nil do return "", i18n.tr("nothing came in")
 	file: []u8
 	file_name: string
 	switch input.kind {
 	case PORT_IMAGE:
 		shot := data.shot
-		if shot.rgba == nil { return "", i18n.tr("no picture came in") }
+		if shot.rgba == nil do return "", i18n.tr("no picture came in")
 		file      = png.encode(shot.rgba, shot.size.x, shot.size.y, .Fast)
 		file_name = name_expand(d.pattern != "" ?d.pattern: DEFAULT_NAME_PATTERN, stamp_now(), shot.source, context.temp_allocator)
 	case PORT_FILE:
@@ -347,7 +347,7 @@ node_upload :: proc(n: ^flowgraph.Node, input: flowgraph.Value, d: Node_Defaults
 		file      = read
 		file_name = data.text[strings.last_index_any(data.text, "/\\") + 1:]
 	case:
-		if data.text == "" { return "", i18n.tr("no text came in") }
+		if data.text == "" do return "", i18n.tr("no text came in")
 		file = (memory.make_slice(u8, len(data.text), context.allocator) or_else nil)
 		copy(file, transmute([]u8) data.text)
 		file_name = name_with_extension(name_expand(d.pattern != "" ?d.pattern: DEFAULT_NAME_PATTERN, stamp_now(), .Region, context.temp_allocator), ".txt")
@@ -371,8 +371,8 @@ node_upload :: proc(n: ^flowgraph.Node, input: flowgraph.Value, d: Node_Defaults
 
 // Whether the text of `v` is a web address (an upload's, or a text that starts as one), not a file's path.
 text_is_address :: proc(v: flowgraph.Value, text: string) -> bool {
-	if v.kind == PORT_URL { return true }
-	if v.kind == PORT_FILE { return false }
+	if v.kind == PORT_URL do return true
+	if v.kind == PORT_FILE do return false
 	return strings.has_prefix(text, "http://") || strings.has_prefix(text, "https://") || strings.has_prefix(text, "www.")
 }
 
@@ -380,7 +380,7 @@ text_is_address :: proc(v: flowgraph.Value, text: string) -> bool {
 // there is none (temp allocator).
 @(private = "file")
 qr_picture :: proc(n: ^flowgraph.Node, text: string) -> (shot: Shot, problem: string) {
-	if text == "" { return {}, i18n.tr("no text came in") }
+	if text == "" do return {}, i18n.tr("no text came in")
 	code, err := qr.encode(text, .Medium, context.temp_allocator)
 	if err != .None { return {}, i18n.tr("the text is too long for a QR code") }
 	side        := max(flowgraph.param_int(&CATALOG, n, "module"), 1)
@@ -393,7 +393,7 @@ qr_picture :: proc(n: ^flowgraph.Node, text: string) -> (shot: Shot, problem: st
 
 	for y in 0..<code.size {
 		for x in 0..<code.size {
-			if !qr.module(code, x, y) { continue }
+			if !qr.module(code, x, y) do continue
 			pic.fill_rect(img, {(x + margin) * side, (y + margin) * side, side, side}, dark)
 		}
 	}
@@ -410,13 +410,13 @@ picture_decode :: proc(data: []u8) -> (rgba: []u8, size: [2]int, ok: bool) {
 	case len(data) >= 2 && data[0] == 'B' && data[1] == 'M': mime = "image/bmp"
 	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP":
 		img, decoded := pic.webp_decode(data)
-		if !decoded { return }
+		if !decoded do return
 		return img.pixels, {img.width, img.height}, true
 	case:
 		return
 	}
 	img, decoded := platform.clipboard_image_decode(mime, data)
-	if !decoded { return }
+	if !decoded do return
 	memory.free(img.png, context.allocator)
 	return img.rgba, img.size, true
 }
@@ -478,7 +478,7 @@ run_input_work :: proc(j: ^Job_Run_Input) -> (out: Result_Run_Input) {
 	case len(j.paths) > 0:
 		for p in j.paths {
 			kind, size := fsx.stat_follow(p)
-			if kind == .Absent || kind == .Directory { continue } // (a folder is no file to upload)
+			if kind == .Absent || kind == .Directory do continue // (a folder is no file to upload)
 			collections.append(&values, run_value(PORT_FILE, {text = (strings.clone(p, context.allocator) or_else ""), bytes = size, origin = .Capture}))
 		}
 
@@ -540,8 +540,7 @@ combine_work :: proc(j: ^Job_Combine) -> (out: Result_Combined) {
 	}
 
 	for p in j.paths {
-		data, read_ok := fsx.read_all(p, context.allocator)
-		if !read_ok { continue }
+		data := fsx.read_all(p, context.allocator) or_continue
 		rgba, size, ok := picture_decode(data)
 		memory.free(data, context.allocator)
 		if ok { collections.append(&images, pic.Image { pixels = rgba, width = size.x, height = size.y }) }
@@ -565,12 +564,12 @@ combine_work :: proc(j: ^Job_Combine) -> (out: Result_Combined) {
 		out.problem = (strings.clone(i18n.tr(FLOW_ERROR_TEXT[e]), context.allocator) or_else "")
 		return
 	}
-	return {path = path, size = {made.width, made.height}, bytes = i64(len(file))}
+	return {.path, size = {made.width, made.height}, bytes = i64(len(file))}
 }
 
 // A small copy of `shot` (its largest side THUMBNAIL_SIDE) for the node in the Workflows mode. Owned.
 thumbnail_of :: proc(shot: Shot) -> (rgba: []u8, size: [2]int) {
-	if shot.rgba == nil || shot.size.x <= 0 || shot.size.y <= 0 { return }
+	if shot.rgba == nil || shot.size.x <= 0 || shot.size.y <= 0 do return
 	k    := min(f64(THUMBNAIL_SIDE) / f64(shot.size.x), f64(THUMBNAIL_SIDE) / f64(shot.size.y), 1)
 	w, h := max(int(f64(shot.size.x) * k), 1), max(int(f64(shot.size.y) * k), 1)
 	src  := pic.Image {pixels = shot.rgba, width = shot.size.x, height = shot.size.y}
@@ -582,9 +581,9 @@ thumbnail_of :: proc(shot: Shot) -> (rgba: []u8, size: [2]int) {
 // A picture file of the history decoded (on the worker), for a preview run of `workflow`.
 picture_load :: proc(path: string, workflow: u64) -> Result_Picture {
 	data, read_ok := fsx.read_all(path, context.allocator)
-	if !read_ok { return { workflow = workflow } }
+	if !read_ok do return { .workflow }
 	defer memory.free(data, context.allocator)
 	rgba, size, ok := picture_decode(data)
-	if !ok { return { workflow = workflow } }
-	return {shot = {rgba = rgba, size = size, source = .Region, scale = 1}, workflow = workflow, ok = true}
+	if !ok do return { .workflow }
+	return {shot = {.rgba, .size, source = .Region, scale = 1}, .workflow, ok = true}
 }

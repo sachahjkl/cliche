@@ -89,7 +89,7 @@ shots_record :: proc(app: ^App, folder: string) -> bool {
 	app.record_output = {0, 0, 1280, 720}
 	app.record_region = {240, 160, 800, 380}
 	app.record        = Record_Ready {.Mp4}
-	if !record_overlay_show(app, headless = true) { return false }
+	if !record_overlay_show(app, headless = true) do return false
 	ro := &app.record_overlay
 	defer { app_host_close(app, &ro.host) }
 	failed    := !shots_write(app, &ro.host, folder, "record-ready")
@@ -100,16 +100,16 @@ shots_record :: proc(app: ^App, folder: string) -> bool {
 
 @(private = "file")
 shots_settings :: proc(app: ^App, folder: string) -> bool {
-	if !history_window_open(app, headless = true) { return false }
+	if !history_window_open(app, headless = true) do return false
 	hw := &app.history_window
 	// (install_end: the vendor's mark is a texture of the window's renderer, freed before it goes, as in app_run)
 	defer { prefs_page.install_end(&app.install); history_window_free(app); app_host_close(app, &hw.host) }
 	settings_enter(app)
 	// Offscreen shots have no worker to populate the uploader list.
 	host, problem := uploader_parse(transmute([]u8) string(BUILTIN_UPLOADER), "")
-	if problem != "" { return false }
+	if problem != "" do return false
 	defer uploader_destroy(&host)
-	hosts    := [1]Uploader {host}
+	hosts    := [host]
 	previous := app.uploaders.list
 	app.uploaders.list = hosts[:]
 	defer { app.uploaders.list = previous }
@@ -138,7 +138,7 @@ shots_settings :: proc(app: ^App, folder: string) -> bool {
 @(private = "file")
 shots_editor :: proc(app: ^App, folder: string) -> bool {
 	ed := editor_open(app, headless = true)
-	if ed == nil { return false }
+	if ed == nil do return false
 	defer editor_dispose(ed)
 	img, ok := pic.webp_decode(SHOTS_EDITOR_PICTURE)
 	if !ok { _ = os.write_standard_error("shots: assets/shots/autumn.webp does not decode\n"); return false }
@@ -164,13 +164,13 @@ shots_editor :: proc(app: ^App, folder: string) -> bool {
 		thread.sleep(10 * time.Millisecond)
 	}
 
-	if !shots_write(app, &ed.host, folder, "editor") { return false }
+	if !shots_write(app, &ed.host, folder, "editor") do return false
 
 	// Include both sides of the width that used to leave Picture on a line of its own.
 	for width in ([4]int { 420, 520, 560, 640 }) {
 		platform.set_size(ed.host.win, {width, 640})
 		name := width == 560 ?"editor-narrow": fmt.temp("editor-{}", width)
-		if !shots_write(app, &ed.host, folder, name) { return false }
+		if !shots_write(app, &ed.host, folder, name) do return false
 	}
 
 	return true
@@ -178,7 +178,7 @@ shots_editor :: proc(app: ^App, folder: string) -> bool {
 
 @(private = "file")
 shots_history :: proc(app: ^App, folder: string) -> bool {
-	if !history_window_open(app, headless = true) { return false }
+	if !history_window_open(app, headless = true) do return false
 	hw := &app.history_window
 	defer { prefs_page.install_end(&app.install); history_window_free(app); app_host_close(app, &hw.host) }
 	now := i64(time.instant_to_unix_nanoseconds(time.instant_now()) / 1_000_000)
@@ -196,7 +196,7 @@ shots_history :: proc(app: ^App, folder: string) -> bool {
 
 	for e, i in made {
 		path := e.name != "" ?fmt.temp("/home/ada/Pictures/Screenshots/{}", e.name): ""
-		history_add(&hw.history, {id = u64(i + 1), time_ms = now - i64(len(made) - i) * 1_800_000, kind = e.kind, path = path, url = e.url, text = e.text, size = e.size, bytes = e.bytes, length_ms = e.length_ms}, 1000)
+		history_add(&hw.history, {id = u64(i + 1), time_ms = now - i64(len(made) - i) * 1_800_000, kind = e.kind, .path, url = e.url, text = e.text, size = e.size, bytes = e.bytes, length_ms = e.length_ms}, 1000)
 	}
 
 	failed := !shots_write(app, &hw.host, folder, "history-grid")
@@ -214,14 +214,14 @@ shots_history :: proc(app: ^App, folder: string) -> bool {
 // The Workflows mode on the default "Screenshot" workflow, its Save step selected, as after a run.
 @(private = "file")
 shots_workflows :: proc(app: ^App, folder: string) -> bool {
-	if !history_window_open(app, headless = true) { return false }
+	if !history_window_open(app, headless = true) do return false
 	hw := &app.history_window
 	app.workflows = workflows_default()
 	defer { prefs_page.install_end(&app.install); history_window_free(app); app_host_close(app, &hw.host); workflows_free(&app.workflows) }
 	workflow_mode_enter(app)
 	m  := &hw.workflow_mode
 	wf := workflows_find(&app.workflows, m.shown)
-	if wf == nil { return false }
+	if wf == nil do return false
 
 	for n in collections.to_slice(&wf.graph.nodes) {
 		collections.set(&m.last, n.id, Node_Last {state = .Done})
@@ -236,7 +236,7 @@ shots_workflows :: proc(app: ^App, folder: string) -> bool {
 // started, then another workflow shown (its triggers' switches change). For an eye on an animation, not in the defaults.
 @(private = "file")
 shots_motion :: proc(app: ^App, folder: string) -> bool {
-	if !history_window_open(app, headless = true) { return false }
+	if !history_window_open(app, headless = true) do return false
 	hw := &app.history_window
 	app.workflows = workflows_default()
 	defer { prefs_page.install_end(&app.install); history_window_free(app); app_host_close(app, &hw.host); workflows_free(&app.workflows) }
@@ -256,7 +256,7 @@ shots_motion :: proc(app: ^App, folder: string) -> bool {
 	}
 	first := app.workflows.set.list.data[0].id
 	workflow_rename_start(app, first)
-	if !frames(app, folder, "rename", 12) { return false }
+	if !frames(app, folder, "rename", 12) do return false
 	hw.workflow_mode.renaming = 0
 	workflow_show(app, app.workflows.set.list.data[1].id)
 	return frames(app, folder, "switch", 16)
@@ -270,7 +270,7 @@ shots_write :: proc(app: ^App, h: ^host.Host, folder, name: string, frames: int 
 
 	for _ in 0..<frames { h.settle = 1; host.host_frame(h); thread.sleep(10 * time.Millisecond) }
 
-	if !render.capture_request(&app.shared.r) { return false }
+	if !render.capture_request(&app.shared.r) do return false
 
 	for _ in 0..<SHOTS_CAPTURE_FRAMES {
 		h.settle = 1

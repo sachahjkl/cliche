@@ -209,14 +209,14 @@ record_error_of :: proc(e: capture.Error) -> Record_Error {
 // The size a GIF is made at: the frames' size, scaled down to `max_width` when wider (the height in proportion, at
 // least 1). 0: no limit. A GIF of a whole 4K screen is large and slow to play; an MP4 keeps the frames' size.
 gif_size :: proc(width, height, max_width: int) -> (w, h: int) {
-	if max_width <= 0 || width <= max_width { return width, height }
+	if max_width <= 0 || width <= max_width do return width, height
 	return max_width, max(1, (height * max_width + width / 2) / width)
 }
 
 // `src` (BGRA, `sw` x `sh`, rows `stride` bytes apart) scaled down to `dw` x `dh` into `dst` (packed rows): each pixel
 // the mean of the source pixels it covers, so that text stays readable, not the nearest one.
 scale_down :: proc(dst: []u8, dw, dh: int, src: []u8, sw, sh, stride: int) #no_bounds_check {
-	if dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 || len(dst) < dw * dh * 4 { return }
+	if dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 || len(dst) < dw * dh * 4 do return
 
 	for y in 0..<dh {
 		y0 := y * sh / dh
@@ -247,10 +247,10 @@ scale_down :: proc(dst: []u8, dw, dh: int, src: []u8, sw, sh, stride: int) #no_b
 // `src` (`sw` x `sh`, rows `stride` bytes apart) copied into `dst`, a `dw` x `dh` frame (packed rows): what is beyond is
 // cut, what is missing is black. A window that changes size during a recording keeps the video's size.
 copy_fit :: proc(dst: []u8, dw, dh: int, src: []u8, sw, sh, stride: int) {
-	if len(dst) < dw * dh * 4 { return }
+	if len(dst) < dw * dh * 4 do return
 	cw, ch := min(dw, sw), min(dh, sh)
 	if cw < dw || ch < dh { memory.zero_slice(dst[:dw * dh * 4]) }
-	if cw <= 0 { return }
+	if cw <= 0 do return
 
 	for y in 0..<ch {
 		copy(dst[y * dw * 4:][:cw * 4], src[y * stride:][:cw * 4])
@@ -267,7 +267,7 @@ gif_delay_cs :: proc(from, to: i64) -> int {
 // The duration of a video packet shown from `from` to `to` (nanoseconds), in seconds; one frame at `fps` when the
 // timestamps do not say more (the last packet, two with one time).
 packet_duration :: proc(from, to: i64, fps: int) -> f64 {
-	if to > from { return f64(to - from) / f64(time.Second) }
+	if to > from do return f64(to - from) / f64(time.Second)
 	return 1 / f64(max(fps, 1))
 }
 
@@ -359,7 +359,7 @@ recorder_cancel :: proc(r: ^Recorder) {
 // Waits for the recorder's thread to end (at once after its Record_Ended; at the quit, once its file is closed), then
 // frees what it held. The messages not taken are dropped.
 recorder_join :: proc(r: ^Recorder) {
-	if r.thread == nil { return }
+	if r.thread == nil do return
 	intrinsics.atomic_store(&r.stop, true)
 	thread.join(r.thread)
 	thread.destroy(r.thread)
@@ -419,7 +419,7 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 	if open_err != .None { return { error = record_error_of(open_err) } }
 	defer capture.close(s)
 	fps := job.format == .Gif ?job.gif_fps: job.fps
-	st, stream_err := capture.stream_open(s, job.source, {fps = fps, cursor = job.cursor})
+	st, stream_err := capture.stream_open(s, job.source, {.fps, cursor = job.cursor})
 	if stream_err != .None { return { error = record_error_of(stream_err) } }
 	defer capture.stream_close(st)
 
@@ -427,17 +427,17 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 	first: capture.Stream_Frame
 
 	for {
-		if intrinsics.atomic_load(&r.cancel) { return {} }
-		if intrinsics.atomic_load(&r.stop) { return { error = .Empty } }
+		if intrinsics.atomic_load(&r.cancel) do return {}
+		if intrinsics.atomic_load(&r.stop) do return { error = .Empty }
 		f, ok, err := capture.stream_next(st, RECORD_POLL)
-		if err != .None { return { error = record_error_of(err) } }
+		if err != .None do return { error = record_error_of(err) }
 		if ok { first = f; break }
 	}
 
 	started := time.monotonic_now()
 
 	folder, name, part, named := record_paths(job)
-	if !named { return { error = .Not_Saved } }
+	if !named do return { error = .Not_Saved }
 	defer memory.free(folder, context.allocator)
 	defer memory.free(name, context.allocator)
 	defer memory.free(part, context.allocator)
@@ -455,15 +455,15 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 
 	for !intrinsics.atomic_load(&r.stop) {
 		elapsed := time.monotonic_since(started)
-		if job.max_ms > 0 && i64(elapsed) >= job.max_ms * i64(time.Millisecond) { break }
+		if job.max_ms > 0 && i64(elapsed) >= job.max_ms * i64(time.Millisecond) do break
 		if time.monotonic_since(last_tick) >= RECORD_TICK {
 			last_tick = time.monotonic_now()
 			recorder_post(r, Record_Tick {i64(elapsed / time.Millisecond), k.bytes})
 		}
 		f, ok, err := capture.stream_next(st, RECORD_POLL)
 		// (the source went away, a window closed: what was recorded is kept, as after a stop)
-		if err != .None { break }
-		if !ok { continue }
+		if err != .None do break
+		if !ok do continue
 		if failed = sink_frame(&k, f); failed != .None {
 			sink_free(&k)
 			_ = os.remove(part)
@@ -489,7 +489,7 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 	}
 	bytes := k.bytes
 	if info, err := os.stat(path, context.temp_allocator); err == .None { bytes = info.size }
-	return {path = path, bytes = bytes, length_ms = end / i64(time.Millisecond)}
+	return {.path, .bytes, length_ms = end / i64(time.Millisecond)}
 }
 
 // Prepares the folder, the target file name, and a uniquely reserved ".part" file (all owned).
@@ -515,7 +515,7 @@ record_paths :: proc(job: ^Record_Job) -> (folder, name, part: string, ok: bool)
 // `part` moved into `folder` under `name`, or the next free "name (n)". The path (owned); "": not renamed.
 record_rename :: proc(part, folder, name: string) -> string {
 	f, try, ok := fsx.create_unique(folder, name)
-	if !ok { return "" }
+	if !ok do return ""
 	_ = os.close(f)
 	if !fsx.replace(part, try, false) {
 		_ = fsx.delete_file(try)
@@ -564,15 +564,15 @@ sink_open :: proc(k: ^Record_Sink, job: ^Record_Job, width, height, fps: int, pa
 		k.encoder         = encoder
 		k.width, k.height = encoder.width, encoder.height
 		muxer, mux_err   := mux.mp4_open_file(path, {fast_start = .Fragmented})
-		if mux_err != .None { return .Not_Saved }
+		if mux_err != .None do return .Not_Saved
 		k.muxer = muxer
 		track, track_err := mux.add_video_track(muxer, {codec = .AVC, width = encoder.width, height = encoder.height, frame_rate = f64(fps)})
-		if track_err != .None { return .Encoder }
+		if track_err != .None do return .Encoder
 		k.track = track
 	case .Gif:
 		k.width, k.height = gif_size(width, height, job.gif_width)
 		file, file_err   := os.create(path)
-		if file_err != .None { return .Not_Saved }
+		if file_err != .None do return .Not_Saved
 		k.file = file
 		// (streamed to the file: a long recording is never held whole in memory)
 		if !gif.begin(&k.gif, k.width, k.height, 0, {}, sink_gif_write, k) { return .Not_Saved }
@@ -602,8 +602,8 @@ sink_frame :: proc(k: ^Record_Sink, f: capture.Stream_Frame) -> Record_Error {
 	}
 	switch k.format {
 	case .Mp4:
-		packets, err := h264.encode(k.encoder, {pixels = pixels, width = sw, height = sh, stride = stride, format = .BGRA}, time.Duration(f.timestamp))
-		if err != .None { return .Encoder }
+		packets, err := h264.encode(k.encoder, {.pixels, width = sw, height = sh, .stride, format = .BGRA}, time.Duration(f.timestamp))
+		if err != .None do return .Encoder
 		return sink_packets(k, packets)
 	case .Gif:
 		if k.width == sw && k.height == sh {
@@ -654,14 +654,14 @@ sink_close :: proc(k: ^Record_Sink, end: i64) -> (err: Record_Error) {
 		}
 		_, finalize_err := mux.finalize(k.muxer)
 		k.muxer = nil // (finalize freed it)
-		if finalize_err != .None { return .Not_Saved }
+		if finalize_err != .None do return .Not_Saved
 	case .Gif:
 		if k.has_pending && !gif.add_frame(&k.gif, collections.to_slice(&k.pending), 0, gif_delay_cs(k.pending_at, end)) { return .Not_Saved }
 		_, ended  := gif.end(&k.gif)
 		k.gif_open = false // (end freed it)
 		if os.close(k.file) != .None { ended = false }
 		k.file = {}
-		if !ended { return .Not_Saved }
+		if !ended do return .Not_Saved
 	}
 	return .None
 }

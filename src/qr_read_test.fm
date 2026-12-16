@@ -29,7 +29,7 @@ qr_read_a_shot :: proc(t: ^testing.T) {
 		}
 	}
 
-	got, ok := qr_read(Shot {rgba = rgba, size = {side, side}}, context.temp_allocator)
+	got, ok := qr_read(Shot {.rgba, size = {side, side}}, context.temp_allocator)
 	testing.expect(t, ok)
 	testing.expect_value(t, got, text)
 	blank    := (memory.make_slice(u8, 64 * 64 * 4, context.temp_allocator) or_else nil)

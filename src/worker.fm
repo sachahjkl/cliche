@@ -135,7 +135,7 @@ worker_start :: proc(w: ^Worker, wake: proc(user: rawptr), wake_user: rawptr) {
 
 // Ends the thread once the job it runs is done; the jobs left are dropped here, where their pictures may be let go.
 worker_stop :: proc(w: ^Worker) {
-	if !w.started { return }
+	if !w.started do return
 	intrinsics.atomic_store(&w.stopping, true)
 	// (last in the queue: the session closes on the thread that opened it, after every job left is handed back)
 	_ = tasks.add(&w.pool, worker_close, w)
@@ -329,7 +329,7 @@ Countdown_Step :: struct { say, wait_ms: int }
 // second), then 0 said COUNTDOWN_CLEAR_MS before the end, for the notice to go before the picture. The waits add up
 // to `delay_ms`. Empty with no delay. Temp allocator.
 countdown_plan :: proc(delay_ms: int) -> []Countdown_Step {
-	if delay_ms <= 0 { return nil }
+	if delay_ms <= 0 do return nil
 	seconds := (delay_ms + 999) / 1000
 	out     := collections.array_make(Countdown_Step, seconds + 1, context.temp_allocator)
 	first   := delay_ms - (seconds - 1) * 1000
@@ -351,7 +351,7 @@ countdown_plan :: proc(delay_ms: int) -> []Countdown_Step {
 // The session, opened at the first need. False: none can open here (session_error says why).
 @(private = "file")
 worker_session :: proc(w: ^Worker) -> bool {
-	if w.session != nil { return true }
+	if w.session != nil do return true
 	w.session, w.session_error = capture.open()
 	// (RGBA from the capture itself: the textures, the clipboard and the PNG encoder take it, and no pass swaps it)
 	if w.session != nil { capture.set_pixel_order(w.session, .RGBA) }
@@ -466,11 +466,11 @@ windows_clone :: proc(wins: []capture.Window) -> []capture.Window {
 uploaders_result :: proc(imported, import_problem: string) -> Result_Uploaders {
 	list, problems := uploaders_load(context.allocator)
 	r := Result_Uploaders {
-		list       = list,
+		.list,
 		names      = uploaders_names(list, .Upload),
 		shorteners = uploaders_names(list, .Shorten),
 		sharers    = uploaders_names(list, .Share),
-		problems   = problems,
+		.problems,
 	}
 	r.imported       = (strings.clone(imported, context.allocator) or_else "")
 	r.import_problem = (strings.clone(import_problem, context.allocator) or_else "")

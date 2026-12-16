@@ -17,7 +17,7 @@ user32_pointer :: #foreign "system:User32.lib"
 
 pointer_on_desktop :: proc() -> (p: Point, ok: bool) {
 	pt: win.POINT
-	if !win.GetCursorPos(&pt) { return }
+	if !win.GetCursorPos(&pt) do return
 	return {i32(pt.x), i32(pt.y)}, true
 }
 

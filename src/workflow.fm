@@ -78,10 +78,10 @@ Capture_Options :: struct {
 
 // The Capture node's options of `wf` (zero: no workflow, or no Capture node).
 capture_options :: proc(wf: ^flowgraph.Graph_Entry) -> (o: Capture_Options) {
-	if wf == nil { return }
+	if wf == nil do return
 
 	for &n in collections.to_slice(&wf.graph.nodes) {
-		if Node_Kind(n.kind) != .Capture { continue }
+		if Node_Kind(n.kind) != .Capture do continue
 		o.source   = Source(clamp(flowgraph.param_int(&CATALOG, &n, "source"), 0, int(Source.Last_Region)))
 		o.shortcut = flowgraph.param_text(&CATALOG, &n, "shortcut")
 		o.delay_s  = max(flowgraph.param_int(&CATALOG, &n, "delay"), 0)
@@ -108,7 +108,7 @@ workflow_shortcut_id :: proc(id: u64, allocator: Allocator = context.temp_alloca
 
 // The workflow of a shortcut's id; false: the id is not a workflow's.
 workflow_of_shortcut :: proc(shortcut_id: string) -> (id: u64, ok: bool) {
-	if !strings.has_prefix(shortcut_id, WORKFLOW_SHORTCUT_PREFIX) { return }
+	if !strings.has_prefix(shortcut_id, WORKFLOW_SHORTCUT_PREFIX) do return
 	v, parsed := strconv.parse_u64(shortcut_id[len(WORKFLOW_SHORTCUT_PREFIX):], 10)
 	return v, parsed && v != 0
 }
@@ -127,7 +127,7 @@ workflows_shortcuts :: proc(ws: ^Workflows) -> []Workflow_Shortcut {
 
 	for &wf in collections.to_slice(&ws.set.list) {
 		o := capture_options(&wf)
-		if strings.trim_space(o.shortcut) == "" { continue }
+		if strings.trim_space(o.shortcut) == "" do continue
 		collections.append(&out, Workflow_Shortcut {wf.id, wf.name, o.shortcut, o.source})
 	}
 
@@ -226,7 +226,7 @@ workflows_triggers_fix :: proc(ws: ^Workflows) {
 }
 
 trigger_named :: proc(name: string) -> (Trigger, bool) {
-	for n, t in TRIGGER_NAMES { if n == name { return t, true } }
+	for n, t in TRIGGER_NAMES { if n == name do return t, true }
 
 	return {}, false
 }
@@ -240,7 +240,7 @@ workflow_has :: proc(wf: ^flowgraph.Graph_Entry, kind: Node_Kind) -> bool {
 @(private = "file")
 label_set :: proc(wf: ^flowgraph.Graph_Entry, name: string, on: bool) {
 	for l, i in collections.to_slice(&wf.labels) {
-		if l != name { continue }
+		if l != name do continue
 		if !on {
 			memory.free(l, context.allocator)
 			collections.ordered_remove(&wf.labels, i)

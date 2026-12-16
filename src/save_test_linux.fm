@@ -27,7 +27,7 @@ save_as_keeps_the_file_it_writes_over :: proc(t: ^testing.T) {
 	testing.expect_value(t, symlink(target_c, link_c), c.int(0))
 
 	rgba  := (memory.make_slice(u8, 2 * 2 * 4, context.allocator) or_else nil)
-	job   := Job_Save_As {shot = {rgba = rgba, size = {2, 2}, scale = 1}, path = (strings.clone(link, context.allocator) or_else ""), format = .Png_Fast}
+	job   := Job_Save_As {shot = {.rgba, size = {2, 2}, scale = 1}, path = (strings.clone(link, context.allocator) or_else ""), format = .Png_Fast}
 	saved := save_as_shot(&job)
 	defer memory.free(saved.path, context.allocator)
 	testing.expect_value(t, saved.error, Flow_Error.None)

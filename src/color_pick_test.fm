@@ -16,7 +16,7 @@ picture :: proc(order: capture.Pixel_Order) -> capture.Frame {
 		px[i * 4 + 3] = 255
 	}
 
-	return {pixels = px, order = order, width = 4, height = 2, stride = 16, scale = 2, origin = {100, 50}}
+	return {pixels = px, .order, width = 4, height = 2, stride = 16, scale = 2, origin = {100, 50}}
 }
 
 @(test)

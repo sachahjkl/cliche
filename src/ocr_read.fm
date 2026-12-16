@@ -21,6 +21,6 @@ ocr_read :: proc(shot: Shot, languages: string, allocator: Allocator = context.a
 	}
 	defer ocr.result_destroy(&r)
 	trimmed := strings.trim_space(r.text)
-	if trimmed == "" { return "", .No_Text }
+	if trimmed == "" do return "", .No_Text
 	return (strings.clone(trimmed, allocator) or_else ""), .None
 }

@@ -167,7 +167,7 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	context    = ctx
 	// (here: the language is a setting, read above, and its unreadable lines go to the log, installed above; every text
 	// shown, the tray's menu and the default workflows' names included, is made below)
-	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES[:])
+	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
 	// (said in a bar at the top of the main window when it shows: cliche starts in the notification area)
 	crash_bar.init(&app.crash_bar, program.last_crash)
 
@@ -286,7 +286,7 @@ app_keymap_start :: proc(app: ^App) {
 // host.ahead_due makes the driver on a thread first (its end wakes this loop) and says once when to open it.
 @(private = "file")
 app_prewarm :: proc(app: ^App) {
-	if app.editors.count > 0 || !workflows_want_editor(app) { return }
+	if app.editors.count > 0 || !workflows_want_editor(app) do return
 	if host.ahead_due(&app.ahead, &app.shared, app_wake, app) { _ = editor_open(app, headless = false) }
 }
 
@@ -325,7 +325,7 @@ app_frames :: proc(app: ^App) {
 	// (by index: an editor's Done may open another editor, appended meanwhile; the pointers stay)
 	for i := 0; i < app.editors.count; i += 1 {
 		ed := app.editors.data[i]
-		if !ed.visible { continue }
+		if !ed.visible do continue
 		host.host_frame(&ed.host)
 		render.trace_mark("editor frame")
 		editor_after_frame(ed)
@@ -390,7 +390,7 @@ app_standard_follow :: proc(app: ^App, h: ^host.Host) {
 	ui.keymap_use(&h.state, &app.keymap)
 	// (the title bar and the About modal draw it; three sizes cover the em sizes the settings allow)
 	logos := [3][]u8 {ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png}
-	ui.set_logo(&h.state, logos[:])
+	ui.set_logo(&h.state, logos)
 	w := (memory.new(prefs_page.Standard_Watch, context.allocator) or_else nil)
 	prefs_page.standard_watch(w, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
 	collections.append(&app.standards, w)
@@ -399,7 +399,7 @@ app_standard_follow :: proc(app: ^App, h: ^host.Host) {
 // A window about to close: its watch ends first (a change would reach a state that is gone), then the window.
 app_host_close :: proc(app: ^App, h: ^host.Host) {
 	for w, i in collections.to_slice(&app.standards) {
-		if w.s != &h.state { continue }
+		if w.s != &h.state do continue
 		prefs_page.standard_unwatch(w)
 		memory.free(w, context.allocator)
 		collections.unordered_remove(&app.standards, i)
@@ -425,7 +425,7 @@ host_surface_on_hide :: proc(was_visible, offscreen: bool) -> Host_Surface_State
 
 // Pure transition when showing a window: bumps `shown_again` once when a dropped surface must be remade.
 host_surface_on_show :: proc(state: ^Host_Surface_State, shown_again: ^u32, needs_bump: bool) -> bool {
-	if state^ != .Dropped { return false }
+	if state^ != .Dropped do return false
 	state^ = .Ready
 	if needs_bump && shown_again != nil {
 		shown_again^ += 1
@@ -436,7 +436,7 @@ host_surface_on_show :: proc(state: ^Host_Surface_State, shown_again: ^u32, need
 
 // Hides `h` and records when host_hide drops its renderer surface.
 app_host_hide :: proc(h: ^host.Host, surface: ^Host_Surface_State) {
-	if h == nil || h.win == nil { return }
+	if h == nil || h.win == nil do return
 	if host_surface_on_hide(platform.is_window_visible(h.win), h.win.offscreen) == .Dropped {
 		surface^ = .Dropped
 	}
@@ -445,7 +445,7 @@ app_host_hide :: proc(h: ^host.Host, surface: ^Host_Surface_State) {
 
 // Shows `h`, bumping Window.shown_again on Windows when its surface was dropped so host_frame calls surface_remake.
 app_host_show :: proc(h: ^host.Host, surface: ^Host_Surface_State) {
-	if h == nil || h.win == nil { return }
+	if h == nil || h.win == nil do return
 	host_surface_on_show(surface, &h.win.shown_again, target.OS == .Windows)
 	host.host_show(h)
 }
@@ -482,7 +482,7 @@ app_wake_remove :: proc(app: ^App, w: ^platform.Window) {
 app_message :: proc(user: rawptr, message: []byte) {
 	app   := (^App)(user)
 	c, ok := command_parse(string(message))
-	if !ok { return }
+	if !ok do return
 	sync.mutex_lock(&app.inbox_lock)
 	collections.append(&app.inbox, Inbox_Item {verb = c.verb, token = (strings.clone(c.token, os.heap_allocator()) or_else "")})
 	sync.mutex_unlock(&app.inbox_lock)
@@ -559,8 +559,8 @@ app_trigger :: proc(app: ^App, t: Trigger) -> bool {
 // A workflow's own shortcut: its Capture node's source, for that workflow. False: it is gone, or a capture is going on.
 app_workflow_shortcut :: proc(app: ^App, workflow: u64) -> bool {
 	wf := workflows_find(&app.workflows, workflow)
-	if wf == nil { return false }
-	return app_capture_start(app, capture_options(wf).source, {workflow = workflow}, .Picture)
+	if wf == nil do return false
+	return app_capture_start(app, capture_options(wf).source, {.workflow}, .Picture)
 }
 
 // The screen's colour picker: the frozen desktop with its magnifier; a click copies the colour (app_color_picked).
@@ -578,10 +578,10 @@ app_ruler :: proc(app: ^App) -> bool {
 // picture.
 app_capture_start :: proc(app: ^App, asked: Source, target: Capture_Target, use: Region_Use) -> bool {
 	// (a scrolling capture is one capture while it runs: anything else would come into its frames)
-	if use != .Scroll && scroll_busy(&app.scroll) { return false }
+	if use != .Scroll && scroll_busy(&app.scroll) do return false
 	// (the last region asked before there is one: the region overlay)
 	source := source_resolve(asked, app.has_last_region)
-	if !app_step(app, Flow_Trigger { source }) { return false }
+	if !app_step(app, Flow_Trigger { source }) do return false
 	render.trace_start(SOURCE_NAMES[source])
 	app.capture_target, app.capture_use = target, use
 	// (a recording's region, a scrolling capture's page, a colour and the ruler: no workflow's options; a colour is read
@@ -596,7 +596,7 @@ app_capture_start :: proc(app: ^App, asked: Source, target: Capture_Target, use:
 		}
 	}
 	o := wf != nil ?capture_options(wf): Capture_Options {}
-	worker_send(&app.worker, Job_Grab {source = source, delay_ms = o.delay_s * 1000, cursor = o.cursor, rect = app.last_region})
+	worker_send(&app.worker, Job_Grab {.source, delay_ms = o.delay_s * 1000, cursor = o.cursor, rect = app.last_region})
 	return true
 }
 
@@ -735,7 +735,7 @@ app_region_confirmed :: proc(app: ^App, r: Rect) {
 		return
 	case .Picture:
 	}
-	if !app_step(app, Flow_Confirmed {}) { return }
+	if !app_step(app, Flow_Confirmed {}) do return
 	overlay_hide(app)
 	// (the desktop stays until the cut comes back: the worker reads it)
 	worker_send(&app.worker, Job_Crop {app.desktop.frame, r})
@@ -743,11 +743,11 @@ app_region_confirmed :: proc(app: ^App, r: Rect) {
 
 // The colour picker's click: the colour's words on the clipboard ("#rrggbb", or "rgb(r, g, b)" with `rgb`), and said.
 app_color_picked :: proc(app: ^App, c: [4]u8, rgb: bool) {
-	if !app_step(app, Flow_Picked {}) { return }
+	if !app_step(app, Flow_Picked {}) do return
 	overlay_hide(app)
 	app_desktop_drop(app)
 	text := color_pick_text(c, rgb)
-	if !platform.clipboard_set(app.anchor, { text = text }) {
+	if !platform.clipboard_set(app.anchor, { .text }) {
 		app_announce(app, .Bad, i18n.tr("The colour cannot go to the clipboard"), text)
 		return
 	}
@@ -799,8 +799,8 @@ app_shot :: proc(app: ^App, r: Result_Shot) {
 @(private = "file")
 app_chain :: proc(app: ^App, shot: Shot) {
 	if app.capture_use != .Picture {
-		shot := shot
-		shot_free(&shot)
+		discarded := shot
+		shot_free(&discarded)
 		return
 	}
 	if workflow_capture(app, app.capture_target, shot) {
@@ -823,9 +823,9 @@ app_announce :: proc(app: ^App, kind: ui.Toast_Kind, title: string, body: string
 	if h == nil {
 		// (no window at all yet, so no toast: the system's notification alone, and the console)
 		log.infof("{}{}{}", title, body != "" ?": ": "", body)
-		if app.announcer.mode == .Off && kind != .Bad { return }
+		if app.announcer.mode == .Off && kind != .Bad do return
 		if app.announcer.mode != .Window && !app.announcer.missing {
-			platform.notify_async(app.anchor, {title = title, body = body, silent = true, replace = app.announcer.last})
+			platform.notify_async(app.anchor, {.title, .body, silent = true, replace = app.announcer.last})
 		}
 		return
 	}
@@ -864,9 +864,9 @@ app_anchor_events :: proc(app: ^App) {
 			app_scroll_cancel(app)
 			continue
 		}
-		if shortcuts.feed(app.shortcuts, e) { continue }
+		if shortcuts.feed(app.shortcuts, e) do continue
 		// (a clipboard read for a run, an Ask node's answer, a click on the last run's notification)
-		if workflow_anchor_event(app, e) { continue }
+		if workflow_anchor_event(app, e) do continue
 		if e.kind == .Notification_Click {
 			// (the notification's activation token lets the history's window come to the front on Wayland)
 			memory.free(app.token, context.allocator)
@@ -879,14 +879,14 @@ app_anchor_events :: proc(app: ^App) {
 @(private = "file")
 app_tray_open :: proc(app: ^App) {
 	app.tray = platform.tray_create(app.anchor, nil, APP_TITLE)
-	if app.tray == nil { return } // (no notification area: the commands still work)
+	if app.tray == nil do return // (no notification area: the commands still work)
 	app_tray_icon(app, recording = false)
 	app_tray_menu(app)
 }
 
 // The tray's icon: the corners of a selection, with a red dot while the recorder runs.
 app_tray_icon :: proc(app: ^App, recording: bool) {
-	if app.tray == nil { return }
+	if app.tray == nil do return
 	icon := recording ?tray_icon_recording_rgba(TRAY_ICON_SIZE, context.temp_allocator): tray_icon_rgba(TRAY_ICON_SIZE, context.temp_allocator)
 	platform.tray_set_icon_rgba(app.tray, icon, {TRAY_ICON_SIZE, TRAY_ICON_SIZE})
 }
@@ -907,7 +907,7 @@ app_tray_menu :: proc(app: ^App) {
 	app.tray_language = i18n.version()
 	app.tray_auto     = tray_auto_now(app)
 	app.tray_scroll   = scroll_busy(&app.scroll)
-	if app.tray == nil { return }
+	if app.tray == nil do return
 	switch {
 	case record_running(app.record): app.tray_menu = .Recording
 	case record_ready(app.record): app.tray_menu = .Ready
@@ -974,12 +974,12 @@ tray_item_of_click :: proc(c: Tray_Click) -> Tray_Item {
 // compared, not a frame's work.
 @(private = "file")
 app_tray_follow :: proc(app: ^App) {
-	if app.tray == nil { return }
+	if app.tray == nil do return
 	changed := false
 
 	for a in Shortcut_Action {
 		keys := shortcut_keys(app, a)
-		if keys == app.tray_keys[a] { continue }
+		if keys == app.tray_keys[a] do continue
 		memory.free(app.tray_keys[a], context.allocator)
 		app.tray_keys[a] = (strings.clone(keys, context.allocator) or_else "")
 		changed = true
@@ -1006,7 +1006,7 @@ tray_auto_now :: proc(app: ^App) -> Tray_Auto {
 
 @(private = "file")
 app_tray :: proc(app: ^App) {
-	if app.tray == nil { return }
+	if app.tray == nil do return
 
 	for e in platform.tray_poll(app.tray) {
 		#partial switch e.kind {
@@ -1093,11 +1093,11 @@ app_pick_folder :: proc(app: ^App, start: string, workflow: u64 = 0, node: u64 =
 
 // The system's dialog for a ShareX uploader; the file chosen is copied in on the worker.
 app_import_uploader :: proc(app: ^App) {
-	patterns := [1]string {"*.sxcu"}
+	patterns := ["*.sxcu"]
 	filters  := [1]platform.File_Filter {{i18n.tr("ShareX uploaders"), patterns[:]}}
 	ui.file_dialog(&app.history_window.host.state, .Open, { title = i18n.tr("A ShareX uploader"), filters = filters[:] }, proc(r: platform.Dialog_Result, user: rawptr) {
 			app := (^App)(user)
-			if r.status != .Chosen || len(r.paths) == 0 { return }
+			if r.status != .Chosen || len(r.paths) == 0 do return
 			worker_send(&app.worker, Job_Import_Uploader {path = (strings.clone(r.paths[0], context.allocator) or_else "")})
 		}, app)
 }
@@ -1106,7 +1106,7 @@ app_import_uploader :: proc(app: ^App) {
 // then when one of the two changes.
 app_integrate :: proc(app: ^App, force: bool) {
 	want := [2]bool {app.settings.menu, app.settings.autostart}
-	if !force && want == app.integrated { return }
+	if !force && want == app.integrated do return
 	app.integrated = want
 	worker_send(&app.worker, Job_Integrate {menu = want[0], autostart = want[1]})
 }

@@ -21,7 +21,7 @@ licence_init :: proc(app: ^App, memory: bool = false) {
 // The main window is open: the store, and its first read, answered in that window (it is hidden, never closed, until
 // the end).
 licence_attach :: proc(app: ^App) {
-	if app.licence.store != nil { return }
+	if app.licence.store != nil do return
 	// (a debug build accepts the development pair: the tests and the pictures register with it)
 	prefs_page.licence_init(&app.licence, &app.history_window.host.state, {
 			store = {product = cliche_licence.PRODUCT, program = APP_FOLDER, memory = app.licence.options.store.memory, accept_dev = #config(DEBUG, false)},

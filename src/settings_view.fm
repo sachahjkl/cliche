@@ -91,7 +91,7 @@ settings_show :: proc(app: ^App) {
 // The main window goes to the settings (it is shown already, or about to be).
 settings_enter :: proc(app: ^App) {
 	m := &app.history_window.settings_mode
-	if m.open { return }
+	if m.open do return
 	workflow_mode_leave(app)
 	m.open = true
 	prefs_page.focus_search(&m.page)
@@ -196,13 +196,13 @@ settings_mode_free :: proc(app: ^App) {
 	uploader_editor_destroy(&m.uploader_edit)
 }
 
-@(private = "file") TRAY_CLICK_CHOICE_VALUES := [8]string {"region", "screen", "window", "qr", "ocr", "record", "history", "settings"}
+@(private = "file") TRAY_CLICK_CHOICE_VALUES := ["region", "screen", "window", "qr", "ocr", "record", "history", "settings"]
 @(private = "file") tray_click_choice_shown: [8]string
-@(private = "file") AUTO_SOURCE_CHOICE_VALUES := [4]string {"screen", "window", "all-screens", "last-region"}
+@(private = "file") AUTO_SOURCE_CHOICE_VALUES := ["screen", "window", "all-screens", "last-region"]
 @(private = "file") auto_source_choice_shown: [4]string
-@(private = "file") HISTORY_VIEW_CHOICE_VALUES := [2]string {"grid", "list"}
+@(private = "file") HISTORY_VIEW_CHOICE_VALUES := ["grid", "list"]
 @(private = "file") history_view_choice_shown: [2]string
-@(private = "file") THUMBNAIL_SIZE_CHOICE_VALUES := [3]string {"small", "medium", "large"}
+@(private = "file") THUMBNAIL_SIZE_CHOICE_VALUES := ["small", "medium", "large"]
 @(private = "file") thumbnail_size_choice_shown: [3]string
 
 // The words of a choice the registry keeps as a short value.
@@ -211,21 +211,21 @@ settings_choices :: proc(user: rawptr, name: string) -> (labels, values: []strin
 	switch name {
 	case "general.tray_click":
 		l := [8]string {i18n.later("Capture a region"), i18n.later("Capture the screen"), i18n.later("Capture the window"), i18n.later("Read a QR code"), i18n.later("Read the text"), i18n.later("Record a video"), i18n.later("Open the history"), i18n.later("Open the settings")}
-		return labels_shown(tray_click_choice_shown[:], l[:]), TRAY_CLICK_CHOICE_VALUES[:]
+		return labels_shown(tray_click_choice_shown, l), TRAY_CLICK_CHOICE_VALUES[:]
 	case "capture.auto_source":
 		// (in AUTO_CAPTURE_SOURCES, by SOURCE_NAMES' words: settings module reads them back)
 		l := [4]string {i18n.later("The screen"), i18n.later("The window in front"), i18n.later("All the screens"), i18n.later("The last region")}
-		return labels_shown(auto_source_choice_shown[:], l[:]), AUTO_SOURCE_CHOICE_VALUES[:]
+		return labels_shown(auto_source_choice_shown, l), AUTO_SOURCE_CHOICE_VALUES[:]
 	case "upload.uploader":
 		names := app_of(user).uploaders.names
-		if len(names) == 0 { return }
+		if len(names) == 0 do return
 		return names, names
 	case "history.view":
 		l := [2]string {i18n.later("Grid"), i18n.later("List")}
-		return labels_shown(history_view_choice_shown[:], l[:]), HISTORY_VIEW_CHOICE_VALUES[:]
+		return labels_shown(history_view_choice_shown, l), HISTORY_VIEW_CHOICE_VALUES[:]
 	case "history.thumbnail_size":
 		l := [3]string {i18n.later("Small"), i18n.later("Medium"), i18n.later("Large")}
-		return labels_shown(thumbnail_size_choice_shown[:], l[:]), THUMBNAIL_SIZE_CHOICE_VALUES[:]
+		return labels_shown(thumbnail_size_choice_shown, l), THUMBNAIL_SIZE_CHOICE_VALUES[:]
 	}
 	return
 }
@@ -238,7 +238,7 @@ settings_problem :: proc(user: rawptr, name: string) -> string {
 	if name == prefs_page.SYSTEM_TITLE_PREF && app.settings.system_title && w != nil && !platform.system_title_available(w) {
 		return i18n.tr("This desktop draws no title bar for Cliche's windows (GNOME): Cliche keeps its own.")
 	}
-	if name == "capture.scroll_notches" { return scroll_settings_problem(app) }
+	if name == "capture.scroll_notches" do return scroll_settings_problem(app)
 	return ""
 }
 

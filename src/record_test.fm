@@ -27,7 +27,7 @@ record_goes_from_choosing_to_done :: proc(t: ^testing.T) {
 	r = step(t, r, Record_Progress {1500}, Record_Recording {.Gif, 1500})
 	r = step(t, r, Record_Stop {}, Record_Stopping {.Gif})
 	r = step(t, r, Record_Finished {}, Record_Done {.Gif})
-	r = step(t, r, Record_Reset {}, Record_Idle {})
+	step(t, r, Record_Reset {}, Record_Idle {})
 }
 
 @(test)
@@ -38,7 +38,7 @@ record_the_same_keys_walk_the_flow :: proc(t: ^testing.T) {
 	r = step(t, r, Record_Chosen {}, Record_Ready {.Mp4})
 	r = step(t, r, Record_Trigger {.Mp4}, Record_Starting {.Mp4})
 	r = step(t, r, Record_Started {}, Record_Recording {.Mp4, 0})
-	r = step(t, r, Record_Trigger {.Mp4}, Record_Stopping {.Mp4})
+	step(t, r, Record_Trigger {.Mp4}, Record_Stopping {.Mp4})
 }
 
 @(test)
@@ -58,7 +58,7 @@ record_ends_by_itself_at_its_length :: proc(t: ^testing.T) {
 	r: Record_Flow = Record_Recording {.Gif, 9000}
 	r = step(t, r, Record_Finished {}, Record_Done {.Gif})
 	r = step(t, r, Record_Trigger {.Gif}, Record_Choosing {.Gif})
-	r = step(t, r, Record_Cancelled {}, Record_Idle {})
+	step(t, r, Record_Cancelled {}, Record_Idle {})
 }
 
 @(test)
@@ -135,9 +135,9 @@ gif_size_scales_down_wide_frames :: proc(t: ^testing.T) {
 	w, h = gif_size(800, 600, 960)
 	testing.expect_value(t, w, 800)
 	testing.expect_value(t, h, 600)
-	w, h = gif_size(5000, 1, 100)
+	_, h = gif_size(5000, 1, 100)
 	testing.expect_value(t, h, 1)
-	w, h = gif_size(1920, 1080, 0)
+	w, _ = gif_size(1920, 1080, 0)
 	testing.expect_value(t, w, 1920)
 }
 
@@ -146,12 +146,12 @@ scale_down_averages :: proc(t: ^testing.T) {
 	// 2 x 2 to 1 x 1: the mean of the four
 	src := []u8 {0, 0, 0, 255, 100, 0, 0, 255, 0, 200, 0, 255, 100, 200, 40, 255}
 	dst: [4]u8
-	scale_down(dst[:], 1, 1, src, 2, 2, 8)
+	scale_down(dst, 1, 1, src, 2, 2, 8)
 	testing.expect_value(t, dst, [4]u8 {50, 100, 10, 255})
 	// 3 x 1 to 2 x 1: every pixel of the source counts once
 	src3 := []u8 {10, 0, 0, 0, 20, 0, 0, 0, 30, 0, 0, 0}
 	dst2: [8]u8
-	scale_down(dst2[:], 2, 1, src3, 3, 1, 12)
+	scale_down(dst2, 2, 1, src3, 3, 1, 12)
 	testing.expect_value(t, dst2[0], u8(10))
 	testing.expect_value(t, dst2[4], u8(25))
 }
@@ -161,7 +161,7 @@ copy_fit_cuts_and_pads :: proc(t: ^testing.T) {
 	// 1 x 2 into 2 x 1: the first row, its first pixel, then black
 	src := []u8 {1, 2, 3, 4, 5, 6, 7, 8}
 	dst := [8]u8 {9, 9, 9, 9, 9, 9, 9, 9}
-	copy_fit(dst[:], 2, 1, src, 1, 2, 4)
+	copy_fit(dst, 2, 1, src, 1, 2, 4)
 	testing.expect_value(t, dst, [8]u8 {1, 2, 3, 4, 0, 0, 0, 0})
 }
 

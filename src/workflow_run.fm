@@ -84,7 +84,7 @@ Run_Start :: struct {
 // Starts a run of `g` (copied) on `shot` (taken): the Capture node gives it. A workflow with no Capture node has nothing
 // to run: every node is Skipped.
 run_start :: proc(run: ^Run, g: flowgraph.Graph, shot: Shot, start: Run_Start) {
-	run_start_value(run, g, run_value(PORT_IMAGE, {shot = shot, origin = .Capture}), start)
+	run_start_value(run, g, run_value(PORT_IMAGE, {.shot, origin = .Capture}), start)
 }
 
 // Starts a run of `g` (copied) on `v` (taken: a picture, a file or a text): the Capture node gives it on the output of
@@ -122,7 +122,7 @@ run_tasks :: proc(run: ^Run) -> []flowgraph.Task {
 			if run_decide(run, task) { decided = true } else { collections.append(&out, task) }
 		}
 
-		if !decided { break }
+		if !decided do break
 	}
 
 	return collections.to_slice(&out)
@@ -148,11 +148,11 @@ run_decide :: proc(run: ^Run, task: flowgraph.Task) -> bool {
 		r.outputs[condition_holds(&run.flow.graph.nodes.data[task.node], input, run.source, captured = run.origin == .Capture) ?0:1] = flowgraph.value_hold(input)
 	case .Annotate:
 		// (the editor is not opened for a preview; a picture from the editor is annotated already)
-		if !run.preview && !run.annotated { return false }
+		if !run.preview && !run.annotated do return false
 		r.outputs[0] = flowgraph.value_hold(input)
 	case .Ask:
 		// (a preview asks no one: it goes on as on Yes, and its effects are off anyway)
-		if !run.preview { return false }
+		if !run.preview do return false
 	case:
 		return false
 	}
@@ -166,7 +166,7 @@ condition_holds :: proc(n: ^flowgraph.Node, v: flowgraph.Value, source: Source, 
 	test := Condition_Test(flowgraph.param_int(&CATALOG, n, "test"))
 	if test == .Source { return captured && int(source) == flowgraph.param_int(&CATALOG, n, "source") }
 	d := run_data(v)
-	if d == nil { return false }
+	if d == nil do return false
 	size := d.shot.size
 	have: f64
 	switch test {
@@ -217,7 +217,7 @@ run_summary :: proc(run: ^Run) -> (s: Run_Summary) {
 			}
 			continue
 		}
-		if rn.state != .Done { continue }
+		if rn.state != .Done do continue
 		#partial switch kind {
 		case .Save_File: if path == "" { path = output_text(&rn, 0) }; s.entries += 1
 		case .Upload: if url == "" { url = output_text(&rn, 0) }; s.entries += 1
@@ -281,7 +281,7 @@ run_summary :: proc(run: ^Run) -> (s: Run_Summary) {
 // The text of output `port` of a node that is done ("": none).
 @(private = "file")
 output_text :: proc(rn: ^flowgraph.Run_Node, port: int) -> string {
-	if !rn.outputs[port].made { return "" }
+	if !rn.outputs[port].made do return ""
 	d := run_data(rn.outputs[port].value)
 	return d != nil ?d.text: ""
 }
@@ -299,18 +299,18 @@ run_notify_body :: proc(run: ^Run, i: int) -> string {
 	id := g.nodes.data[i].id
 
 	for l in collections.to_slice(&g.links) {
-		if l.to_node != id { continue }
+		if l.to_node != id do continue
 		from := flowgraph.graph_node_index(g, l.from_node)
 		if from < 0 || run.flow.nodes[from].state != .Done || int(l.from_port) >= flowgraph.PORTS_MAX { continue }
 		o := run.flow.nodes[from].outputs[l.from_port]
-		if !o.made { continue } // (an action, or an output the node did not give)
+		if !o.made do continue // (an action, or an output the node did not give)
 		line: string
 		if o.value.kind == PORT_IMAGE {
 			line = i18n.tr("A picture")
 		} else if d := run_data(o.value); d != nil {
 			line = notice_text(d.text)
 		}
-		if line == "" { continue }
+		if line == "" do continue
 		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, '\n') }
 		strings.builder_write_string(&b, line)
 	}
@@ -349,7 +349,7 @@ questions_destroy :: proc(q: ^Questions) {
 // Node `node` of run `run` asks: the key that the notification's answer is given with.
 questions_ask :: proc(q: ^Questions, run: u64, node: int) -> u64 {
 	q.next_key += 1
-	collections.append(&q.list, Question {key = q.next_key, run = run, node = node})
+	collections.append(&q.list, Question {key = q.next_key, .run, .node})
 	return q.next_key
 }
 
@@ -357,7 +357,7 @@ questions_ask :: proc(q: ^Questions, run: u64, node: int) -> u64 {
 // returned, for its node to fail). found false: no such question (its run ended meanwhile).
 questions_shown :: proc(q: ^Questions, key: u64, id: platform.Notification_Id, ok: bool) -> (dropped: Question, found: bool) {
 	for &it, i in collections.to_slice(&q.list) {
-		if it.key != key { continue }
+		if it.key != key do continue
 		if ok {
 			it.notification = id
 			return {}, false
@@ -374,10 +374,10 @@ questions_shown :: proc(q: ^Questions, key: u64, id: platform.Notification_Id, o
 // by its time), is No. The question answered is dropped. answer None: the event is about no question of ours (a
 // Closed that follows an answer comes here too).
 questions_event :: proc(q: ^Questions, kind: platform.Event_Kind, e: platform.Notification_Event) -> (asked: Question, answer: Question_Answer) {
-	if e.id == 0 { return }
+	if e.id == 0 do return
 
 	for it, i in collections.to_slice(&q.list) {
-		if it.notification != e.id { continue }
+		if it.notification != e.id do continue
 		#partial switch kind {
 		case .Notification_Click: answer = .Yes
 		case .Notification_Closed: answer = .No
@@ -387,7 +387,7 @@ questions_event :: proc(q: ^Questions, kind: platform.Event_Kind, e: platform.No
 			case QUESTION_NO: answer = .No
 			}
 		}
-		if answer == .None { return }
+		if answer == .None do return
 		collections.ordered_remove(&q.list, i)
 		return it, answer
 	}
@@ -414,7 +414,7 @@ clipboard_next :: proc(formats, tried: platform.Clipboard_Formats) -> (f: platfo
 	if .Html in held { held += { .Text } }
 
 	for want in ([]platform.Clipboard_Format { .Image, .Files, .Text }) {
-		if want in held && want not_in tried { return want, true }
+		if want in held && want not_in tried do return want, true
 	}
 
 	return {}, false

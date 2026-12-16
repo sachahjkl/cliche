@@ -60,8 +60,8 @@ the_palette_has_its_sources_in_every_mode :: proc(t: ^testing.T) {
 	settings_enter(app)
 	history_palette_feed(app)
 	prefixes := ui.palette_prefixes(&hw.palette)
-	expected_prefixes := [4]string {"> Commands", "@ Captures", "# Workflows", ": Settings"}
-	testing.expectf(t, slice.equal(prefixes, expected_prefixes[:]), "the prefixes: {}", strings.join(prefixes, ", ", context.temp_allocator) or_else "")
+	expected_prefixes := ["> Commands", "@ Captures", "# Workflows", ": Settings"]
+	testing.expectf(t, slice.equal(prefixes, expected_prefixes), "the prefixes: {}", strings.join(prefixes, ", ", context.temp_allocator) or_else "")
 	table := hw.palette.commands.table
 	testing.expect_value(t, len(table), len(History_Action) + len(Settings_Action))
 	testing.expect_value(t, table[len(History_Action) + int(Settings_Action.Choose_Folder)].label, SETTINGS_ACTIONS[.Choose_Folder].label)

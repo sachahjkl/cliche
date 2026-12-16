@@ -7,7 +7,7 @@
 
 // A font of fixed width: half its size a character (bold: three quarters), its size and a fifth tall.
 @(private = "file")
-measure_fixed :: proc(user: rawptr, text: string, size: f32, bold: bool) -> Edit_Vec {
+measure_fixed :: proc(_: rawptr, text: string, size: f32, bold: bool) -> Edit_Vec {
 	return {f32(len(text)) * size * (bold ?0.75: 0.5), size * 1.2}
 }
 
@@ -20,9 +20,9 @@ model_make :: proc(m: ^Edit_Model) {
 
 @(private = "file")
 drag :: proc(m: ^Edit_Model, from, to: Edit_Vec, shift := false) {
-	edit_step(m, Edit_Press {at = from, button = .Left, shift = shift})
-	edit_step(m, Edit_Move {at = (from + to) * 0.5, shift = shift})
-	edit_step(m, Edit_Release {at = to, button = .Left, shift = shift})
+	edit_step(m, Edit_Press {at = from, button = .Left, .shift})
+	edit_step(m, Edit_Move {at = (from + to) * 0.5, .shift})
+	edit_step(m, Edit_Release {at = to, button = .Left, .shift})
 }
 
 @(test)
@@ -248,7 +248,7 @@ editor_zoom_keeps_the_point_under_the_pointer :: proc(t: ^testing.T) {
 	defer edit_model_destroy(&m)
 	at     := Edit_Vec {400, 300}
 	before := edit_to_picture(m.view, at)
-	edit_step(&m, Edit_Wheel {at = at, delta = {0, -2}, zoom = true})
+	edit_step(&m, Edit_Wheel {.at, delta = {0, -2}, zoom = true})
 	testing.expect(t, m.view.zoom > 1.5)
 	after := edit_to_picture(m.view, at)
 	testing.expect(t, abs(after.x - before.x) < 0.01 && abs(after.y - before.y) < 0.01)
@@ -263,7 +263,7 @@ editor_mosaic_averages_its_cells :: proc(t: ^testing.T) {
 		0, 0, 0, 255, 100, 0, 0, 255, 7, 8, 9, 255,
 		200, 0, 0, 255, 100, 40, 0, 255, 9, 8, 7, 255,
 	}
-	m := edit_mosaic_make(rgba[:], {3, 2}, 2)
+	m := edit_mosaic_make(rgba, {3, 2}, 2)
 	defer edit_mosaic_free(&m)
 	testing.expect_value(t, [2]int {m.cols, m.rows}, [2]int {2, 1})
 	testing.expect_value(t, m.colors[0], [4]u8 {100, 10, 0, 255})
@@ -401,15 +401,15 @@ editor_text_has_lines_and_looks :: proc(t: ^testing.T) {
 @(test)
 editor_step_labels :: proc(t: ^testing.T) {
 	buf: [32]u8
-	testing.expect_value(t, edit_step_label(buf[:], 12, .Number), "12")
-	testing.expect_value(t, edit_step_label(buf[:], 3, .Lower), "c")
-	testing.expect_value(t, edit_step_label(buf[:], 26, .Lower), "z")
-	testing.expect_value(t, edit_step_label(buf[:], 27, .Lower), "aa")
-	testing.expect_value(t, edit_step_label(buf[:], 28, .Upper), "AB")
-	testing.expect_value(t, edit_step_label(buf[:], 4, .Roman), "iv")
-	testing.expect_value(t, edit_step_label(buf[:], 1994, .Roman), "mcmxciv")
-	testing.expect_value(t, edit_step_label(buf[:], 4000, .Roman), "4000") // (past what Roman numerals write: digits)
-	testing.expect_value(t, edit_step_label(buf[:], 0, .Upper), "0")
+	testing.expect_value(t, edit_step_label(buf, 12, .Number), "12")
+	testing.expect_value(t, edit_step_label(buf, 3, .Lower), "c")
+	testing.expect_value(t, edit_step_label(buf, 26, .Lower), "z")
+	testing.expect_value(t, edit_step_label(buf, 27, .Lower), "aa")
+	testing.expect_value(t, edit_step_label(buf, 28, .Upper), "AB")
+	testing.expect_value(t, edit_step_label(buf, 4, .Roman), "iv")
+	testing.expect_value(t, edit_step_label(buf, 1994, .Roman), "mcmxciv")
+	testing.expect_value(t, edit_step_label(buf, 4000, .Roman), "4000") // (past what Roman numerals write: digits)
+	testing.expect_value(t, edit_step_label(buf, 0, .Upper), "0")
 }
 
 // The Step's number: with no step selected, where the next one starts; with one selected, its own (one undo step).
@@ -904,31 +904,31 @@ editor_picture_follows_its_operations :: proc(t: ^testing.T) {
 		return out
 	}
 	rot_ops      := [1]Edit_Op {{kind = .Rotate, quarters = 1}}
-	turned, size := edit_picture_make(rgba, {3, 2}, rot_ops[:], context.temp_allocator)
+	turned, size := edit_picture_make(rgba, {3, 2}, rot_ops, context.temp_allocator)
 	testing.expect_value(t, size, [2]int {2, 3})
 	want_turned := [6]u8 {40, 10, 50, 20, 60, 30}
-	testing.expect(t, slice_equal(reds(turned), want_turned[:]))
+	testing.expect(t, slice_equal(reds(turned), want_turned))
 	cut_ops       := [1]Edit_Op {{kind = .Cut, across = true, at = 1, length = 1}}
-	cut, cut_size := edit_picture_make(rgba, {3, 2}, cut_ops[:], context.temp_allocator)
+	cut, cut_size := edit_picture_make(rgba, {3, 2}, cut_ops, context.temp_allocator)
 	testing.expect_value(t, cut_size, [2]int {2, 2})
 	want_cut := [4]u8 {10, 30, 40, 60}
-	testing.expect(t, slice_equal(reds(cut), want_cut[:]))
+	testing.expect(t, slice_equal(reds(cut), want_cut))
 	ops := [2]Edit_Op {{kind = .Rotate, quarters = 2}, {kind = .Canvas, margins = {1, 0, 0, 0}, color = 0xFF112233}}
-	padded, padded_size := edit_picture_make(rgba, {3, 2}, ops[:], context.temp_allocator)
+	padded, padded_size := edit_picture_make(rgba, {3, 2}, ops, context.temp_allocator)
 	testing.expect_value(t, padded_size, [2]int {4, 2})
 	want_pad_px := [4]u8 {0x11, 0x22, 0x33, 0xFF}
-	testing.expect(t, slice_equal(padded[:4], want_pad_px[:]))
+	testing.expect(t, slice_equal(padded[:4], want_pad_px))
 	want_padded := [8]u8 {0x11, 60, 50, 40, 0x11, 30, 20, 10}
-	testing.expect(t, slice_equal(reds(padded), want_padded[:]))
+	testing.expect(t, slice_equal(reds(padded), want_padded))
 	same, same_size := edit_picture_make(rgba, {3, 2}, nil, context.temp_allocator)
 	testing.expect(t, same_size == [2]int {3, 2} && slice_equal(same, rgba) && raw_data(same) != raw_data(rgba))
 }
 
 @(private = "file")
 slice_equal :: proc(a, b: []u8) -> bool {
-	if len(a) != len(b) { return false }
+	if len(a) != len(b) do return false
 
-	for v, i in a { if v != b[i] { return false } }
+	for v, i in a { if v != b[i] do return false }
 
 	return true
 }
@@ -990,17 +990,17 @@ save_as_format_names_read_back :: proc(t: ^testing.T) {
 a_drop_opens_its_pictures :: proc(t: ^testing.T) {
 	testing.expect(t, picture_file("/a/b.PNG") && picture_file("C:\\a\\b.jpeg") && picture_file("/a/b.webp") && picture_file("/a/b.bmp"))
 	testing.expect(t, !picture_file("/a/b.txt") && !picture_file("/a.png/b") && !picture_file("/a/png"))
-	three := [3]string {"/a/1.png", "/a/notes.txt", "/a/2.jpg"}
-	open, left_out := drop_pictures(three[:])
+	three := ["/a/1.png", "/a/notes.txt", "/a/2.jpg"]
+	open, left_out := drop_pictures(three)
 	testing.expect(t, len(open) == 2 && open[0] == "/a/1.png" && open[1] == "/a/2.jpg" && left_out)
 	many: [EDITOR_DROP_MOST + 2]string
 
 	for &m in many { m = "/a/x.png" }
 
-	open, left_out = drop_pictures(many[:])
+	open, left_out = drop_pictures(many)
 	testing.expect(t, len(open) == EDITOR_DROP_MOST && left_out, "past the most: left out")
-	one := [1]string {"/a/1.png"}
-	open, left_out = drop_pictures(one[:])
+	one := ["/a/1.png"]
+	open, left_out = drop_pictures(one)
 	testing.expect(t, len(open) == 1 && !left_out)
 }
 

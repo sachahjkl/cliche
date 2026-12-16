@@ -128,7 +128,7 @@ WORKFLOW_ACTIONS := [Workflow_Action]ui.Command {
 workflow_mode_enter :: proc(app: ^App) {
 	hw := &app.history_window
 	m  := &hw.workflow_mode
-	if m.open { return }
+	if m.open do return
 	hw.settings_mode.open = false
 	m.open = true
 	if workflows_find(&app.workflows, m.shown) == nil { workflow_show(app, app.workflows.set.list.count > 0 ?app.workflows.set.list.data[0].id: 0) }
@@ -139,7 +139,7 @@ workflow_mode_enter :: proc(app: ^App) {
 
 workflow_mode_leave :: proc(app: ^App) {
 	m := &app.history_window.workflow_mode
-	if !m.open { return }
+	if !m.open do return
 	m.open = false
 	// (its views ask about what the mode shows: they go with it)
 	ui.palette_close(&m.add)
@@ -158,7 +158,7 @@ workflows_show :: proc(app: ^App) {
 // Another workflow shown: its selection, its undo and the last run's marks start again.
 workflow_show :: proc(app: ^App, id: u64) {
 	m := &app.history_window.workflow_mode
-	if m.shown == id { return }
+	if m.shown == id do return
 	m.shown = id
 	collections.clear(&m.selection)
 	undo.reset(&m.history, flowgraph.graph_destroy)
@@ -195,7 +195,7 @@ workflow_textures_drop :: proc(app: ^App) {
 	m := &app.history_window.workflow_mode
 
 	for &entry in m.last.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		l := &entry.value
 		if l.tex != 0 { render.destroy_texture(&app.shared.r, l.tex) }
 		l.tex, l.size = 0, {}
@@ -209,7 +209,7 @@ workflow_last_clear :: proc(app: ^App) {
 	m := &app.history_window.workflow_mode
 
 	for &entry in m.last.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		l := &entry.value
 		if l.tex != 0 { render.destroy_texture(&app.shared.r, l.tex) }
 		memory.free(l.message, context.allocator)
@@ -236,10 +236,10 @@ workflow_view_wants :: proc(app: ^App, run: ^Run) -> bool {
 
 workflow_view_run_started :: proc(app: ^App, run: ^Run) {
 	m := &app.history_window.workflow_mode
-	if m.shown != run.workflow { return }
+	if m.shown != run.workflow do return
 
 	for &entry in m.last.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		l := &entry.value
 		memory.free(l.message, context.allocator)
 		l.message = ""
@@ -252,7 +252,7 @@ workflow_view_run_started :: proc(app: ^App, run: ^Run) {
 // The run's states copied into the marks of the nodes shown.
 workflow_view_follow :: proc(app: ^App, run: ^Run) {
 	m := &app.history_window.workflow_mode
-	if m.shown != run.workflow { return }
+	if m.shown != run.workflow do return
 	if m.last.entries == nil { m.last = collections.map_make(u64, Node_Last, 0, context.allocator) }
 
 	for rn, i in run.flow.nodes {
@@ -301,12 +301,12 @@ workflow_view_thumbnail :: proc(app: ^App, run: ^Run, node: int, rgba: []u8, siz
 // The keys of the mode (no dialog open).
 workflow_keys :: proc(app: ^App) {
 	m := &app.history_window.workflow_mode
-	if m.typing { return }
+	if m.typing do return
 
 	for a in Workflow_Action {
 		// (F is the graph's own; Escape is the graph's while a gesture runs or nodes are selected, then it leaves)
-		if a == .Fit { continue }
-		if a == .Back && (m.view.gesture != nil || m.selection.count > 0) { continue }
+		if a == .Fit do continue
+		if a == .Back && (m.view.gesture != nil || m.selection.count > 0) do continue
 		if ui.command_pressed(WORKFLOW_ACTIONS[a]) { workflow_action(app, a); return }
 	}
 }
@@ -317,7 +317,7 @@ workflow_action :: proc(app: ^App, a: Workflow_Action, arguments: []string = nil
 	wf := workflows_find(&app.workflows, m.shown)
 	switch a {
 	case .Rename:
-		if wf == nil { return }
+		if wf == nil do return
 		// (the name from the palette's form; from the list's button, typed in the list)
 		if len(arguments) > 0 { workflow_rename(app, wf, arguments[0]) } else { workflow_rename_start(app, wf.id) }
 	case .Back: workflow_mode_leave(app)
@@ -327,7 +327,7 @@ workflow_action :: proc(app: ^App, a: Workflow_Action, arguments: []string = nil
 	case .Redo: workflow_undo(app, back = false)
 	case .Fit: m.fit_due = true
 	case .Preview:
-		if wf == nil { return }
+		if wf == nil do return
 		if !workflow_preview(app, wf) { workflow_view_status(app, i18n.tr("The history holds no picture to run the workflow on.")) } else { workflow_view_status(app, i18n.tr("Running on the newest capture…")) }
 	}
 }
@@ -465,10 +465,10 @@ workflow_graph :: proc(app: ^App, em: f32) {
 
 // The nodes and links the widget takes, made again when the workflow or the last run's marks change.
 @(private = "file")
-workflow_graph_make :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, em: f32) {
+workflow_graph_make :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, _: f32) {
 	m     := &app.history_window.workflow_mode
 	stamp := [3]u64 {app.workflows.version, m.shown, m.last_version}
-	if stamp == m.made && m.flow.nodes.count == wf.graph.nodes.count { return }
+	if stamp == m.made && m.flow.nodes.count == wf.graph.nodes.count do return
 	m.made = stamp
 	ui.flow_nodes_make(&m.flow, &wf.graph, &CATALOG, {user = app, look = workflow_node_look})
 }
@@ -489,14 +489,14 @@ workflow_node_look :: proc(user: rawptr, n: ^flowgraph.Node, def: ^flowgraph.Nod
 	}
 	l, _ := collections.get(&m.last, n.id)
 	return {
-		subtitle = subtitle, color = group_color(def.group), state = ui.flow_state(l.state), message = l.message,
+		.subtitle, color = group_color(def.group), state = ui.flow_state(l.state), message = l.message,
 		thumbnail = l.tex, thumbnail_size = l.size,
 	}
 }
 
 @(private = "file")
 group_color :: proc(group: string) -> draw.Color {
-	for g in GROUP_INKS { if g.group == group { return graph_ink(g.ink) } }
+	for g in GROUP_INKS { if g.group == group do return graph_ink(g.ink) }
 
 	return graph_ink({weak = true})
 }
@@ -505,13 +505,13 @@ group_color :: proc(group: string) -> draw.Color {
 workflow_triggers_text :: proc(wf: ^flowgraph.Graph_Entry) -> string {
 	triggers := workflow_triggers(wf)
 	if triggers == {} {
-		if capture_options(wf).shortcut != "" { return i18n.tr("its own shortcut") }
+		if capture_options(wf).shortcut != "" do return i18n.tr("its own shortcut")
 		return i18n.tr("no capture runs it")
 	}
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for t in Trigger {
-		if t not_in triggers { continue }
+		if t not_in triggers do continue
 		if strings.builder_len(&b) > 0 { strings.builder_write_string(&b, ", ") }
 		strings.builder_write_string(&b, i18n.tr(TRIGGER_WORDS[t]))
 	}
@@ -540,7 +540,7 @@ workflow_graph_event :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, e: ui.Graph_
 		workflows_changed(app, now = true)
 	case ui.Graph_Linked:
 		l := ui.flow_link(v.link)
-		if !flowgraph.can_link(g, &CATALOG, l) { return }
+		if !flowgraph.can_link(g, &CATALOG, l) do return
 		workflow_undo_push(app, wf)
 		_, _ = flowgraph.link(g, &CATALOG, l)
 		workflows_changed(app, now = true)
@@ -591,7 +591,7 @@ workflow_view_center :: proc(m: ^Workflow_Mode) -> [2]f32 {
 workflow_add_open :: proc(app: ^App, at: [2]f32, from: Maybe(flowgraph.Port_Ref)) {
 	m  := &app.history_window.workflow_mode
 	wf := workflows_find(&app.workflows, m.shown)
-	if wf == nil { return }
+	if wf == nil do return
 	m.add_at, m.add_from = at, from
 	// (a chooser: the kinds alone, no prefix, no hint row; given the port at once, read again when it or the graph
 	// changed: workflow_add_feed)
@@ -614,7 +614,7 @@ workflow_add_feed :: proc(app: ^App) {
 workflow_add_chosen :: proc(app: ^App, kind: int) {
 	m  := &app.history_window.workflow_mode
 	wf := workflows_find(&app.workflows, m.shown)
-	if wf == nil { return }
+	if wf == nil do return
 	workflow_undo_push(app, wf)
 	at := m.add_at
 	id: u64
@@ -648,11 +648,11 @@ workflow_undo_push :: proc(app: ^App, wf: ^flowgraph.Graph_Entry) {
 workflow_undo :: proc(app: ^App, back: bool) {
 	m  := &app.history_window.workflow_mode
 	wf := workflows_find(&app.workflows, m.shown)
-	if wf == nil { return }
+	if wf == nil do return
 	g: flowgraph.Graph
 	ok: bool
 	if back { g, ok = undo.undo(&m.history, wf.graph) } else { g, ok = undo.redo(&m.history, wf.graph) }
-	if !ok { return }
+	if !ok do return
 	wf.graph = g // (the graph it replaces is the stack's now)
 	collections.clear(&m.selection)
 	m.inspector.node = 0
@@ -665,7 +665,7 @@ workflow_undo :: proc(app: ^App, back: bool) {
 // The answers of the mode's views (the question before a workflow is deleted), and the node's menu. (The add palette's
 // kind is taken before the content: workflow_add_take.)
 @(private = "file")
-workflow_dialogs :: proc(app: ^App, em: f32) {
+workflow_dialogs :: proc(app: ^App, _: f32) {
 	m := &app.history_window.workflow_mode
 	if ui.palette_is_open(&m.add) && workflows_find(&app.workflows, m.shown) == nil { ui.palette_close(&m.add) }
 	if ui.menu(WORKFLOW_NODE_MENU_ID) {
@@ -696,8 +696,8 @@ workflow_dialogs :: proc(app: ^App, em: f32) {
 			ui.menu_separator()
 			if ui.menu_item(i18n.tr("Delete"), "Delete", icon = lucide.TRASH_2, icon_font = app.history_window.icons, disabled = !can_delete).clicked {
 				workflow_undo_push(app, wf)
-				ids := [1]u64 {id}
-				flowgraph.nodes_delete(g, &CATALOG, ids[:])
+				ids := [id]
+				flowgraph.nodes_delete(g, &CATALOG, ids)
 				collections.clear(&m.selection)
 				workflows_changed(app, now = true)
 			}
@@ -715,11 +715,11 @@ workflow_dialogs :: proc(app: ^App, em: f32) {
 workflow_delete_ask :: proc(app: ^App, id: u64) {
 	m  := &app.history_window.workflow_mode
 	wf := workflows_find(&app.workflows, id)
-	if wf == nil { return }
+	if wf == nil do return
 	m.delete_id = id
 	note       := i18n.tr("Its steps go with it. Undo cannot bring it back.")
 	if wf.labels.count > 0 { note = i18n.tr("Its steps go with it, and the captures it runs will run nothing until another workflow takes them.") }
-	ui.confirm_open(WORKFLOW_DELETE_VIEW, {title = fmt.temp(i18n.tr("Delete the workflow {:q}?"), wf.name), note = note, act = i18n.tr("Delete")})
+	ui.confirm_open(WORKFLOW_DELETE_VIEW, {title = fmt.temp(i18n.tr("Delete the workflow {:q}?"), wf.name), .note, act = i18n.tr("Delete")})
 }
 
 // A new workflow with its Capture node, shown, its name being typed.
@@ -742,7 +742,7 @@ workflow_defaults_back :: proc(app: ^App) {
 		id       := workflows_add(&app.workflows, wf)
 
 		for t in Trigger {
-			if t not_in triggers { continue }
+			if t not_in triggers do continue
 			if workflows_for(&app.workflows, t) == nil { workflows_bind(&app.workflows, id, t, true) }
 		}
 	}
@@ -756,7 +756,7 @@ workflow_defaults_back :: proc(app: ^App) {
 // leaves it).
 workflow_rename :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, typed: string) -> bool {
 	name := strings.trim_space(typed)
-	if name == "" || name == wf.name { return false }
+	if name == "" || name == wf.name do return false
 	memory.free(wf.name, context.allocator)
 	wf.name = (strings.clone(name, context.allocator) or_else "")
 	workflows_changed(app, now = true)
@@ -766,7 +766,7 @@ workflow_rename :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, typed: string) ->
 workflow_rename_start :: proc(app: ^App, id: u64) {
 	m  := &app.history_window.workflow_mode
 	wf := workflows_find(&app.workflows, id)
-	if wf == nil { return }
+	if wf == nil do return
 	m.renaming, m.rename_focus = id, true
 	ui.line_edit_set(&m.rename, wf.name)
 	ui.line_edit_select_all(&m.rename)
@@ -776,7 +776,7 @@ workflow_rename_start :: proc(app: ^App, id: u64) {
 @(private = "file")
 workflow_icon_button :: proc(id, glyph, tip: string, em: f32, enabled := true, act: Maybe(Workflow_Action) = nil) -> bool {
 	ui.next({width = ui.px(math.round(em * 2.1)), height = ui.px(math.round(em * 2.1)), font_size = em * 1.15})
-	sig := ui.button(fmt.temp("wf_{}", id), icon = glyph, o = {tip = tip, disabled = !enabled})
+	sig := ui.button(fmt.temp("wf_{}", id), icon = glyph, o = {.tip, disabled = !enabled})
 	if a, ok := act.?; ok { ui.act_command(sig.box, WORKFLOW_ACTIONS[a].id) }
 	return sig.clicked && enabled
 }

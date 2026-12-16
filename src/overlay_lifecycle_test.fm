@@ -59,7 +59,7 @@ host_surface_state_machine_bumps_shown_again_on_windows_reopen :: proc(t: ^testi
 record_overlay_input_rects_keeps_frame_visible_and_interior_open :: proc(t: ^testing.T) {
 	area   := Rect {100, 50, 1920, 1080}
 	region := Rect {300, 250, 400, 300} // window-relative: x=200, y=200, w=400, h=300
-	bar    := [4]int {250, 510, 300, 40}
+	bar    := [250, 510, 300, 40]
 
 	// Non-Windows: input region holds only the control bar.
 	linux_rects, linux_n := record_overlay_input_rects(bar, region, area, RECORD_FRAME_PX, include_frame = false)
@@ -149,7 +149,7 @@ overlay_draw_renders_selection_with_and_without_texture :: proc(t: ^testing.T) {
 		pixels[i + 0], pixels[i + 1], pixels[i + 2], pixels[i + 3] = 200, 160, 120, 255
 	}
 
-	app.desktop.frame      = {width = 64, height = 64, stride = 64 * 4, scale = 1, pixels = pixels, order = .RGBA, allocator = context.allocator}
+	app.desktop.frame      = {width = 64, height = 64, stride = 64 * 4, scale = 1, .pixels, order = .RGBA, allocator = context.allocator}
 	app.has_desktop        = true
 	app.overlay.mode       = .Region
 	app.overlay.sel.bounds = w.out

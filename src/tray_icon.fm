@@ -17,7 +17,7 @@ tray_icon_recording_rgba :: proc(size: int, allocator: Allocator = context.alloc
 tray_icon_draw :: proc(size: int, recording: bool, allocator: Allocator = context.allocator) -> []u8 {
 	px := (memory.make_slice(u8, size * size * 4, allocator) or_else nil)
 	put :: proc(px: []u8, size, x, y: int, c: [4]u8) {
-		if x < 0 || y < 0 || x >= size || y >= size { return }
+		if x < 0 || y < 0 || x >= size || y >= size do return
 		c := c // (a parameter is not addressable: a copy is)
 		copy(px[(y * size + x) * 4:][:4], c[:])
 	}

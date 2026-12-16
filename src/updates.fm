@@ -42,7 +42,7 @@ updates_start :: proc(app: ^App) {
 // The worker said whether this is the installed copy: the install knows it, and update.auto follows it (updates_follow).
 // install_offer, once the main window opens, reads it again and finds the same.
 updates_installed :: proc(app: ^App, r: Result_Setup_Facts) {
-	if app.install.known { return }
+	if app.install.known do return
 	app.install.known, app.install.running_it = true, r.installed
 }
 
@@ -54,7 +54,7 @@ updates_stop :: proc(app: ^App) {
 // At each turn of the loop: what changed is said, and an update in place takes over once nothing is shown or under way.
 updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates.toolkit)
-	if app.updates.updater == nil { return }
+	if app.updates.updater == nil do return
 	if changed {
 		if app.history_window.visible { host.host_settle(&app.history_window.host) } // (the settings show the state)
 		// (the history's footer shows the phase with its badge: a toast says only what the badge cannot, once)
@@ -70,7 +70,7 @@ updates_follow :: proc(app: ^App) {
 updates_idle :: proc(app: ^App) -> bool {
 	if app.overlay.visible || app.history_window.visible || app.record_overlay.visible || app.runs.count > 0 { return false }
 
-	for ed in collections.to_slice(&app.editors) { if ed.visible { return false } }
+	for ed in collections.to_slice(&app.editors) { if ed.visible do return false }
 
 	if _, idle := app.flow.(Flow_Idle); !idle { return false }
 	if _, idle := app.record.(Record_Idle); !idle { return false }
@@ -86,7 +86,7 @@ app_restart :: proc(app: ^App, settings: bool = false) {
 
 // At the very end of app_run, the instance let go: the program again, when a restart was asked.
 updates_launch :: proc(app: ^App) {
-	if !app.updates.restart { return }
+	if !app.updates.restart do return
 	exe := process.executable_path()
 	if !setup.launch(exe, app.updates.settings ? []string { "--settings" }: nil) {
 		log.errorf("{} does not start", exe)

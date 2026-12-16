@@ -17,7 +17,7 @@ region_goes_through_selecting :: proc(t: ^testing.T) {
 	f       = step(t, f, Flow_Captured {}, Flow_Selecting {.Region})
 	f       = step(t, f, Flow_Confirmed {}, Flow_Encoding {.Region})
 	f       = step(t, f, Flow_Saved {}, Flow_Done {.Region})
-	f       = step(t, f, Flow_Reset {}, Flow_Idle {})
+	step(t, f, Flow_Reset {}, Flow_Idle {})
 }
 
 @(test)
@@ -28,7 +28,7 @@ screen_skips_selecting :: proc(t: ^testing.T) {
 	f       = step(t, f, Flow_Save_Failed {.Not_Saved}, Flow_Failed {.Screen, .Not_Saved})
 	// (a new trigger after an outcome starts again at once)
 	f = step(t, f, Flow_Trigger {.Window}, Flow_Capturing {.Window})
-	f = step(t, f, Flow_Capture_Failed {.Denied}, Flow_Failed {.Window, .Denied})
+	step(t, f, Flow_Capture_Failed {.Denied}, Flow_Failed {.Window, .Denied})
 }
 
 // All the screens and the last region are taken with no overlay: straight to their picture.
@@ -38,7 +38,7 @@ all_screens_and_the_last_region_skip_selecting :: proc(t: ^testing.T) {
 		f: Flow = Flow_Idle {}
 		f       = step(t, f, Flow_Trigger {source}, Flow_Capturing {source})
 		f       = step(t, f, Flow_Captured {}, Flow_Encoding {source})
-		f       = step(t, f, Flow_Handed {}, Flow_Idle {})
+		step(t, f, Flow_Handed {}, Flow_Idle {})
 	}
 }
 
@@ -59,10 +59,10 @@ a_colour_is_picked_on_the_frozen_desktop :: proc(t: ^testing.T) {
 	testing.expect(t, flow_busy(f))
 	_, ok := flow_step(f, Flow_Confirmed {})
 	testing.expect(t, !ok, "a colour is not a rectangle")
-	f     = step(t, f, Flow_Picked {}, Flow_Idle {})
+	step(t, f, Flow_Picked {}, Flow_Idle {})
 	_, ok = flow_step(Flow_Selecting {.Region}, Flow_Picked {})
 	testing.expect(t, !ok, "a region is not a colour")
-	f = step(t, Flow_Selecting {.Color}, Flow_Cancelled {}, Flow_Idle {})
+	step(t, Flow_Selecting {.Color}, Flow_Cancelled {}, Flow_Idle {})
 }
 
 // The ruler measures on the frozen desktop and takes nothing: neither a confirm nor a pick ends it, Escape alone does;
@@ -79,7 +79,7 @@ the_ruler_takes_nothing :: proc(t: ^testing.T) {
 	testing.expect(t, !ok, "the ruler takes no colour")
 	_, ok = flow_step(f, Flow_Trigger {.Screen})
 	testing.expect(t, !ok, "no capture while it measures")
-	f = step(t, f, Flow_Cancelled {}, Flow_Idle {})
+	step(t, f, Flow_Cancelled {}, Flow_Idle {})
 	testing.expect_value(t, overlay_mode_of(.Ruler), Overlay_Mode.Ruler)
 	testing.expect_value(t, overlay_mode_of(.Color), Overlay_Mode.Picker)
 	testing.expect_value(t, overlay_mode_of(.Region), Overlay_Mode.Region)
@@ -114,7 +114,7 @@ cancel_returns_to_idle :: proc(t: ^testing.T) {
 	f       = step(t, f, Flow_Cancelled {}, Flow_Idle {})
 	testing.expect(t, !flow_busy(f))
 	// (a delay counted down may be given up before the picture: the capture is then nothing)
-	f = step(t, Flow_Capturing {.Screen}, Flow_Cancelled {}, Flow_Idle {})
+	step(t, Flow_Capturing {.Screen}, Flow_Cancelled {}, Flow_Idle {})
 }
 
 @(test)
@@ -134,8 +134,8 @@ busy_flow_refuses_a_trigger :: proc(t: ^testing.T) {
 a_picture_handed_to_the_editor_frees_the_flow :: proc(t: ^testing.T) {
 	f: Flow = Flow_Encoding {.Region}
 	f       = step(t, f, Flow_Handed {}, Flow_Idle {})
-	f       = step(t, f, Flow_Trigger {.Screen}, Flow_Capturing {.Screen})
-	_, ok  := flow_step(Flow_Encoding {.Region}, Flow_Cancelled {})
+	step(t, f, Flow_Trigger {.Screen}, Flow_Capturing {.Screen})
+	_, ok := flow_step(Flow_Encoding {.Region}, Flow_Cancelled {})
 	testing.expect(t, !ok) // (an editor closed later cancels nothing)
 }
 

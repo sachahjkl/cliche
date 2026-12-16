@@ -58,7 +58,7 @@ record_overlay_show :: proc(app: ^App, headless: bool = false) -> bool {
 	if !ro.opened {
 		area := [4]int {int(out.x), int(out.y), int(out.w), int(out.h)}
 		// (headless: offscreen, on the software renderer: clichetool shots)
-		o := host.Open_Options {title = APP_TITLE + " recording", size = {max(area[2], 1), max(area[3], 1)}, overlay = !headless, overlay_area = area, headless = headless}
+		o := host.Open_Options {title = APP_TITLE + " recording", size = {max(area[2], 1), max(area[3], 1)}, overlay = !headless, overlay_area = area, .headless}
 		if !host.host_open(&ro.host, &app.shared, o, record_overlay_build, app) { return false }
 		ro.host.close_asked = proc(h: ^host.Host) { (^App)(h.user).record_overlay.decision = .Cancel }
 		ro.opened = true
@@ -87,7 +87,7 @@ record_overlay_show :: proc(app: ^App, headless: bool = false) -> bool {
 // others need the renderer.
 record_overlay_close :: proc(app: ^App) {
 	ro := &app.record_overlay
-	if !ro.opened { return }
+	if !ro.opened do return
 	ro.decision = .None
 	if app.shared.main == &ro.host {
 		if ro.visible { app_host_hide(&ro.host, &ro.surface_state) }
@@ -122,7 +122,7 @@ record_overlay_input_rects :: proc(bar: [4]int, region, area: Rect, frame_px: in
 	ix0, iy0     := clamp(rx, 0, win_w), clamp(ry, 0, win_h)
 	ix1, iy1     := clamp(rx + rw, 0, win_w), clamp(ry + rh, 0, win_h)
 	add :: proc(rects: ^[5][4]int, count: ^int, x, y, w, h: int) {
-		if w <= 0 || h <= 0 || count^ >= len(rects^) { return }
+		if w <= 0 || h <= 0 || count^ >= len(rects^) do return
 		rects[count^] = {x, y, w, h}
 		count^       += 1
 	}
@@ -198,7 +198,7 @@ record_overlay_build :: proc(h: ^host.Host, size: host.Vec2) {
 	width  := max(math.round(RECORD_FRAME_PX * s), 1)
 	d      := ui.frame_new(Record_Frame_Draw)
 	// (an outline is drawn inside its rectangle: grown by its width, it lies all outside the region)
-	d^ = {rect = {{region.x - width, region.y - width}, {region.x + region.z + width, region.y + region.w + width}}, width = width, color = ready ?ui.color("accent"): ui.color("bad text")}
+	d^ = {rect = {{region.x - width, region.y - width}, {region.x + region.z + width, region.y + region.w + width}}, .width, color = ready ?ui.color("accent"): ui.color("bad text")}
 	ui.next({fixed_x = 0, fixed_y = 0, width = ui.px(size.x), height = ui.px(size.y)})
 	ui.custom("###frame", proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			d := (^Record_Frame_Draw)(user)
@@ -246,11 +246,11 @@ record_bar_ready :: proc(app: ^App, em, side: f32) {
 		if ui.tooltip() { ui.tooltip_text(keys != "" ?fmt.temp(i18n.tr("Start recording ({})"), keys): i18n.tr("Start recording")) }
 	}
 	ui.space(ui.CONTROL_GAP)
-	labels := [2]string {"MP4", "GIF"}
+	labels := ["MP4", "GIF"]
 	tips   := [2]string {i18n.tr("A video (H.264)"), i18n.tr("An animated GIF")}
 	at     := int(format)
 	ui.next({width = ui.px(math.round(em * 7)), height = ui.px(math.round(side * 0.85))})
-	if ui.segmented("###format", labels[:], &at, tips[:]) { app_record_step(app, Record_Format_Set { Record_Format(at) }) }
+	if ui.segmented("###format", labels, &at, tips) { app_record_step(app, Record_Format_Set { Record_Format(at) }) }
 	ui.spacer(ui.fill())
 	if record_icon("cancel", lucide.X, i18n.tr("Cancel (Escape)"), side) { ro.decision = .Cancel }
 }
@@ -281,5 +281,5 @@ record_bar_running :: proc(app: ^App, em, side: f32) {
 @(private = "file")
 record_icon :: proc(id, glyph, tip: string, side: f32, enabled: bool = true) -> bool {
 	ui.next({width = ui.px(side), height = ui.px(side), radius = math.round(side * 0.22), font_size = math.round(side * 0.5)})
-	return ui.button(id, icon = glyph, o = {tip = tip, disabled = !enabled}).clicked && enabled
+	return ui.button(id, icon = glyph, o = {.tip, disabled = !enabled}).clicked && enabled
 }

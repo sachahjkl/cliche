@@ -12,7 +12,7 @@ toolbox :: #import "trame:toolbox"
 LOGO_DIR :: "assets"
 LOGO_MASTER :: 1024
 LOGO_ICO :: "assets/cliche.ico"
-LOGO_SIZES := [5]int {16, 32, 64, 128, 256}
+LOGO_SIZES := [16, 32, 64, 128, 256]
 // The drawing's own units: a square of LOGO_UNITS, scaled to the canvas.
 LOGO_UNITS :: 512.0
 // The width of an edge, in units.

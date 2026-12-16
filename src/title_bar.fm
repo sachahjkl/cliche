@@ -19,7 +19,7 @@ TITLE_BAR_EM :: 2.4
 // The title bar of `h`, the window being built: cliche's mark, `title`, then the window's minimise, maximise and close.
 // Nothing while the system draws the title bar (window.system_title).
 window_title_bar :: proc(h: ^host.Host, title: string, em: f32) {
-	if h.win == nil || !platform.is_integrated_title(h.win) { return }
+	if h.win == nil || !platform.is_integrated_title(h.win) do return
 	ui.next({width = ui.fill(), height = ui.px(math.round(ui.dense(em * TITLE_BAR_EM)))})
 	if ui.title_bar("###titlebar") {
 		ui.space(ui.SPACE_2)

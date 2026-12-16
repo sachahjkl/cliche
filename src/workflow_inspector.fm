@@ -21,11 +21,11 @@ i18n :: #import "trame:i18n"
 workflow_folder_chosen :: proc(app: ^App, workflow, node: u64, path: string) {
 	m  := &app.history_window.workflow_mode
 	wf := workflows_find(&app.workflows, workflow)
-	if wf == nil || path == "" { return }
+	if wf == nil || path == "" do return
 	n := flowgraph.graph_node(&wf.graph, node)
-	if n == nil { return }
+	if n == nil do return
 	_, i := flowgraph.param_def(&CATALOG, n, "folder")
-	if i < 0 { return }
+	if i < 0 do return
 	// (the undo steps are the graph shown's: another workflow's change is not one of them)
 	if workflow == m.shown { workflow_undo_push(app, wf) }
 	value     := n.params[i]
@@ -39,13 +39,13 @@ workflow_folder_chosen :: proc(app: ^App, workflow, node: u64, path: string) {
 // pointer are set (the settings' Shortcuts page sends here).
 workflow_capture_show :: proc(app: ^App, id: u64) {
 	wf := workflows_find(&app.workflows, id)
-	if wf == nil { return }
+	if wf == nil do return
 	workflow_mode_enter(app)
 	workflow_show(app, id)
 	m := &app.history_window.workflow_mode
 
 	for n in collections.to_slice(&wf.graph.nodes) {
-		if Node_Kind(n.kind) != .Capture { continue }
+		if Node_Kind(n.kind) != .Capture do continue
 		collections.clear(&m.selection)
 		collections.append(&m.selection, n.id)
 		m.inspector.node = 0
@@ -87,7 +87,7 @@ workflow_list_body :: proc(app: ^App, em: f32) {
 			b := strings.builder_make(0, context.temp_allocator)
 
 			for t in Trigger {
-				if t not_in unbound { continue }
+				if t not_in unbound do continue
 				if strings.builder_len(&b) > 0 { strings.builder_write_string(&b, ", ") }
 				strings.builder_write_string(&b, i18n.tr(TRIGGER_WORDS[t]))
 			}
@@ -144,7 +144,7 @@ workflow_list_item_body :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, em: f32) 
 @(private = "file")
 workflow_duplicate :: proc(app: ^App, id: u64) {
 	wf := workflows_find(&app.workflows, id)
-	if wf == nil { return }
+	if wf == nil do return
 	copy_wf := flowgraph.entry_clone(wf^)
 	memory.free(copy_wf.name, context.allocator)
 	copy_wf.name = fmt.to_string(i18n.tr("{} (copy)"), wf.name, allocator = context.allocator)
@@ -157,7 +157,7 @@ workflow_duplicate :: proc(app: ^App, id: u64) {
 @(private = "file")
 list_icon_button :: proc(id, glyph, tip: string, em: f32, enabled: bool, act: Maybe(Workflow_Action) = nil) -> bool {
 	ui.next({width = ui.px(math.round(em * 1.9)), height = ui.px(math.round(em * 1.9)), font_size = em * 1.05})
-	sig := ui.button(fmt.temp("wf_list_{}", id), icon = glyph, o = {tip = tip, disabled = !enabled})
+	sig := ui.button(fmt.temp("wf_list_{}", id), icon = glyph, o = {.tip, disabled = !enabled})
 	if a, ok := act.?; ok { ui.act_command(sig.box, WORKFLOW_ACTIONS[a].id) }
 	return sig.clicked && enabled
 }
@@ -179,7 +179,7 @@ workflow_inspector_body :: proc(app: ^App, em: f32) {
 	// (a Capture step's own keys being recorded: the global shortcuts let theirs go, or the system takes the keys)
 	shortcuts.hold(app.shortcuts, ui.hotkey_recording())
 	wf := workflows_find(&app.workflows, m.shown)
-	if wf == nil { return }
+	if wf == nil do return
 	n: ^flowgraph.Node
 	if m.selection.count == 1 { n = flowgraph.graph_node(&wf.graph, m.selection.data[0]) }
 	ui.space(ui.SPACE_2)
@@ -206,7 +206,7 @@ workflow_inspector_body :: proc(app: ^App, em: f32) {
 			ui.paragraph(fmt.temp("{}###wf_node_last", fmt.temp(i18n.tr("Last run: {}"), l.message)))
 		}
 	}
-	if len(def.params) == 0 { return }
+	if len(def.params) == 0 do return
 	ui.space(ui.LINE_GAP)
 	res: ui.Node_Inspector_Result
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
@@ -265,7 +265,7 @@ node_list_default :: proc(app: ^App, n: ^flowgraph.Node) -> string {
 	#partial switch Node_Kind(n.kind) {
 	case .Shorten_Url: return BUILTIN_SHORTENER_NAME
 	case .Share_Url:
-		if len(app.uploaders.sharers) > 0 { return app.uploaders.sharers[0] }
+		if len(app.uploaders.sharers) > 0 do return app.uploaders.sharers[0]
 		return i18n.tr("none: put a URL sharing service (.sxcu) in the uploaders' folder")
 	}
 	return app.settings.uploader

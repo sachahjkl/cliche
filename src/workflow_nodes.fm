@@ -317,7 +317,7 @@ node_summary :: proc(n: ^flowgraph.Node) -> string {
 		return fmt.temp("{} px, {}", flowgraph.param_int(&CATALOG, n, "margin"), color_text(flowgraph.param_color(&CATALOG, n, "color")))
 	case .Watermark:
 		text := flowgraph.param_text(&CATALOG, n, "text")
-		if text == "" { return i18n.tr("no text") }
+		if text == "" do return i18n.tr("no text")
 		return fmt.temp("\"{}\", {}", text_cut(text, 18), strings.to_lower(i18n.tr(flowgraph.param_choice_text(&CATALOG, n, "position")), context.temp_allocator) or_else "")
 	case .Brightness_Contrast:
 		return fmt.temp(i18n.tr("{:+} %, contrast {:+} %"), int(flowgraph.param_float(&CATALOG, n, "brightness")), int(flowgraph.param_float(&CATALOG, n, "contrast")))
@@ -363,7 +363,7 @@ node_summary :: proc(n: ^flowgraph.Node) -> string {
 // A number with no ".0" when it is whole, with the language's decimal mark ("1,5" in French).
 @(private = "file")
 number_text :: proc(v: f64) -> string {
-	if v == f64(i64(v)) { return fmt.temp("{}", i64(v)) }
+	if v == f64(i64(v)) do return fmt.temp("{}", i64(v))
 	return i18n.decimal(v, 1)
 }
 
@@ -376,7 +376,7 @@ percent_text :: proc(v: f64) -> string {
 // "#rrggbb", with its alpha when not opaque.
 color_text :: proc(c: [4]u8) -> string {
 	if c.a == 255 { return fmt.temp("#{:02x}{:02x}{:02x}", c.r, c.g, c.b) }
-	if c.a == 0 { return i18n.tr("transparent") }
+	if c.a == 0 do return i18n.tr("transparent")
 	return fmt.temp("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
 }
 
@@ -386,7 +386,7 @@ text_cut :: proc(s: string, most: int) -> string {
 	n := 0
 
 	for _, i in s {
-		if n == most { return fmt.temp("{}…", s[:i]) }
+		if n == most do return fmt.temp("{}…", s[:i])
 		n += 1
 	}
 
@@ -398,8 +398,8 @@ text_cut :: proc(s: string, most: int) -> string {
 path_short :: proc(path: string) -> string {
 	p   := strings.trim_right(path, "/\\")
 	cut := strings.last_index_any(p, "/\\")
-	if cut <= 0 { return p }
+	if cut <= 0 do return p
 	before := strings.last_index_any(p[:cut], "/\\")
-	if before <= 0 { return p }
+	if before <= 0 do return p
 	return fmt.temp("…{}", p[before:])
 }

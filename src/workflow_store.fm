@@ -42,7 +42,7 @@ workflows_load_from :: proc(path: string) -> (ws: Workflows, problem: string) {
 		return workflows_default(), ""
 	}
 	list, why := workflows_parse(string(data))
-	if why == "" { return list, "" }
+	if why == "" do return list, ""
 	workflows_free(&list)
 	aside := strings.concatenate([]string {path, ".broken"}, context.temp_allocator) or_else ""
 	_      = os.rename(path, aside)
@@ -58,7 +58,7 @@ workflows_text :: proc(ws: ^Workflows) -> string {
 // far (to free).
 workflows_parse :: proc(text: string) -> (ws: Workflows, why: string) {
 	ws.set, why = flowgraph.set_parse(text, &CATALOG, WORKFLOWS_FORMAT)
-	if why != "" { return }
+	if why != "" do return
 	workflows_triggers_fix(&ws)
 	ws.version += 1
 	return

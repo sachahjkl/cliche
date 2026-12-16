@@ -28,7 +28,7 @@ views_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
 // (one for every owner window: each view's window is framed after the window that owns the view), every view of
 // cliche declared.
 views_start :: proc(app: ^App, path: string) {
-	ui.views_init(&app.views, {path = path})
+	ui.views_init(&app.views, {.path})
 	ui.views_set_windows(&app.views, host.view_windows(&app.shared))
 	history_views_register(app)
 	editor_views_register(app)

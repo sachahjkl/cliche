@@ -5,7 +5,6 @@
 
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 #import "std:slice"
 #import "std:testing"
 time :: #import "std:temporal"
@@ -37,7 +36,7 @@ make_test_rgba :: proc(w, h: int, r0, g0, b0: u8) -> []u8 {
 
 @(test)
 gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
-	if !render.REST_SUPPORTED { return }
+	if !render.REST_SUPPORTED do return
 
 	app := (memory.new(App, context.allocator) or_else nil)
 	defer memory.free(app, context.allocator)
@@ -68,7 +67,7 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 	}
 
 	ed := editor_open(app, headless = true)
-	if !testing.expect(t, ed != nil, "headless editor opens") { return }
+	if !testing.expect(t, ed != nil, "headless editor opens") do return
 	defer editor_dispose(ed)
 
 	// 1. Open a picture, paste an image and attach a blurred copy; draw and snapshot before rest.
@@ -83,11 +82,11 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 		for _ in 0..<4 { ed.host.settle = 1; host.host_frame(&ed.host) }
 
 		bar := ui.box_find(&ed.host.state, "actions_row")
-		if !testing.expect(t, bar != nil, "the editor action bar is present") { return }
+		if !testing.expect(t, bar != nil, "the editor action bar is present") do return
 
 		for name in ([3]string { "done", "split_primary", "split_arrow" }) {
 			b := ui.box_find(&ed.host.state, name)
-			if !testing.expect(t, b != nil, "the editor action is present") { return }
+			if !testing.expect(t, b != nil, "the editor action is present") do return
 			space := 2 * ed.host.win.dpi_scale
 			testing.expectf(t, b.rect.min.y >= bar.rect.min.y + space && b.rect.max.y <= bar.rect.max.y - space,
 				"{} keeps its vertical padding at {} dpi", name, dpi)

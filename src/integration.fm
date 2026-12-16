@@ -86,7 +86,7 @@ setup_show :: proc(app: ^App) {
 
 // The launcher and the start with the session as asked, on the worker. "" when it went well, else why not.
 integration_apply :: proc(menu, autostart: bool) -> string {
-	if !desktop.supported() { return "" }
+	if !desktop.supported() do return ""
 	o      := desktop.options_make(cliche_identity())
 	o.icons = ICON_PNGS[:]
 	o.start_menu    = menu
@@ -94,7 +94,7 @@ integration_apply :: proc(menu, autostart: bool) -> string {
 	o.notify_system = true
 	if !menu && !autostart {
 		st := desktop.status(&o, context.temp_allocator)
-		if st.state == .Absent { return "" }
+		if st.state == .Absent do return ""
 		if r := desktop.remove(&o); r.error != .None { return fmt.temp("Cliche cannot leave the desktop: {}", r.detail) }
 		return ""
 	}

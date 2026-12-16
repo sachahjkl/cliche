@@ -29,28 +29,28 @@ save_begin :: proc(s: ^Saves) -> ^Save_Control {
 	attempt, ok  := tasks.operation_begin(&s.ops, s.next, {kind = "image.encode", cancel_id = "save.cancel"})
 	assert(ok)
 	ctrl := memory.new(Save_Control) or_else nil
-	ctrl^ = {attempt = attempt}
+	ctrl^ = {.attempt}
 	collections.set(&s.pending, attempt.id, ctrl)
 	return ctrl
 }
 
 save_cancel :: proc(s: ^Saves, attempt: tasks.Attempt) -> bool {
 	ctrl := collections.get(&s.pending, attempt.id) or_else nil
-	if ctrl == nil || ctrl.attempt != attempt { return false }
+	if ctrl == nil || ctrl.attempt != attempt do return false
 	_, won := intrinsics.atomic_compare_exchange_strong(&ctrl.phase, .Encoding, .Cancelled)
 	return won && tasks.operation_cancel(&s.ops, attempt)
 }
 
 // Only the winner can cross the file boundary, including the overwrite path.
 save_commit :: proc(ctrl: ^Save_Control) -> bool {
-	if ctrl == nil { return true }
+	if ctrl == nil do return true
 	_, won := intrinsics.atomic_compare_exchange_strong(&ctrl.phase, .Encoding, .Writing)
 	return won
 }
 
 save_end :: proc(s: ^Saves, attempt: tasks.Attempt, result: Saved) -> bool {
 	ctrl := collections.get(&s.pending, attempt.id) or_else nil
-	if ctrl == nil || ctrl.attempt != attempt { return false }
+	if ctrl == nil || ctrl.attempt != attempt do return false
 	phase := tasks.Operation_Phase.Succeeded
 	if result.error != .None || result.problem != "" { phase = .Failed }
 	if intrinsics.atomic_load(&ctrl.phase) == .Cancelled { phase = .Cancelled }
@@ -70,10 +70,10 @@ saves_destroy :: proc(s: ^Saves) {
 }
 
 saves_bar :: proc(s: ^Saves) {
-	if s.ops.active.count == 0 { return }
+	if s.ops.active.count == 0 do return
 	op   := s.ops.active.data[0]
 	ctrl := collections.get(&s.pending, op.attempt.id) or_else nil
-	if ctrl == nil { return }
+	if ctrl == nil do return
 	phase := intrinsics.atomic_load(&ctrl.phase)
 	if phase == .Writing && !op.progress.committing {
 		_ = tasks.operation_progress(&s.ops, op.attempt, {committing = true})

@@ -12,18 +12,18 @@
 @(test)
 the_keys_that_type_text :: proc(t: ^testing.T) {
 	editor := ui.command_typing_keys(slice.enumerated_array(&EDITOR_ACTIONS))
-	expected_editor := [17]string {
+	expected_editor := [
 		"Select and move: V", "Rectangle: R", "Ellipse: E", "Arrow: A", "Line: L", "Pen: P", "Text: T",
 		"Speech balloon: Q", "Highlighter: H", "Pixelate: B", "Blur: G", "Smart eraser: X", "Magnifier: M",
 		"Step number: N", "Crop: C", "Cut out a band: K", "Delete the selection: Backspace",
-	}
-	testing.expectf(t, slice.equal(editor, expected_editor[:]), "the editor's: {}", strings.join(editor, ", ", context.temp_allocator) or_else "")
+	]
+	testing.expectf(t, slice.equal(editor, expected_editor), "the editor's: {}", strings.join(editor, ", ", context.temp_allocator) or_else "")
 	history := ui.command_typing_keys(slice.enumerated_array(&HISTORY_ACTIONS))
-	expected_history := [1]string {"Preview: Space"}
-	testing.expectf(t, slice.equal(history, expected_history[:]), "the history's: {}", strings.join(history, ", ", context.temp_allocator) or_else "")
+	expected_history := ["Preview: Space"]
+	testing.expectf(t, slice.equal(history, expected_history), "the history's: {}", strings.join(history, ", ", context.temp_allocator) or_else "")
 	workflow := ui.command_typing_keys(slice.enumerated_array(&WORKFLOW_ACTIONS))
-	expected_workflow := [2]string {"Add a step…: Shift+A", "Show the whole workflow: F"}
-	testing.expectf(t, slice.equal(workflow, expected_workflow[:]), "the workflows': {}", strings.join(workflow, ", ", context.temp_allocator) or_else "")
+	expected_workflow := ["Add a step…: Shift+A", "Show the whole workflow: F"]
+	testing.expectf(t, slice.equal(workflow, expected_workflow), "the workflows': {}", strings.join(workflow, ", ", context.temp_allocator) or_else "")
 	settings := ui.command_typing_keys(slice.enumerated_array(&SETTINGS_ACTIONS))
 	testing.expectf(t, len(settings) == 0, "the settings': {}", strings.join(settings, ", ", context.temp_allocator) or_else "")
 }
@@ -55,6 +55,6 @@ the_ids_the_editor_shares :: proc(t: ^testing.T) {
 	}
 
 	shared_slice := collections.to_slice(&shared)
-	expected     := [8]string {"undo", "redo", "select_all", "copy", "upload", "pin", "close", "shortcuts"}
-	testing.expectf(t, slice.equal(shared_slice, expected[:]), "{}", strings.join(shared_slice, ", ", context.temp_allocator) or_else "")
+	expected     := ["undo", "redo", "select_all", "copy", "upload", "pin", "close", "shortcuts"]
+	testing.expectf(t, slice.equal(shared_slice, expected), "{}", strings.join(shared_slice, ", ", context.temp_allocator) or_else "")
 }

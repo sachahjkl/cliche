@@ -178,7 +178,7 @@ app_shortcuts_follow_workflows :: proc(app: ^App) {
 	same  := len(flows) == app.shortcuts_workflows.count
 
 	for f, i in flows {
-		if !same { break }
+		if !same do break
 		b   := app.shortcuts_workflows.data[i]
 		same = b.workflow == f.workflow && b.keys == f.keys && b.name == f.name
 	}

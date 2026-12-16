@@ -7,4 +7,5 @@ pointer_on_desktop :: proc() -> (p: Point, ok: bool) { return }
 
 // No way to move the pointer here (the toolkit has none; Wayland lets no client move the seat's): the scrolling
 // capture asks the person to keep it over the page.
-pointer_place :: proc(p: Point) -> bool { return false }
+@(rodata)
+pointer_place: proc(p: Point) -> bool = proc(_: Point) -> bool { return false }

@@ -21,7 +21,7 @@ a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
 	font.init(&f.fonts)
 	defer font.destroy(&f.fonts)
 	base, ok := font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA)
-	if !testing.expect(t, ok, "fonts") { return }
+	if !testing.expect(t, ok, "fonts") do return
 	ui.apply_palette(&f.theme, ui.palette_of("Midnight"))
 	defer ui.theme_destroy(&f.theme)
 	ui.init(&f.s, &f.fonts, &f.theme)
@@ -43,7 +43,7 @@ a_command_s_button_states_its_act_name :: proc(t: ^testing.T) {
 		memory.free_all(context.temp_allocator)
 	}
 
-	ids := [4]string {"command:choose_folder", "command:open_folder", "command:import_uploader", "command:open_uploaders"}
+	ids := ["command:choose_folder", "command:open_folder", "command:import_uploader", "command:open_uploaders"]
 
 	for id in ids {
 		testing.expectf(t, ui.act_shown(id), "{}: its button states it", id)
@@ -73,7 +73,7 @@ rename_the_workflow_takes_its_name_from_the_palette :: proc(t: ^testing.T) {
 		config.prefs_destroy(&app.prefs)
 	}
 	args := WORKFLOW_ACTIONS[.Rename].arguments
-	if !testing.expect_value(t, len(args), 1) { return }
+	if !testing.expect_value(t, len(args), 1) do return
 	testing.expect_value(t, args[0].kind, config.Kind.String)
 
 	// the window's palette, the Workflows mode shown: the command and its argument, for the forms runner

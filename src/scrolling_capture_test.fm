@@ -29,7 +29,7 @@ Page :: struct {
 @(private = "file")
 page_make :: proc(height, view, rows_per_notch: int) -> Page {
 	width   := 8
-	p       := Page {width = width, height = height, view = view, rows_per_notch = rows_per_notch, wheel_ok = true}
+	p       := Page {.width, .height, .view, .rows_per_notch, wheel_ok = true}
 	p.pixels = (memory.make_slice(u8, width * height * 4, context.allocator) or_else nil)
 
 	for y in 0..<height {
@@ -74,14 +74,14 @@ page_grab :: proc(user: rawptr) -> (shot: Shot, error: Flow_Error) {
 			}
 		}
 	}
-	return {rgba = rgba, size = {p.width, p.view}, source = .Region, scale = 1}, .None
+	return {.rgba, size = {p.width, p.view}, source = .Region, scale = 1}, .None
 }
 
 // The fake wheel: send_wheel's contract (0 notches turns nothing and says whether it can).
 @(private = "file")
 page_wheel :: proc(p: ^Page, notches: int) -> bool {
-	if !p.wheel_ok { return false }
-	if notches == 0 { return true }
+	if !p.wheel_ok do return false
+	if notches == 0 do return true
 	collections.append(&p.wheels, notches)
 	p.before = p.offset
 	p.offset = clamp(p.offset + notches * p.rows_per_notch, 0, p.height - p.view)
@@ -108,8 +108,8 @@ Driven :: struct {
 @(private = "file")
 drive :: proc(t: ^testing.T, p: ^Page, notches, max_frames: int, o: pic.Stitch_Options = pic.Stitch_Options {}, bound: time.Duration = time.Duration(0)) -> (d: Driven) {
 	run: Scroll_Run
-	act, _ := scroll_step(&run, Scroll_Start {notches = notches, max_frames = max_frames, can_wheel = page_wheel(p, 0)})
-	if act.kind == .Unavailable { return { why = .Unavailable } }
+	act, _ := scroll_step(&run, Scroll_Start {.notches, .max_frames, can_wheel = page_wheel(p, 0)})
+	if act.kind == .Unavailable do return { why = .Unavailable }
 	testing.expect_value(t, act.kind, Scroll_Act_Kind.Choose)
 	act, _ = scroll_step(&run, Scroll_Chosen {})
 	st    := pic.stitch_begin(o)
@@ -127,7 +127,7 @@ drive :: proc(t: ^testing.T, p: ^Page, notches, max_frames: int, o: pic.Stitch_O
 			_, result := pic.stitch_add(&st, {pixels = shot.rgba, width = shot.size.x, height = shot.size.y})
 			memory.free(last, context.allocator)
 			last   = shot.rgba
-			act, _ = scroll_step(&run, Scroll_Frame {result = result})
+			act, _ = scroll_step(&run, Scroll_Frame {.result})
 			if p.cancel_after > 0 && run.frames >= p.cancel_after {
 				if next, ok := scroll_step(&run, Scroll_Cancel {}); ok { act = next }
 			}
@@ -294,7 +294,7 @@ scrolling_waits_for_the_page_to_move :: proc(t: ^testing.T) {
 // Whether `img` is the page's first `rows` rows, its `ignored` right columns aside (they hold the frames' scroll bar).
 @(private = "file")
 page_top_left :: proc(p: ^Page, img: pic.Image, rows, ignored: int) -> bool {
-	if img.width != p.width || img.height != rows { return false }
+	if img.width != p.width || img.height != rows do return false
 	stride   := p.width * 4
 	compared := (p.width - ignored) * 4
 

@@ -20,7 +20,6 @@
 #import "std:collections"
 #import "std:math"
 #import "std:memory"
-#import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
 #import "trame:draw"
@@ -115,14 +114,14 @@ pin_place_first :: proc(picture: [2]int, scale: f32, window: [2]f32) -> Pin_Plac
 	}
 	zoom  = clamp(zoom, PIN_ZOOM_MIN, PIN_ZOOM_MAX)
 	size := pin_size(picture, scale, zoom)
-	return {at = {math.round((window.x - size.x) / 2), math.round((window.y - size.y) / 2)}, zoom = zoom}
+	return {at = {math.round((window.x - size.x) / 2), math.round((window.y - size.y) / 2)}, .zoom}
 }
 
 // `p` zoomed by `notches` of the wheel (up: larger) around `pointer`: the point of the picture under it stays there.
 pin_zoom_at :: proc(p: Pin_Place, pointer: [2]f32, notches: f32) -> Pin_Place {
 	zoom := clamp(p.zoom * math.pow(PIN_ZOOM_STEP, notches), PIN_ZOOM_MIN, PIN_ZOOM_MAX)
 	k    := zoom / p.zoom
-	return {at = pointer - (pointer - p.at) * k, zoom = zoom}
+	return {at = pointer - (pointer - p.at) * k, .zoom}
 }
 
 // `p` dragged: the point held (`grab`, from the picture's top left) under `pointer`, PIN_KEEP_PX of the picture kept in
@@ -133,7 +132,7 @@ pin_drag_to :: proc(p: Pin_Place, picture: [2]int, scale: f32, pointer, grab, wi
 	keep := [2]f32 {min(PIN_KEEP_PX, size.x), min(PIN_KEEP_PX, size.y)}
 	at.x  = clamp(at.x, keep.x - size.x, window.x - keep.x)
 	at.y  = clamp(at.y, keep.y - size.y, window.y - keep.y)
-	return {at = at, zoom = p.zoom}
+	return {.at, zoom = p.zoom}
 }
 
 // The picture's rect in its window, whole logical pixels around it (x, y, width, height): the input region.
@@ -162,7 +161,7 @@ pin_open :: proc(app: ^App, shot: Shot) {
 	if shot.rgba == nil || shot.size.x <= 0 || shot.size.y <= 0 || app.shared.main == nil { shot_free(&shot); return }
 	if shot.scale <= 0 { shot.scale = 1 }
 	p       := (memory.new(Pin, context.allocator) or_else nil)
-	p^       = {app = app, shot = shot}
+	p^       = {.app, .shot}
 	p.on_top = host.host_open(&p.host, &app.shared, {title = APP_TITLE + " pin", overlay = true}, pin_build, p)
 	if !p.on_top {
 		// (no layer shell here: a normal window, as large as the picture)
@@ -176,7 +175,7 @@ pin_open :: proc(app: ^App, shot: Shot) {
 			memory.free(p, context.allocator)
 			return
 		}
-		p.place = {zoom = zoom}
+		p.place = {.zoom}
 		if !app.pin_fallback_said {
 			app.pin_fallback_said = true
 			app_announce(app, .Info, i18n.tr("Pinned in a normal window"), i18n.tr("This desktop lets no window stay above the others."))
@@ -212,7 +211,7 @@ pin_open :: proc(app: ^App, shot: Shot) {
 // is (pins_frame). The history's "Pin" action.
 pin_picture :: proc(app: ^App, path: string) {
 	work := (memory.new(Pin_Load, context.allocator) or_else nil)
-	work^ = {path = (strings.clone(path, context.allocator) or_else ""), app = app}
+	work^ = {path = (strings.clone(path, context.allocator) or_else ""), .app}
 	run :: proc(data: rawptr) {
 		work := (^Pin_Load)(data)
 		if bytes, read_ok := fsx.read_all(work.path, context.allocator); read_ok {
@@ -259,14 +258,14 @@ pins_frame :: proc(app: ^App) {
 	}
 
 	for p in collections.to_slice(&app.pins) {
-		if !p.visible || p.closed { continue }
+		if !p.visible || p.closed do continue
 		host.host_frame(&p.host)
 		pin_after_frame(p)
 	}
 
 	for i := app.pins.count - 1; i >= 0; i -= 1 {
 		p := app.pins.data[i]
-		if !p.closed { continue }
+		if !p.closed do continue
 		collections.ordered_remove(&app.pins, i)
 		memory.free(p, context.allocator)
 	}
@@ -328,13 +327,13 @@ pin_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 @(private = "file")
 pin_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	p := (^Pin)(h.user)
-	if p.menu_open || ui.menu_any_open() { return events }
+	if p.menu_open || ui.menu_any_open() do return events
 	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
 
 	for e in events {
 		#partial switch e.kind {
 		case .Mouse_Press:
-			if !pin_hit(p, e.pos) { break }
+			if !pin_hit(p, e.pos) do break
 			#partial switch e.button {
 			case .Left:
 				double := time.monotonic_diff(p.last_press, e.stamp) < PIN_DOUBLE_CLICK_MS * time.Millisecond &&
@@ -360,7 +359,7 @@ pin_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 				continue
 			}
 		case .Scroll:
-			if !pin_hit(p, e.pos) || e.delta.y == 0 { break }
+			if !pin_hit(p, e.pos) || e.delta.y == 0 do break
 			pin_zoom(p, e.pos, e.delta.y)
 			continue
 		}
@@ -405,7 +404,7 @@ pin_build :: proc(h: ^host.Host, size: host.Vec2) {
 			p := d.pin
 			// (mips: a pin made smaller stays sharp)
 			t := render.kept_texture(dc.renderer, &p.tex, p.shot.rgba, p.shot.size.x, p.shot.size.y, mips = true)
-			if t == 0 { return }
+			if t == 0 do return
 			draw.image(dc, t, d.rect)
 			// (a hairline: a pin on a picture of the same colours still shows its edge)
 			draw.rect(dc, draw.rect_pad(d.rect, d.px), d.edge, 0, d.px)
@@ -433,7 +432,7 @@ pin_after_frame :: proc(p: ^Pin) {
 		pin_close(p)
 		return
 	}
-	if !p.on_top || !p.placed { return }
+	if !p.on_top || !p.placed do return
 	if p.menu_open {
 		if !p.input_whole {
 			platform.clear_input_region(p.host.win)
@@ -444,7 +443,7 @@ pin_after_frame :: proc(p: ^Pin) {
 	rect := pin_input_rect(p.place, p.shot.size, p.shot.scale)
 	if p.input_whole || rect != p.input_set {
 		rects := [1][4]int {rect}
-		platform.set_input_region(p.host.win, rects[:])
+		platform.set_input_region(p.host.win, rects)
 		p.input_set, p.input_whole = rect, false
 	}
 }

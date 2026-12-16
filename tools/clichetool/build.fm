@@ -12,7 +12,7 @@ cli :: #import "trame:cli"
 toolbox :: #import "trame:toolbox"
 
 // The French catalogue has every text of the code, translated: `clichetool i18n fr` writes it, check compares it.
-I18N_DIRS := [1]string {"src"}
+I18N_DIRS := ["src"]
 I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 
 TEST_PACKAGES := [2]toolbox.Test_Package {
@@ -36,7 +36,7 @@ build_options :: proc() -> toolbox.Build_Options {
 run_prepare :: proc(args: []string) -> cli.Exit {
 	if len(args) > 0 { fmt.eprintln("clichetool prepare"); return .Usage }
 	p := project()
-	if !toolbox.build_native(p, release = true) { return .Failed }
+	if !toolbox.build_native(p, release = true) do return .Failed
 	return .Done
 }
 
@@ -46,9 +46,9 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	p      := project()
 	folder := len(args) > 0 ?args[0]: "build/shots"
 	// (the windows named after the folder, else the defaults: "motion", frame by frame, only when named)
-	default_windows := [5]string {"settings", "editor", "history", "workflows", "record"}
+	default_windows := ["settings", "editor", "history", "workflows", "record"]
 	windows         := len(args) > 1 ?args[1:]: default_windows[:]
-	if !toolbox.build_native(p) { return .Failed }
+	if !toolbox.build_native(p) do return .Failed
 	_       = os.make_directory_all(folder)
 	out    := fmt.temp("build/cliche-shots{}", target.OS == .Windows ?".exe": "")
 	lucide := ""
@@ -62,19 +62,19 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	collections.append(&defs, "DEBUG=true")
 	collections.append(&defs, fmt.temp("CLICHE_SHOTS={}", folder))
 	opts := toolbox.Formula_Build_Options {
-		pkg         = "src",
-		out         = out,
+		pkg = "src",
+		.out,
 		root        = toolbox.toolkit_dir(p),
 		collections = toolbox.project_collections(p),
 		defines     = collections.to_slice(&defs),
 		link_native = true,
 		link_fontconfig = target.OS == .Linux,
 	}
-	if !toolbox.formula_build_exe(opts, { echo = true }) { return .Failed }
+	if !toolbox.formula_build_exe(opts, { echo = true }) do return .Failed
 
 	// (one window a run: a headless renderer has only its first one)
 	for window in windows {
-		if !toolbox.run({ out, window }, { echo = true }) { return .Failed }
+		if !toolbox.run({ out, window }, { echo = true }) do return .Failed
 	}
 
 	return .Done

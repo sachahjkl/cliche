@@ -186,7 +186,7 @@ uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
 
 	for &p in collections.to_slice(&ed.headers) {
 		k := strings.trim_space(ui.line_edit_string(&p.name))
-		if k == "" { continue }
+		if k == "" do continue
 		collections.append(&hdrs, http.Header {
 				strings.clone(k, context.allocator) or_else "",
 				strings.clone(ui.line_edit_string(&p.value), context.allocator) or_else "",
@@ -200,7 +200,7 @@ uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
 
 	for &p in collections.to_slice(&ed.arguments) {
 		k := strings.trim_space(ui.line_edit_string(&p.name))
-		if k == "" { continue }
+		if k == "" do continue
 		collections.append(&args, http.Param {
 				strings.clone(k, context.allocator) or_else "",
 				strings.clone(ui.line_edit_string(&p.value), context.allocator) or_else "",
@@ -214,7 +214,7 @@ uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
 
 	for &p in collections.to_slice(&ed.parameters) {
 		k := strings.trim_space(ui.line_edit_string(&p.name))
-		if k == "" { continue }
+		if k == "" do continue
 		collections.append(&params, http.Param {
 				strings.clone(k, context.allocator) or_else "",
 				strings.clone(ui.line_edit_string(&p.value), context.allocator) or_else "",
@@ -242,7 +242,7 @@ editor_field_row :: proc(id, label: string, ed: ^ui.Line_Edit, em: f32, placehol
 		} else {
 			ui.next({width = ui.fill(), height = ui.px(math.round(em * 2)), font_size = math.round(em * 0.9)})
 		}
-		_ = ui.line_edit(fmt.temp("###ue_in_{}", id), ed, {placeholder = placeholder})
+		_ = ui.line_edit(fmt.temp("###ue_in_{}", id), ed, {.placeholder})
 	}
 }
 
@@ -364,7 +364,7 @@ upload_editor_build :: proc(app: ^App, ed: ^Uploader_Editor, em: f32) {
 					ui.label(fmt.temp("{}###lbl", i18n.tr("Body")))
 					ui.space(ui.SPACE_2)
 					bodies := Uploader_Body.[.Multipart_Form_Data, .Binary, .Form_Url_Encoded, .Json, .None]
-					labels := string.["Multipart", "Binary", "Form URL", "JSON", "None"]
+					labels := ["Multipart", "Binary", "Form URL", "JSON", "None"]
 
 					for b, i in bodies {
 						if i > 0 { ui.space(ui.SPACE_1) }
@@ -419,9 +419,9 @@ upload_editor_build :: proc(app: ^App, ed: ^Uploader_Editor, em: f32) {
 
 @(private = "file")
 uploader_kind_badge :: proc(u: Uploader) -> string {
-	if uploader_fits(u, .Upload) { return "" }
-	if uploader_fits(u, .Shorten) { return i18n.tr("Shortener") }
-	if uploader_fits(u, .Share) { return i18n.tr("Sharer") }
+	if uploader_fits(u, .Upload) do return ""
+	if uploader_fits(u, .Shorten) do return i18n.tr("Shortener")
+	if uploader_fits(u, .Share) do return i18n.tr("Sharer")
 	return ""
 }
 
@@ -505,7 +505,7 @@ upload_foot :: proc(app: ^App, em: f32) {
 								face   = is_default ? .Toggled: .Ghost,
 								width  = ui.px(math.round(em * 2)),
 								height = math.round(em * 2),
-								tip    = tip,
+								.tip,
 							},
 						).clicked && !is_default {
 							if config.set_from_string(&app.prefs, "upload.uploader", u.name, .User) == .None {

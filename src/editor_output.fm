@@ -52,7 +52,7 @@ editor_save_as_begin :: proc(ed: ^Editor) {
 	ed.save_as         = Editor_Save_As_Asking {serial = ed.save_as_serial}
 	ask := (memory.new(Save_As_Ask, context.allocator) or_else nil)
 	ask^ = {
-		app = app, editor = ed.id, serial = ed.save_as_serial, owner = ed.host.win, source = ed.shot.source,
+		.app, editor = ed.id, serial = ed.save_as_serial, owner = ed.host.win, source = ed.shot.source,
 		pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else ""),
 		folder  = (strings.clone(app.settings.folder, context.allocator) or_else ""),
 		filter  = save_as_index(app.settings.save_as_format),
@@ -64,9 +64,9 @@ editor_save_as_begin :: proc(ed: ^Editor) {
 		pattern   := ask.pattern != "" ?ask.pattern: DEFAULT_NAME_PATTERN
 		name      := name_with_extension(name_expand(pattern, stamp_now(), ask.source, context.temp_allocator), SAVE_FORMAT_EXTENSION[format])
 		folder    := ask.folder != "" ?ask.folder: save_folder_default(context.temp_allocator)
-		png_pats  := [1]string {"*.png"}
-		jpg_pats  := [2]string {"*.jpg", "*.jpeg"}
-		webp_pats := [1]string {"*.webp"}
+		png_pats  := ["*.png"]
+		jpg_pats  := ["*.jpg", "*.jpeg"]
+		webp_pats := ["*.webp"]
 		filters := [len(SAVE_AS_FORMATS)]platform.File_Filter {
 			{name = "PNG", patterns = png_pats[:]},
 			{name = "JPEG", patterns = jpg_pats[:]},
@@ -102,20 +102,20 @@ save_as_ask_free :: proc(ask: ^Save_As_Ask) {
 @(private = "file")
 editor_save_as_answer :: proc(app: ^App, editor, serial: u64, r: platform.Dialog_Result) {
 	ed := editor_find(app, editor)
-	if ed == nil { return }
+	if ed == nil do return
 	s, asking := ed.save_as.(Editor_Save_As_Asking)
-	if !asking || s.serial != serial { return }
+	if !asking || s.serial != serial do return
 	ed.save_as = Editor_Save_As_Idle {}
 	switch r.status {
 	case .Chosen:
-		if len(r.paths) == 0 || !ed.has_picture { return }
+		if len(r.paths) == 0 || !ed.has_picture do return
 		path, format := save_as_choice(r.paths[0], r.filter)
 		// (the format chosen is the one offered first next time)
 		if format != app.settings.save_as_format {
 			app.settings.save_as_format = format
 			_ = config_set_string(app, "save.as_format", SAVE_AS_NAMES[save_as_index(format)])
 		}
-		ed.save_as = Editor_Save_As_Chosen {path = (strings.clone(path, context.allocator) or_else ""), format = format}
+		ed.save_as = Editor_Save_As_Chosen {path = (strings.clone(path, context.allocator) or_else ""), .format}
 		editor_export_start(ed, .Save_As)
 	case .Cancelled:
 	case .Unsupported, .Failed:
@@ -129,7 +129,7 @@ editor_save_as_write :: proc(ed: ^Editor, shot: Shot) {
 	s, chosen := ed.save_as.(Editor_Save_As_Chosen)
 	ed.save_as = Editor_Save_As_Idle {}
 	if !chosen { shot_free(&shot); return }
-	save_submit(ed.app, Job_Save_As {editor = ed.id, shot = shot, path = s.path, format = s.format, quality = ed.app.settings.quality})
+	save_submit(ed.app, Job_Save_As {editor = ed.id, .shot, path = s.path, format = s.format, quality = ed.app.settings.quality})
 }
 
 // The picture goes, or its export failed: a path chosen is let go; a dialog open stays, its answer let go (serial).
@@ -204,7 +204,7 @@ Print_Ask :: struct {
 // then the page to the printer. Said when it is over.
 editor_print :: proc(ed: ^Editor, shot: Shot) {
 	ask := (memory.new(Print_Ask, context.allocator) or_else nil)
-	ask^ = {app = ed.app, editor = ed.id, owner = ed.host.win, shot = shot, title = (strings.clone(i18n.tr("Screenshot"), context.allocator) or_else "")}
+	ask^ = {app = ed.app, editor = ed.id, owner = ed.host.win, .shot, title = (strings.clone(i18n.tr("Screenshot"), context.allocator) or_else "")}
 	work :: proc(data: rawptr) {
 		ask       := (^Print_Ask)(data)
 		ask.status = platform.print_image(ask.owner, ask.title, ask.shot.rgba, ask.shot.size)
@@ -240,7 +240,7 @@ print_ask_free :: proc(ask: ^Print_Ask) {
 // the end (trame:image's decode reads the signature): this only keeps a text file from opening an editor that says no.
 picture_file :: proc(path: string) -> bool {
 	dot := strings.last_index_byte(path, '.')
-	if dot < 0 || strings.last_index_any(path, "/\\") > dot { return false }
+	if dot < 0 || strings.last_index_any(path, "/\\") > dot do return false
 	switch (strings.to_lower(path[dot + 1:], context.temp_allocator) or_else "") {
 	case "png", "jpg", "jpeg", "jpe", "webp", "bmp", "dib": return true
 	}

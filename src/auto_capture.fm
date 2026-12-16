@@ -79,7 +79,7 @@ auto_capture_start :: proc(a: ^Auto_Capture, source: Source, interval: time.Dura
 	// (the run on the heap allocator: the thread frees it on its own context, whatever the caller's)
 	a.last += 1
 	run    := (memory.new(Auto_Run, os.heap_allocator()) or_else nil)
-	run^    = {refs = 2, interval = max(interval, time.Millisecond), verb = auto_capture_verb(source), generation = a.last, post = post, user = user}
+	run^    = {refs = 2, interval = max(interval, time.Millisecond), verb = auto_capture_verb(source), generation = a.last, .post, .user}
 	a.run, a.source, a.interval = run, source, run.interval
 	intrinsics.atomic_store(&a.generation, run.generation)
 	if thread.create_and_start_with_poly_data(run, auto_capture_run, self_cleanup = true) == nil {
@@ -96,7 +96,7 @@ auto_capture_start :: proc(a: ^Auto_Capture, source: Source, interval: time.Dura
 // interval or the thread's end. Once this returns, the run posts nothing more.
 auto_capture_stop :: proc(a: ^Auto_Capture) {
 	run := a.run
-	if run == nil { return }
+	if run == nil do return
 	a.run = nil
 	intrinsics.atomic_store(&a.generation, 0)
 	sync.mutex_lock(&run.mutex)
@@ -143,9 +143,9 @@ Tray_Auto :: struct { running: bool, seconds: int }
 // the run was stopped meanwhile).
 app_auto_tick :: proc(user: rawptr, verb: Verb, generation: u64) {
 	app := (^App)(user)
-	if !auto_capture_current(&app.auto_capture, generation) { return }
+	if !auto_capture_current(&app.auto_capture, generation) do return
 	sync.mutex_lock(&app.inbox_lock)
-	collections.append(&app.inbox, Inbox_Item {verb = verb, auto_generation = generation})
+	collections.append(&app.inbox, Inbox_Item {.verb, auto_generation = generation})
 	sync.mutex_unlock(&app.inbox_lock)
 	app_wake(app)
 }
@@ -175,7 +175,7 @@ app_auto_capture_start :: proc(app: ^App) -> bool {
 // one ends by itself).
 app_auto_capture_follow_prefs :: proc(app: ^App) {
 	a := &app.auto_capture
-	if !auto_capture_running(a) { return }
+	if !auto_capture_running(a) do return
 	if a.source == app.settings.auto_source && a.interval == time.Duration(app.settings.auto_interval_s) * time.Second { return }
 	if !app_auto_capture_start(app) { app_announce(app, .Bad, i18n.tr("The auto capture cannot start")) }
 }
