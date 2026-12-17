@@ -337,6 +337,9 @@ fr L'image ne peut pas être lue.
 en Cliche editor
 fr Éditeur de Cliche
 
+en The picture keeps its size
+fr L'image garde sa taille
+
 en The picture cannot be read: it is not a PNG, JPEG, WebP or BMP file, or it is gone.
 fr L'image ne peut pas être lue : ce n'est pas un fichier PNG, JPEG, WebP ou BMP, ou il n'existe plus.
 
@@ -684,9 +687,6 @@ fr Redimensionner
 
 en {} (Enter)
 fr {} (Entrée)
-
-en The picture keeps its size
-fr L'image garde sa taille
 
 en Copied to the clipboard
 fr Copiée dans le presse-papiers
