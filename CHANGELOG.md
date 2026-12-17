@@ -3,6 +3,13 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.38.6] - 2026-12-17 21:38
+
+### Fixed
+- **Windows builds.** The project tool now links the thread wait and wake functions that Formula 0.23.0 uses.
+- **Editor controls.** The editor can draw its toolbars and resize dialog while it checks that a frame does not block.
+- **Settings controls.** Cliche no longer stops when you use controls on the Save, Shortcuts or Uploaders settings pages.
+
 ## [0.38.5] - 2026-12-16 23:12
 
 ### Changed
@@ -564,6 +571,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.38.6]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.6
 [0.38.5]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.5
 [0.38.4]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.4
 [0.38.3]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.3
