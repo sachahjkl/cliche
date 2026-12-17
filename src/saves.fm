@@ -30,7 +30,7 @@ save_begin :: proc(s: ^Saves) -> ^Save_Control {
 	assert(ok)
 	ctrl := memory.new(Save_Control) or_else nil
 	ctrl^ = {.attempt}
-	_ = collections.set(&s.pending, attempt.id, ctrl)
+	_     = collections.set(&s.pending, attempt.id, ctrl)
 	return ctrl
 }
 

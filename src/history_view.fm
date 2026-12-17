@@ -794,7 +794,7 @@ history_refresh :: proc(app: ^App) {
 	collections.destroy(&hw.shown)
 	since   := history_period_start(hw.period, i64(time.instant_to_unix_nanoseconds(time.instant_now()) / 1_000_000), hw.offset_minutes)
 	hw.shown = history_shown(&hw.history, hw.query, hw.filter, hw.sort, hw.descending, since_ms = since)
-	_ = collections.resize(&hw.shown_ids, hw.shown.count)
+	_        = collections.resize(&hw.shown_ids, hw.shown.count)
 
 	for p, i in collections.to_slice(&hw.shown) { hw.shown_ids.data[i] = hw.history.entries.data[p].id }
 
@@ -1085,7 +1085,7 @@ history_grid_lines :: proc(hw: ^History_Window, columns: int) {
 	hw.grid_columns = columns
 	n     := hw.shown_ids.count
 	lines := (n + columns - 1) / columns
-	_ = collections.resize(&hw.grid_rows, lines)
+	_      = collections.resize(&hw.grid_rows, lines)
 
 	for r in 0..<lines { hw.grid_rows.data[r] = hw.shown_ids.data[r * columns] ~ (u64(columns) << 56) }
 
@@ -1338,8 +1338,8 @@ history_preview_view :: proc(_: ^ui.View, app: ^App) {
 history_details :: proc(hw: ^History_Window, e: History_Entry, em: f32) {
 	ui.hline(ui.fill())
 	lines := collections.array_make(string, 0, context.temp_allocator)
-	_ = collections.append(&lines, history_name(e))
-	_ = collections.append(&lines, fmt.temp("{}, {}", history_kind_text(e.kind), history_time_text(hw, e.time_ms)))
+	_      = collections.append(&lines, history_name(e))
+	_      = collections.append(&lines, fmt.temp("{}, {}", history_kind_text(e.kind), history_time_text(hw, e.time_ms)))
 	if s := history_size_text(e); s != "" { _ = collections.append(&lines, s) }
 	if e.path != "" { _ = collections.append(&lines, e.missing ?fmt.temp(i18n.tr("{} (missing)"), e.path): e.path) }
 	if e.url != "" { _ = collections.append(&lines, e.url) }

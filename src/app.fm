@@ -917,18 +917,18 @@ app_tray_menu :: proc(app: ^App) {
 	switch app.tray_menu {
 	case .Ready:
 		keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif: .Record]
-		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Start), text = i18n.tr("Start recording"), default = true, shortcut = keys})
-		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel")})
+		_     = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Start), text = i18n.tr("Start recording"), default = true, shortcut = keys})
+		_     = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel")})
 	case .Recording:
 		keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif: .Record]
-		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Stop), text = i18n.tr("Stop recording"), default = true, shortcut = keys})
-		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel recording")})
+		_     = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Stop), text = i18n.tr("Stop recording"), default = true, shortcut = keys})
+		_     = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel recording")})
 	case .Rest:
 		default_item := tray_item_of_click(app.settings.tray_click)
 
 		for a in Shortcut_Action {
 			item := Tray_Item(int(Tray_Item.Screen) + int(a))
-			_ = collections.append(&items, platform.Tray_Menu_Item {id = int(item), text = i18n.tr(TRAY_SHORTCUT_TEXT[a]), default = item == default_item, shortcut = app.tray_keys[a]})
+			_     = collections.append(&items, platform.Tray_Menu_Item {id = int(item), text = i18n.tr(TRAY_SHORTCUT_TEXT[a]), default = item == default_item, shortcut = app.tray_keys[a]})
 		}
 
 		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Edit), text = i18n.tr("Capture a region and edit"), shortcut = app.tray_edit_keys})

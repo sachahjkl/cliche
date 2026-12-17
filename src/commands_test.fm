@@ -33,9 +33,9 @@ the_keys_that_type_text :: proc(t: ^testing.T) {
 @(test)
 every_command_has_an_id :: proc(t: ^testing.T) {
 	main_window := collections.array_make(ui.Command, len(History_Action) + len(Settings_Action) + len(Workflow_Action), context.temp_allocator)
-	_ = collections.append_slice(&main_window, slice.enumerated_array(&HISTORY_ACTIONS))
-	_ = collections.append_slice(&main_window, slice.enumerated_array(&SETTINGS_ACTIONS))
-	_ = collections.append_slice(&main_window, slice.enumerated_array(&WORKFLOW_ACTIONS))
+	_      = collections.append_slice(&main_window, slice.enumerated_array(&HISTORY_ACTIONS))
+	_      = collections.append_slice(&main_window, slice.enumerated_array(&SETTINGS_ACTIONS))
+	_      = collections.append_slice(&main_window, slice.enumerated_array(&WORKFLOW_ACTIONS))
 	wrong := ui.command_ids_check(collections.to_slice(&main_window), slice.enumerated_array(&EDITOR_ACTIONS))
 	testing.expectf(t, len(wrong) == 0, "{}", strings.join(wrong, ", ", context.temp_allocator) or_else "")
 }

@@ -350,7 +350,7 @@ uploader_migrate :: proc(t: ^Uploader) {
 		for i := 0; i < len(s); i += 1 {
 			switch s[i] {
 			case '$':
-				_ = strings.builder_write_byte(&b, start ?'{': '}')
+				_     = strings.builder_write_byte(&b, start ?'{': '}')
 				start = !start
 				continue
 			case '\\':
@@ -461,7 +461,7 @@ uploader_request :: proc(u: Uploader, file: []u8, file_name: string, input: stri
 				_ = collections.append(&fields, http.form_text(a.name, value))
 				if strings.builder_len(&pairs) > 0 { _ = strings.builder_write_byte(&pairs, '&') }
 				_, _ = strings.builder_write_string(&pairs, http.form_encode(a.name, context.temp_allocator))
-				_ = strings.builder_write_byte(&pairs, '=')
+				_    = strings.builder_write_byte(&pairs, '=')
 				_, _ = strings.builder_write_string(&pairs, http.form_encode(value, context.temp_allocator))
 			}
 
@@ -629,7 +629,7 @@ uploaders_load :: proc(allocator: Allocator = context.allocator) -> (list: []Upl
 
 	for text in shorteners {
 		s, _ := uploader_parse(transmute([]u8) string(text), "", allocator)
-		_ = collections.append(&out, s)
+		_     = collections.append(&out, s)
 	}
 
 	folder       := uploaders_folder()
@@ -751,7 +751,7 @@ sxcu_write_json_string :: proc(b: ^strings.Builder, s: string) {
 sxcu_write_field :: proc(b: ^strings.Builder, first: ^bool, key, value: string) {
 	if !first^ { _, _ = strings.builder_write_string(b, ",\n") }
 	first^ = false
-	_, _ = strings.builder_write_string(b, "  ")
+	_, _   = strings.builder_write_string(b, "  ")
 	sxcu_write_json_string(b, key)
 	_, _ = strings.builder_write_string(b, ": ")
 	sxcu_write_json_string(b, value)
@@ -762,7 +762,7 @@ sxcu_write_pairs :: proc(b: ^strings.Builder, first: ^bool, key: string, pairs: 
 	if len(pairs) == 0 do return
 	if !first^ { _, _ = strings.builder_write_string(b, ",\n") }
 	first^ = false
-	_, _ = strings.builder_write_string(b, "  ")
+	_, _   = strings.builder_write_string(b, "  ")
 	sxcu_write_json_string(b, key)
 	_, _ = strings.builder_write_string(b, ": {\n")
 
@@ -782,7 +782,7 @@ sxcu_write_headers :: proc(b: ^strings.Builder, first: ^bool, key: string, heade
 	if len(headers) == 0 do return
 	if !first^ { _, _ = strings.builder_write_string(b, ",\n") }
 	first^ = false
-	_, _ = strings.builder_write_string(b, "  ")
+	_, _   = strings.builder_write_string(b, "  ")
 	sxcu_write_json_string(b, key)
 	_, _ = strings.builder_write_string(b, ": {\n")
 
@@ -799,8 +799,8 @@ sxcu_write_headers :: proc(b: ^strings.Builder, first: ^bool, key: string, heade
 
 // Serializes an uploader as a ShareX .sxcu JSON document.
 uploader_serialize :: proc(u: Uploader, allocator: Allocator = context.allocator) -> string {
-	b := strings.builder_make(0, allocator)
-	_, _ = strings.builder_write_string(&b, "{\n")
+	b       := strings.builder_make(0, allocator)
+	_, _     = strings.builder_write_string(&b, "{\n")
 	first   := true
 	version := u.version != "" ?u.version: "17.0.0"
 	sxcu_write_field(&b, &first, "Version", version)

@@ -107,7 +107,7 @@ app_shortcuts_bind :: proc(app: ^App) {
 
 	for a in Shortcut_Action {
 		hk, _ := platform.hotkey_parse(app.settings.shortcuts[a]) // ("": none asked)
-		_ = collections.append(&list, shortcuts.Shortcut {id = SHORTCUT_IDS[a], description = i18n.tr(SHORTCUT_TEXT[a]), trigger = hk})
+		_      = collections.append(&list, shortcuts.Shortcut {id = SHORTCUT_IDS[a], description = i18n.tr(SHORTCUT_TEXT[a]), trigger = hk})
 	}
 
 	for &k, a in app.shortcuts_bound {
@@ -119,8 +119,8 @@ app_shortcuts_bind :: proc(app: ^App) {
 
 	for f in flows {
 		hk, _ := platform.hotkey_parse(f.keys)
-		_ = collections.append(&list, shortcuts.Shortcut {id = workflow_shortcut_id(f.workflow), description = fmt.temp(i18n.tr("Run the workflow \"{}\""), f.name), trigger = hk})
-		_ = collections.append(&app.shortcuts_workflows, Bound_Workflow {f.workflow, (strings.clone(f.keys, context.allocator) or_else ""), (strings.clone(f.name, context.allocator) or_else "")})
+		_      = collections.append(&list, shortcuts.Shortcut {id = workflow_shortcut_id(f.workflow), description = fmt.temp(i18n.tr("Run the workflow \"{}\""), f.name), trigger = hk})
+		_      = collections.append(&app.shortcuts_workflows, Bound_Workflow {f.workflow, (strings.clone(f.keys, context.allocator) or_else ""), (strings.clone(f.name, context.allocator) or_else "")})
 	}
 
 	app.shortcuts_workflows_version = app.workflows.version

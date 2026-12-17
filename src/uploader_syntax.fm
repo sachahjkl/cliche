@@ -79,7 +79,7 @@ expand_from :: proc(e: ^Expander, text: string, in_call: bool, start: int) -> (o
 			case c == '{':
 				parsed: string
 				parsed, i = expand_from(e, text, true, i + 1)
-				_, _ = strings.builder_write_string(&b, parsed)
+				_, _      = strings.builder_write_string(&b, parsed)
 				continue
 			case c == '}' || c == '|':
 				return finish(e, &b, in_call, nil), i
@@ -92,7 +92,7 @@ expand_from :: proc(e: ^Expander, text: string, in_call: bool, start: int) -> (o
 				for {
 					p: string
 					p, i = expand_from(e, text, false, i + 1)
-					_ = collections.append(&params, p)
+					_    = collections.append(&params, p)
 					if i >= len(text) || text[i] != '|' do break
 				}
 
@@ -100,7 +100,7 @@ expand_from :: proc(e: ^Expander, text: string, in_call: bool, start: int) -> (o
 			}
 		}
 		escape = false
-		_ = strings.builder_write_byte(&b, c)
+		_      = strings.builder_write_byte(&b, c)
 	}
 
 	return finish(e, &b, in_call, nil), i
@@ -318,13 +318,13 @@ xml_decode_entities :: proc(s: string) -> string {
 
 	for i < len(s) {
 		if s[i] != '&' {
-			_ = strings.builder_write_byte(&b, s[i])
+			_  = strings.builder_write_byte(&b, s[i])
 			i += 1
 			continue
 		}
 		semi := strings.index_byte(s[i + 1:], ';')
 		if semi < 0 {
-			_ = strings.builder_write_byte(&b, '&')
+			_  = strings.builder_write_byte(&b, '&')
 			i += 1
 			continue
 		}
@@ -357,7 +357,7 @@ xml_decode_entities :: proc(s: string) -> string {
 		if decoded {
 			i += semi + 2
 		} else {
-			_ = strings.builder_write_byte(&b, '&')
+			_  = strings.builder_write_byte(&b, '&')
 			i += 1
 		}
 	}
@@ -452,7 +452,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 		if p.pos >= len(p.src) do return -1, false
 		attr_val := xml_decode_entities(p.src[val_start:p.pos])
 		p.pos    += 1
-		_ = collections.append(&p.doc.elements.data[id].attribs, Xml_Attr {key = attr_key, val = attr_val})
+		_         = collections.append(&p.doc.elements.data[id].attribs, Xml_Attr {key = attr_key, val = attr_val})
 	}
 
 	if self_closing do return id, true
@@ -465,7 +465,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 			for p.pos < len(p.src) && p.src[p.pos] != '<' { p.pos += 1 }
 
 			text := xml_decode_entities(p.src[text_start:p.pos])
-			_ = collections.append(&p.doc.elements.data[id].children, Xml_Child(text))
+			_     = collections.append(&p.doc.elements.data[id].children, Xml_Child(text))
 			continue
 		}
 		rest := p.src[p.pos:]
@@ -485,7 +485,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 			end := strings.index_string(rest[9:], "]]>")
 			if end < 0 do return -1, false
 			cdata := rest[9:9 + end]
-			_ = collections.append(&p.doc.elements.data[id].children, Xml_Child(cdata))
+			_      = collections.append(&p.doc.elements.data[id].children, Xml_Child(cdata))
 			p.pos += 9 + end + 3
 		case strings.has_prefix(rest, "<?"):
 			end := strings.index_string(rest[2:], "?>")
@@ -521,8 +521,8 @@ xml_select :: proc(text, xpath: string) -> (out: string, problem: string) {
 	doc, ok := xml_parse_doc(text)
 	if !ok { return "", i18n.tr("the host's answer is not XML") }
 	nodes := collections.array_make(int, 0, context.temp_allocator)
-	_ = collections.append(&nodes, XML_DOCUMENT)
-	rest := xpath
+	_      = collections.append(&nodes, XML_DOCUMENT)
+	rest  := xpath
 
 	for len(rest) > 0 {
 		descendant := false
@@ -759,14 +759,14 @@ re_match_class :: proc(c: ^Re_Class, r: u32) -> bool {
 @(private = "file")
 re_add_node :: proc(p: ^Re_Parser, node: Re_Ast) -> int {
 	id := p.nodes.count
-	_ = collections.append(&p.nodes, node)
+	_   = collections.append(&p.nodes, node)
 	return id
 }
 
 @(private = "file")
 re_add_class :: proc(p: ^Re_Parser, c: Re_Class) -> int {
 	id := p.classes.count
-	_ = collections.append(&p.classes, c)
+	_   = collections.append(&p.classes, c)
 	return id
 }
 
@@ -868,7 +868,7 @@ re_parse_expr :: proc(p: ^Re_Parser) -> int {
 	if p.err do return -1
 	if p.pos >= len(p.src) || p.src[p.pos] != '|' do return first
 	alts := collections.array_make(int, 0, context.temp_allocator)
-	_ = collections.append(&alts, first)
+	_     = collections.append(&alts, first)
 
 	for p.pos < len(p.src) && p.src[p.pos] == '|' {
 		p.pos += 1
@@ -1009,7 +1009,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 				if end <= 0 { p.err = true; return -1 }
 				p.group_count += 1
 				group_id       = p.group_count
-				_ = collections.set(&p.names, p.src[name_start:name_start + end], group_id)
+				_      = collections.set(&p.names, p.src[name_start:name_start + end], group_id)
 				p.pos += end + 1
 			case strings.has_prefix(rest, "?<") && !strings.has_prefix(rest, "?<=") && !strings.has_prefix(rest, "?<!"):
 				p.pos      += 2
@@ -1018,7 +1018,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 				if end <= 0 { p.err = true; return -1 }
 				p.group_count += 1
 				group_id       = p.group_count
-				_ = collections.set(&p.names, p.src[name_start:name_start + end], group_id)
+				_      = collections.set(&p.names, p.src[name_start:name_start + end], group_id)
 				p.pos += end + 1
 			case strings.has_prefix(rest, "?'"):
 				p.pos      += 2
@@ -1027,7 +1027,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 				if end <= 0 { p.err = true; return -1 }
 				p.group_count += 1
 				group_id       = p.group_count
-				_ = collections.set(&p.names, p.src[name_start:name_start + end], group_id)
+				_      = collections.set(&p.names, p.src[name_start:name_start + end], group_id)
 				p.pos += end + 1
 			case:
 				// Reject lookahead (?= (?!, lookbehind (?<= (?<!, and any unsupported (?...) extension.
@@ -1067,7 +1067,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 @(private = "file")
 re_emit :: proc(prog: ^Re_Program, inst: Re_Inst) -> int {
 	pc := prog.code.count
-	_ = collections.append(&prog.code, inst)
+	_   = collections.append(&prog.code, inst)
 	return pc
 }
 
@@ -1105,7 +1105,7 @@ re_emit_ast :: proc(prog: ^Re_Program, nodes: []Re_Ast, id: int) {
 			prog.code.data[split_pc].a = prog.code.count
 			re_emit_ast(prog, nodes, items[i])
 			jmp_pc := re_emit(prog, Re_Inst {op = .Jmp})
-			_ = collections.append(&jmps, jmp_pc)
+			_       = collections.append(&jmps, jmp_pc)
 			prog.code.data[split_pc].b = prog.code.count
 		}
 

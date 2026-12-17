@@ -291,7 +291,7 @@ workflow_view_thumbnail :: proc(app: ^App, run: ^Run, node: int, rgba: []u8, siz
 	if l.tex == 0 { l.tex = render.create_texture_rgba(r, size.x, size.y) }
 	if l.tex != 0 { render.update_texture_rgba(r, l.tex, 0, 0, size.x, size.y, rgba) }
 	l.size = size
-	_ = collections.set(&m.last, id, l)
+	_      = collections.set(&m.last, id, l)
 	m.last_version += 1
 }
 

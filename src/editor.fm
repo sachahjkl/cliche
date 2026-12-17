@@ -283,7 +283,7 @@ Editor :: struct {
 	drop_due:  bool, // the question before the changes are dropped opens at the next build
 	close_due: bool, // closed in a frame: acted on after it (editor_after_frame)
 	close_after_export: bool, // a close asked while a Copy/Save/Upload reads back: runs once the shot goes to the worker
-	done_due: bool, // Done with nothing changed, in a frame: acted on after it (what follows may open a window)
+	done_due:   bool, // Done with nothing changed, in a frame: acted on after it (what follows may open a window)
 	action_due: Maybe(Editor_Action), // commands that submit work or open dialogs after the frame
 	size_unchanged_due: bool, // notify after the frame when a resize leaves the picture unchanged
 

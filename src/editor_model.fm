@@ -440,7 +440,7 @@ shape_clone :: proc(s: Edit_Shape) -> Edit_Shape {
 	out.points = {}
 	if s.points.count > 0 {
 		s_pts := s.points
-		_ = collections.append_slice(&out.points, collections.to_slice(&s_pts))
+		_      = collections.append_slice(&out.points, collections.to_slice(&s_pts))
 	}
 	out.text = (strings.clone(s.text, context.allocator) or_else "")
 	return out
@@ -1080,7 +1080,7 @@ edit_selected_shape :: proc(m: ^Edit_Model) -> ^Edit_Shape {
 // Adds a shape (taken: its points and text are the document's now) on top, alone selected; one undo step.
 edit_add :: proc(m: ^Edit_Model, s: Edit_Shape) -> int {
 	change_begin(&m.doc)
-	_ = collections.append(&m.doc.shapes, s)
+	_  = collections.append(&m.doc.shapes, s)
 	i := m.doc.shapes.count - 1
 	text_measure(&m.doc, &m.doc.shapes.data[i])
 	eraser_sample(&m.doc, &m.doc.shapes.data[i])
@@ -1719,7 +1719,7 @@ idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 	case .Pen: _ = collections.append(&sh.points, p)
 	case .Step: sh.number = edit_step_next(doc)
 	}
-	_ = collections.append(&doc.shapes, sh)
+	_  = collections.append(&doc.shapes, sh)
 	i := doc.shapes.count - 1
 	select_only(doc, i)
 	if kind == .Text {

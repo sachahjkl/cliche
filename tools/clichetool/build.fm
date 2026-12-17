@@ -58,9 +58,9 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		}
 	}
 	defs := collections.array_make(string, 12, context.temp_allocator)
-	_ = collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide))
-	_ = collections.append(&defs, "DEBUG=true")
-	_ = collections.append(&defs, fmt.temp("CLICHE_SHOTS={}", folder))
+	_     = collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide))
+	_     = collections.append(&defs, "DEBUG=true")
+	_     = collections.append(&defs, fmt.temp("CLICHE_SHOTS={}", folder))
 	opts := toolbox.Formula_Build_Options {
 		pkg = "src",
 		.out,

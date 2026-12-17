@@ -341,8 +341,8 @@ countdown_plan :: proc(delay_ms: int) -> []Countdown_Step {
 			continue
 		}
 		clear_ms := min(COUNTDOWN_CLEAR_MS, wait)
-		_ = collections.append(&out, Countdown_Step {s, wait - clear_ms})
-		_ = collections.append(&out, Countdown_Step {0, clear_ms})
+		_         = collections.append(&out, Countdown_Step {s, wait - clear_ms})
+		_         = collections.append(&out, Countdown_Step {0, clear_ms})
 	}
 
 	return collections.to_slice(&out)

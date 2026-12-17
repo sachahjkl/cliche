@@ -192,7 +192,7 @@ uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
 			})
 	}
 
-	_ = collections.shrink(&hdrs)
+	_         = collections.shrink(&hdrs)
 	u.headers = collections.to_slice(&hdrs)
 
 	args := collections.array_make(http.Param, 0, context.allocator)
@@ -235,7 +235,7 @@ settings_use_uploader :: proc(app: ^App, name: string) {
 }
 
 settings_delete_uploader :: proc(app: ^App) {
-	m := &app.history_window.settings_mode
+	m    := &app.history_window.settings_mode
 	path := m.confirm_delete
 	if path == "" do return
 	m.confirm_delete = ""
