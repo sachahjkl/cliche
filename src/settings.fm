@@ -139,7 +139,7 @@ prefs_open :: proc(p: ^config.Prefs, args: []string) -> (rest: collections.Array
 	prefs_register(p)
 	_, file_problems := config.load_file(p, prefs_file(), .User)
 	rest, problems    = config.apply_args(p, args, context.temp_allocator)
-	collections.append_slice(&problems, collections.to_slice(&file_problems))
+	_ = collections.append_slice(&problems, collections.to_slice(&file_problems))
 	return
 }
 

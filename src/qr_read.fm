@@ -20,7 +20,7 @@ qr_text :: proc(data: []u8, allocator: Allocator = context.allocator) -> string 
 	if utf8.is_valid(data) { return (strings.clone(string(data), allocator) or_else "") }
 	b := strings.builder_make(len(data) * 2, allocator)
 
-	for c in data { strings.builder_write_rune(&b, rune(c)) }
+	for c in data { _, _ = strings.builder_write_rune(&b, rune(c)) }
 
 	return strings.to_string(&b)
 }

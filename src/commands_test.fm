@@ -33,9 +33,9 @@ the_keys_that_type_text :: proc(t: ^testing.T) {
 @(test)
 every_command_has_an_id :: proc(t: ^testing.T) {
 	main_window := collections.array_make(ui.Command, len(History_Action) + len(Settings_Action) + len(Workflow_Action), context.temp_allocator)
-	collections.append_slice(&main_window, slice.enumerated_array(&HISTORY_ACTIONS))
-	collections.append_slice(&main_window, slice.enumerated_array(&SETTINGS_ACTIONS))
-	collections.append_slice(&main_window, slice.enumerated_array(&WORKFLOW_ACTIONS))
+	_ = collections.append_slice(&main_window, slice.enumerated_array(&HISTORY_ACTIONS))
+	_ = collections.append_slice(&main_window, slice.enumerated_array(&SETTINGS_ACTIONS))
+	_ = collections.append_slice(&main_window, slice.enumerated_array(&WORKFLOW_ACTIONS))
 	wrong := ui.command_ids_check(collections.to_slice(&main_window), slice.enumerated_array(&EDITOR_ACTIONS))
 	testing.expectf(t, len(wrong) == 0, "{}", strings.join(wrong, ", ", context.temp_allocator) or_else "")
 }
@@ -47,11 +47,11 @@ the_ids_the_editor_shares :: proc(t: ^testing.T) {
 	shared := collections.array_make(string, 0, context.temp_allocator)
 
 	for e in EDITOR_ACTIONS {
-		for h in HISTORY_ACTIONS { if h.id == e.id { collections.append(&shared, e.id) } }
+		for h in HISTORY_ACTIONS { if h.id == e.id { _ = collections.append(&shared, e.id) } }
 
-		for w in WORKFLOW_ACTIONS { if w.id == e.id { collections.append(&shared, e.id) } }
+		for w in WORKFLOW_ACTIONS { if w.id == e.id { _ = collections.append(&shared, e.id) } }
 
-		for s in SETTINGS_ACTIONS { if s.id == e.id { collections.append(&shared, e.id) } }
+		for s in SETTINGS_ACTIONS { if s.id == e.id { _ = collections.append(&shared, e.id) } }
 	}
 
 	shared_slice := collections.to_slice(&shared)

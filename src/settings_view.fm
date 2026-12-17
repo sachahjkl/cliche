@@ -30,8 +30,19 @@ Settings_Mode :: struct {
 	open:   bool,
 	page:   prefs_page.Page,
 	copied: string, // the command whose Copy was pressed last (its button says so); static text
+	request: Settings_Request,
 	confirm_delete: string, // custom uploader file path awaiting delete confirmation (owned)
 	uploader_edit:  Uploader_Editor, // inline .sxcu editor state
+}
+
+Settings_Edit_Workflow :: struct { id: u64 }
+Settings_Use_Uploader :: struct { name: string }
+Settings_Save_Uploader :: struct {}
+Settings_Delete_Uploader :: struct {}
+Settings_Open_Save_Folder :: struct {}
+Settings_Request :: union {
+	Settings_Action, Settings_Edit_Workflow, Settings_Use_Uploader,
+	Settings_Save_Uploader, Settings_Delete_Uploader, Settings_Open_Save_Folder,
 }
 
 SETTINGS_PAGES := [16]prefs_page.Page_Info {
@@ -196,6 +207,22 @@ settings_mode_free :: proc(app: ^App) {
 	uploader_editor_destroy(&m.uploader_edit)
 }
 
+// Requests borrow data from the frame's model, so consume them before the next turn can replace that data.
+settings_after_frame :: proc(app: ^App) {
+	m := &app.history_window.settings_mode
+	request := m.request
+	m.request = {}
+	switch action in request {
+	case Settings_Action: settings_action(app, action)
+	case Settings_Edit_Workflow: workflow_capture_show(app, action.id)
+	case Settings_Use_Uploader: settings_use_uploader(app, action.name)
+	case Settings_Save_Uploader: uploader_editor_submit(app, &m.uploader_edit)
+	case Settings_Delete_Uploader: settings_delete_uploader(app)
+	case Settings_Open_Save_Folder:
+		worker_send(&app.worker, Job_Open_Folder {folder = strings.clone(app.settings.folder, context.allocator) or_else ""})
+	}
+}
+
 @(private = "file") TRAY_CLICK_CHOICE_VALUES := ["region", "screen", "window", "qr", "ocr", "record", "history", "settings"]
 @(private = "file") tray_click_choice_shown: [8]string
 @(private = "file") AUTO_SOURCE_CHOICE_VALUES := ["screen", "window", "all-screens", "last-region"]
@@ -260,17 +287,19 @@ settings_status :: proc(user: rawptr, name: string) -> string {
 
 // Under a page: the save folder's buttons; the shortcuts' system settings and commands; the uploaders. (The licence has
 // the toolkit's page.) (Not private to the file: a test builds it.)
+@(active, nonblocking)
 settings_page_foot :: proc(user: rawptr, category: string, em: f32) {
 	app := (^App)(user)
+	m   := &app.history_window.settings_mode
 	switch category {
 	case "save":
 		ui.space(ui.SPACE_3)
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
 		if ui.row(id = "###save_buttons") {
-			if foot_button("choose", i18n.tr("Choose a folder…"), em, SETTINGS_ACTIONS[.Choose_Folder].id) { settings_action(app, .Choose_Folder) }
+			if foot_button("choose", i18n.tr("Choose a folder…"), em, SETTINGS_ACTIONS[.Choose_Folder].id) { m.request = Settings_Action.Choose_Folder }
 			ui.space(ui.CONTROL_GAP)
 			// (the history's Open the save folder: the same job)
-			if foot_button("open", i18n.tr("Open the folder"), em, HISTORY_ACTIONS[.Open_Folder].id) { worker_send(&app.worker, Job_Open_Folder { folder = (strings.clone(app.settings.folder, context.allocator) or_else "") }) }
+			if foot_button("open", i18n.tr("Open the folder"), em, HISTORY_ACTIONS[.Open_Folder].id) { m.request = Settings_Open_Save_Folder {} }
 		}
 	case "shortcut":
 		shortcuts_foot(app, em)
@@ -288,7 +317,7 @@ shortcuts_foot :: proc(app: ^App, em: f32) {
 		foot_text(i18n.tr("The desktop keeps Cliche's shortcuts while Cliche runs. It may ask you to confirm them, and you may change the keys in its own settings."), em)
 		if shortcuts.can_configure(app.shortcuts) {
 			ui.space(ui.LINE_GAP)
-			if foot_button("system", i18n.tr("The system's shortcut settings…"), em, SETTINGS_ACTIONS[.System_Shortcuts].id) { settings_action(app, .System_Shortcuts) }
+			if foot_button("system", i18n.tr("The system's shortcut settings…"), em, SETTINGS_ACTIONS[.System_Shortcuts].id) { m.request = Settings_Action.System_Shortcuts }
 		}
 	case .Windows:
 		foot_text(i18n.tr("Windows gives these keys to Cliche in every program. Keys that another program holds cannot be used."), em)
@@ -315,7 +344,7 @@ shortcuts_foot :: proc(app: ^App, em: f32) {
 			// (one width for both words: the row does not move when it says Copied)
 			ui.next({font_size = math.round(em * 0.86)})
 			if ui.button("copy", done ?i18n.tr("Copied"): i18n.tr("Copy"), done ?lucide.CHECK: lucide.COPY, { width = ui.px(em * 6.5) }).clicked {
-				platform.clipboard_set(app.history_window.host.win, {text = SHORTCUT_COMMANDS[a]})
+				ui.window_clipboard_set(SHORTCUT_COMMANDS[a])
 				m.copied = SHORTCUT_COMMANDS[a]
 			}
 		}
@@ -326,6 +355,7 @@ shortcuts_foot :: proc(app: ^App, em: f32) {
 // that step in the Workflows, where the keys are recorded.
 @(private = "file")
 shortcuts_workflows :: proc(app: ^App, em: f32) {
+	m := &app.history_window.settings_mode
 	ui.space(ui.SPACE_3)
 	if ui.tags("weak") {
 		ui.next({width = ui.fill(), height = ui.px(em * 1.5), font_size = math.round(em * 0.78), text_pad = 0})
@@ -341,8 +371,8 @@ shortcuts_workflows :: proc(app: ^App, em: f32) {
 			ui.label(fmt.temp("{}###name", wf.name))
 			said := i18n.tr("no shortcut")
 			if o.shortcut != "" {
-				keys := workflow_shortcut_keys(app, wf.id)
 				st   := shortcuts.status(app.shortcuts, workflow_shortcut_id(wf.id))
+				keys := shortcut_keys_shown(st, o.shortcut)
 				said  = fmt.temp("{}: {}", keys, strings.to_lower(i18n.tr(CAPTURE_SOURCE_TEXT[o.source]), context.temp_allocator) or_else "")
 				if problem := shortcuts.problem_text(o.shortcut, st); problem != "" { said = fmt.temp("{} ({})", said, problem) }
 			}
@@ -350,7 +380,7 @@ shortcuts_workflows :: proc(app: ^App, em: f32) {
 			if ui.tags("weak") { ui.label(fmt.temp("{}###keys", said)) }
 			ui.space(ui.CONTROL_GAP)
 			ui.next({font_size = math.round(em * 0.86)})
-			if ui.button("change", i18n.tr("Change…"), lucide.PENCIL, { width = ui.px(em * 6.5) }).clicked { workflow_capture_show(app, wf.id) }
+			if ui.button("change", i18n.tr("Change…"), lucide.PENCIL, { width = ui.px(em * 6.5) }).clicked { m.request = Settings_Edit_Workflow {wf.id} }
 		}
 	}
 }

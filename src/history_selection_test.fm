@@ -38,8 +38,8 @@ the_acts_take_every_entry_selected :: proc(t: ^testing.T) {
 	for i in 0..<5 {
 		id := u64(10 + i)
 		history_add(&hw.history, {.id, time_ms = i64(1000 * (i + 1)), kind = .Region, path = i == 4 ?"": "/p/a.png"}, 100)
-		collections.append(&hw.shown, i)
-		collections.append(&hw.shown_ids, id)
+		_ = collections.append(&hw.shown, i)
+		_ = collections.append(&hw.shown_ids, id)
 	}
 
 	sel  := history_selection(hw)
@@ -68,9 +68,9 @@ the_acts_take_every_entry_selected :: proc(t: ^testing.T) {
 
 	// a filter hides some: they leave the selection, the cursor finds its entry again
 	ui.item_selection_all(sel, rows)
-	collections.resize(&hw.shown_ids, 2)
+	_ = collections.resize(&hw.shown_ids, 2)
 	hw.shown_ids.data[0], hw.shown_ids.data[1] = 12, 14
-	collections.resize(&hw.shown, 2)
+	_ = collections.resize(&hw.shown, 2)
 	hw.shown.data[0], hw.shown.data[1]       = 2, 4
 	hw.rows_due, hw.cursor_due, hw.cursor_id = true, true, 14
 	history_rows_settle(app)

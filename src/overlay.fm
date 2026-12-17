@@ -159,7 +159,7 @@ overlay_windows_match :: proc(app: ^App) -> bool {
 
 		for x in collections.to_slice(&wanted) { if x == out.rect { has = true } } // (two outputs that mirror each other: one window)
 
-		if !has { collections.append(&wanted, out.rect) }
+		if !has { _ = collections.append(&wanted, out.rect) }
 	}
 
 	spare := collections.array_make(^Overlay_Window, o.windows.count, context.temp_allocator)
@@ -169,7 +169,7 @@ overlay_windows_match :: proc(app: ^App) -> bool {
 
 		for out in outs { if out.rect == w.out { on = true } }
 
-		if !on { collections.append(&spare, w) }
+		if !on { _ = collections.append(&spare, w) }
 	}
 
 	for out in collections.to_slice(&wanted) {
@@ -183,7 +183,7 @@ overlay_windows_match :: proc(app: ^App) -> bool {
 			memory.free(w, context.allocator)
 			continue
 		}
-		collections.append(&o.windows, w)
+		_ = collections.append(&o.windows, w)
 		if !o.placed do break // (one fullscreen window covers what the compositor chooses)
 	}
 

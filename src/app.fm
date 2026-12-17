@@ -295,13 +295,13 @@ app_prewarm :: proc(app: ^App) {
 app_wait :: proc(app: ^App) {
 	shown := collections.array_make(^host.Host, 4, context.temp_allocator)
 
-	for w in collections.to_slice(&app.overlay.windows) { if w.visible { collections.append(&shown, &w.host) } }
+	for w in collections.to_slice(&app.overlay.windows) { if w.visible { _ = collections.append(&shown, &w.host) } }
 
-	if app.history_window.visible { collections.append(&shown, &app.history_window.host) }
+	if app.history_window.visible { _ = collections.append(&shown, &app.history_window.host) }
 
-	for ed in collections.to_slice(&app.editors) { if ed.visible { collections.append(&shown, &ed.host) } }
+	for ed in collections.to_slice(&app.editors) { if ed.visible { _ = collections.append(&shown, &ed.host) } }
 
-	if app.record_overlay.visible { collections.append(&shown, &app.record_overlay.host) }
+	if app.record_overlay.visible { _ = collections.append(&shown, &app.record_overlay.host) }
 	pins_shown(app, &shown)
 	if shown.count > 0 { host.hosts_wait(collections.to_slice(&shown)) } else { platform.wait_event(app.anchor, 0) }
 }
@@ -361,13 +361,13 @@ app_windows_close :: proc(app: ^App) {
 
 	hosts := collections.array_make(^host.Host, 2 + app.overlay.windows.count + app.editors.count, context.temp_allocator)
 
-	for w in collections.to_slice(&app.overlay.windows) { collections.append(&hosts, &w.host) }
+	for w in collections.to_slice(&app.overlay.windows) { _ = collections.append(&hosts, &w.host) }
 
-	if app.history_window.opened { collections.append(&hosts, &app.history_window.host) }
+	if app.history_window.opened { _ = collections.append(&hosts, &app.history_window.host) }
 
-	for ed in collections.to_slice(&app.editors) { collections.append(&hosts, &ed.host) }
+	for ed in collections.to_slice(&app.editors) { _ = collections.append(&hosts, &ed.host) }
 
-	if app.record_overlay.opened { collections.append(&hosts, &app.record_overlay.host) }
+	if app.record_overlay.opened { _ = collections.append(&hosts, &app.record_overlay.host) }
 
 	for h in collections.to_slice(&hosts) { if app.shared.main != h { app_host_close(app, h) } }
 
@@ -393,7 +393,7 @@ app_standard_follow :: proc(app: ^App, h: ^host.Host) {
 	ui.set_logo(&h.state, logos)
 	w := (memory.new(prefs_page.Standard_Watch, context.allocator) or_else nil)
 	prefs_page.standard_watch(w, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
-	collections.append(&app.standards, w)
+	_ = collections.append(&app.standards, w)
 }
 
 // A window about to close: its watch ends first (a change would reach a state that is gone), then the window.
@@ -464,7 +464,7 @@ app_wake :: proc(user: rawptr) {
 app_wake_add :: proc(app: ^App, w: ^platform.Window) {
 	sync.mutex_lock(&app.wake_lock)
 	defer sync.mutex_unlock(&app.wake_lock)
-	collections.append(&app.wakes, w)
+	_ = collections.append(&app.wakes, w)
 }
 
 // Before a window is destroyed: once this returns, no other thread wakes it (a wake under way ends first: the lock).
@@ -484,7 +484,7 @@ app_message :: proc(user: rawptr, message: []byte) {
 	c, ok := command_parse(string(message))
 	if !ok do return
 	sync.mutex_lock(&app.inbox_lock)
-	collections.append(&app.inbox, Inbox_Item {verb = c.verb, token = (strings.clone(c.token, os.heap_allocator()) or_else "")})
+	_ = collections.append(&app.inbox, Inbox_Item {verb = c.verb, token = (strings.clone(c.token, os.heap_allocator()) or_else "")})
 	sync.mutex_unlock(&app.inbox_lock)
 	app_wake(app)
 }
@@ -917,39 +917,39 @@ app_tray_menu :: proc(app: ^App) {
 	switch app.tray_menu {
 	case .Ready:
 		keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif: .Record]
-		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Start), text = i18n.tr("Start recording"), default = true, shortcut = keys})
-		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel")})
+		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Start), text = i18n.tr("Start recording"), default = true, shortcut = keys})
+		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel")})
 	case .Recording:
 		keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif: .Record]
-		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Stop), text = i18n.tr("Stop recording"), default = true, shortcut = keys})
-		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel recording")})
+		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Stop), text = i18n.tr("Stop recording"), default = true, shortcut = keys})
+		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Record_Cancel), text = i18n.tr("Cancel recording")})
 	case .Rest:
 		default_item := tray_item_of_click(app.settings.tray_click)
 
 		for a in Shortcut_Action {
 			item := Tray_Item(int(Tray_Item.Screen) + int(a))
-			collections.append(&items, platform.Tray_Menu_Item {id = int(item), text = i18n.tr(TRAY_SHORTCUT_TEXT[a]), default = item == default_item, shortcut = app.tray_keys[a]})
+			_ = collections.append(&items, platform.Tray_Menu_Item {id = int(item), text = i18n.tr(TRAY_SHORTCUT_TEXT[a]), default = item == default_item, shortcut = app.tray_keys[a]})
 		}
 
-		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Edit), text = i18n.tr("Capture a region and edit"), shortcut = app.tray_edit_keys})
+		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Edit), text = i18n.tr("Capture a region and edit"), shortcut = app.tray_edit_keys})
 		// (a check item: its mark says whether it runs; its words, the interval it takes)
-		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Auto_Capture), kind = .Check, checked = app.tray_auto.running, text = fmt.temp(i18n.tr("Auto capture every {} s"), app.tray_auto.seconds)})
+		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Auto_Capture), kind = .Check, checked = app.tray_auto.running, text = fmt.temp(i18n.tr("Auto capture every {} s"), app.tray_auto.seconds)})
 		// (checked while one runs: a click then cancels it)
-		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Scrolling_Capture), kind = .Check, checked = app.tray_scroll, text = i18n.tr("Scrolling capture")})
-		collections.append(&items, platform.Tray_Menu_Item {kind = .Separator})
-		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Upload_Clipboard), text = i18n.tr("Upload the clipboard")})
-		collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Upload_File), text = i18n.tr("Upload files…")})
+		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Scrolling_Capture), kind = .Check, checked = app.tray_scroll, text = i18n.tr("Scrolling capture")})
+		_ = collections.append(&items, platform.Tray_Menu_Item {kind = .Separator})
+		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Upload_Clipboard), text = i18n.tr("Upload the clipboard")})
+		_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Upload_File), text = i18n.tr("Upload files…")})
 	}
-	collections.append(&items, platform.Tray_Menu_Item {kind = .Separator})
+	_ = collections.append(&items, platform.Tray_Menu_Item {kind = .Separator})
 	if recent := tray_recent_items(app); len(recent) > 0 {
-		collections.append(&items, platform.Tray_Menu_Item {text = i18n.tr("Recent"), children = recent})
+		_ = collections.append(&items, platform.Tray_Menu_Item {text = i18n.tr("Recent"), children = recent})
 	}
-	collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.History), text = i18n.tr("History"), default = app.tray_menu == .Rest && app.settings.tray_click == .History})
-	collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Workflows), text = i18n.tr("Workflows")})
-	collections.append(&items, platform.Tray_Menu_Item {kind = .Separator})
-	collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Settings), text = i18n.tr("Settings"), default = app.tray_menu == .Rest && app.settings.tray_click == .Settings})
-	collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.About), text = i18n.tr("About Cliche")})
-	collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Quit), text = i18n.tr("Quit Cliche")})
+	_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.History), text = i18n.tr("History"), default = app.tray_menu == .Rest && app.settings.tray_click == .History})
+	_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Workflows), text = i18n.tr("Workflows")})
+	_ = collections.append(&items, platform.Tray_Menu_Item {kind = .Separator})
+	_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Settings), text = i18n.tr("Settings"), default = app.tray_menu == .Rest && app.settings.tray_click == .Settings})
+	_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.About), text = i18n.tr("About Cliche")})
+	_ = collections.append(&items, platform.Tray_Menu_Item {id = int(Tray_Item.Quit), text = i18n.tr("Quit Cliche")})
 	platform.tray_set_menu(app.tray, collections.to_slice(&items))
 }
 

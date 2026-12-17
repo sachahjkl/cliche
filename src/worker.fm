@@ -179,7 +179,7 @@ worker_take :: proc(w: ^Worker) -> []Result {
 @(private = "file")
 worker_post :: proc(w: ^Worker, r: Result) {
 	sync.mutex_lock(&w.mutex)
-	collections.append(&w.results, r)
+	_ = collections.append(&w.results, r)
 	sync.mutex_unlock(&w.mutex)
 	w.wake(w.wake_user)
 }
@@ -190,7 +190,7 @@ worker_item_run :: proc(data: rawptr) {
 	w  := it.w
 	if intrinsics.atomic_load(&w.stopping) {
 		sync.mutex_lock(&w.mutex)
-		collections.append(&w.left, it.job)
+		_ = collections.append(&w.left, it.job)
 		sync.mutex_unlock(&w.mutex)
 	} else {
 		worker_do(w, it.job)
@@ -337,12 +337,12 @@ countdown_plan :: proc(delay_ms: int) -> []Countdown_Step {
 	for s := seconds; s >= 1; s -= 1 {
 		wait := s == seconds ?first: 1000
 		if s > 1 {
-			collections.append(&out, Countdown_Step {s, wait})
+			_ = collections.append(&out, Countdown_Step {s, wait})
 			continue
 		}
 		clear_ms := min(COUNTDOWN_CLEAR_MS, wait)
-		collections.append(&out, Countdown_Step {s, wait - clear_ms})
-		collections.append(&out, Countdown_Step {0, clear_ms})
+		_ = collections.append(&out, Countdown_Step {s, wait - clear_ms})
+		_ = collections.append(&out, Countdown_Step {0, clear_ms})
 	}
 
 	return collections.to_slice(&out)

@@ -40,6 +40,8 @@ editor_save_menu_keeps_direct_save :: proc(t: ^testing.T) {
 	testing.expect(t, item != nil && .Disabled in item.flags)
 	session.key(s, .Escape)
 	session.click(s, "split_primary")
+	testing.expect(t, !ed.exporting, "the frame only records the save")
+	editor_action_take(ed)
 	testing.expect(t, ed.exporting && ed.export.purpose == .Save)
 }
 

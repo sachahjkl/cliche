@@ -224,8 +224,8 @@ shots_workflows :: proc(app: ^App, folder: string) -> bool {
 	if wf == nil do return false
 
 	for n in collections.to_slice(&wf.graph.nodes) {
-		collections.set(&m.last, n.id, Node_Last {state = .Done})
-		if Node_Kind(n.kind) == .Save_File { collections.append(&m.selection, n.id) }
+		_ = collections.set(&m.last, n.id, Node_Last {state = .Done})
+		if Node_Kind(n.kind) == .Save_File { _ = collections.append(&m.selection, n.id) }
 	}
 
 	m.last_version += 1

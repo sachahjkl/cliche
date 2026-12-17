@@ -51,6 +51,9 @@ under, once per picture. ShareX's editor has the same split.
 
 ## Subtle points
 
+- The bars and shortcuts apply edits during the frame. Commands that start I/O or submit work wait until the frame
+  ends, so they cannot block the build. They use the same dispatch path regardless of input.
+
 - The picture scale and the window scale are independent. Changing screens must give the same button
   bounds as opening directly on the destination. Check this with the editor's fonts and icons: a change
   in the gap between icon and label can change the order of anonymous boxes.

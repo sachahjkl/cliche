@@ -276,15 +276,15 @@ node_summary :: proc(n: ^flowgraph.Node) -> string {
 		b := strings.builder_make(0, context.temp_allocator)
 		if keys := flowgraph.param_text(&CATALOG, n, "shortcut"); keys != "" {
 			hk, _ := platform.hotkey_parse(keys)
-			fmt.write(&b, "{}: {}", platform.key_text(hk), strings.to_lower(i18n.tr(flowgraph.param_choice_text(&CATALOG, n, "source")), context.temp_allocator) or_else "")
+			_, _ = fmt.write(&b, "{}: {}", platform.key_text(hk), strings.to_lower(i18n.tr(flowgraph.param_choice_text(&CATALOG, n, "source")), context.temp_allocator) or_else "")
 		}
 		if d := flowgraph.param_int(&CATALOG, n, "delay"); d > 0 {
-			if strings.builder_len(&b) > 0 { strings.builder_write_string(&b, ", ") }
-			fmt.write(&b, i18n.tr("after {} s"), d)
+			if strings.builder_len(&b) > 0 { _, _ = strings.builder_write_string(&b, ", ") }
+			_, _ = fmt.write(&b, i18n.tr("after {} s"), d)
 		}
 		if flowgraph.param_bool(&CATALOG, n, "cursor") {
-			if strings.builder_len(&b) > 0 { strings.builder_write_string(&b, ", ") }
-			strings.builder_write_string(&b, i18n.tr("with the pointer"))
+			if strings.builder_len(&b) > 0 { _, _ = strings.builder_write_string(&b, ", ") }
+			_, _ = strings.builder_write_string(&b, i18n.tr("with the pointer"))
 		}
 		return strings.to_string(&b)
 	case .Resize:

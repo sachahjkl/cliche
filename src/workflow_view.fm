@@ -263,7 +263,7 @@ workflow_view_follow :: proc(app: ^App, run: ^Run) {
 			memory.free(l.message, context.allocator)
 			l.message = (strings.clone(rn.message, context.allocator) or_else "")
 		}
-		collections.set(&m.last, id, l)
+		_ = collections.set(&m.last, id, l)
 	}
 
 	m.last_version += 1
@@ -291,7 +291,7 @@ workflow_view_thumbnail :: proc(app: ^App, run: ^Run, node: int, rgba: []u8, siz
 	if l.tex == 0 { l.tex = render.create_texture_rgba(r, size.x, size.y) }
 	if l.tex != 0 { render.update_texture_rgba(r, l.tex, 0, 0, size.x, size.y, rgba) }
 	l.size = size
-	collections.set(&m.last, id, l)
+	_ = collections.set(&m.last, id, l)
 	m.last_version += 1
 }
 
@@ -512,8 +512,8 @@ workflow_triggers_text :: proc(wf: ^flowgraph.Graph_Entry) -> string {
 
 	for t in Trigger {
 		if t not_in triggers do continue
-		if strings.builder_len(&b) > 0 { strings.builder_write_string(&b, ", ") }
-		strings.builder_write_string(&b, i18n.tr(TRIGGER_WORDS[t]))
+		if strings.builder_len(&b) > 0 { _, _ = strings.builder_write_string(&b, ", ") }
+		_, _ = strings.builder_write_string(&b, i18n.tr(TRIGGER_WORDS[t]))
 	}
 
 	return strings.to_string(&b)
@@ -550,7 +550,7 @@ workflow_graph_event :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, e: ui.Graph_
 		workflows_changed(app, now = true)
 	case ui.Graph_Selected:
 		collections.clear(&m.selection)
-		collections.append_slice(&m.selection, v.nodes)
+		_ = collections.append_slice(&m.selection, v.nodes)
 	case ui.Graph_Deleted:
 		workflow_undo_push(app, wf)
 
@@ -567,7 +567,7 @@ workflow_graph_event :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, e: ui.Graph_
 		}
 	case ui.Graph_Opened:
 		collections.clear(&m.selection)
-		collections.append(&m.selection, v.node)
+		_ = collections.append(&m.selection, v.node)
 	case ui.Graph_Dropped_Link:
 		workflow_add_open(app, v.at, v.from)
 	}
@@ -629,7 +629,7 @@ workflow_add_chosen :: proc(app: ^App, kind: int) {
 		return
 	}
 	collections.clear(&m.selection)
-	collections.append(&m.selection, id)
+	_ = collections.append(&m.selection, id)
 	workflows_changed(app, now = true)
 }
 
@@ -681,7 +681,7 @@ workflow_dialogs :: proc(app: ^App, _: f32) {
 				workflow_undo_push(app, wf)
 				if copied := flowgraph.node_copy(g, &CATALOG, id, { 30, 30 }); copied != 0 {
 					collections.clear(&m.selection)
-					collections.append(&m.selection, copied)
+					_ = collections.append(&m.selection, copied)
 					workflows_changed(app, now = true)
 				} else {
 					undo.drop_last(&m.history, flowgraph.graph_destroy)

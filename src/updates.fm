@@ -95,7 +95,7 @@ updates_launch :: proc(app: ^App) {
 
 // "Check for updates": its answer is said whatever it is.
 update_check_asked :: proc(app: ^App) {
-	if app.updates.updater != nil { update.check_now(app.updates.updater) }
+	if app.updates.updater != nil { _ = prefs_page.update_check(app.updates.updater) }
 }
 
 // What the settings' page is given for the Updates page: the Updater, and Restart now.

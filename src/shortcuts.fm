@@ -107,7 +107,7 @@ app_shortcuts_bind :: proc(app: ^App) {
 
 	for a in Shortcut_Action {
 		hk, _ := platform.hotkey_parse(app.settings.shortcuts[a]) // ("": none asked)
-		collections.append(&list, shortcuts.Shortcut {id = SHORTCUT_IDS[a], description = i18n.tr(SHORTCUT_TEXT[a]), trigger = hk})
+		_ = collections.append(&list, shortcuts.Shortcut {id = SHORTCUT_IDS[a], description = i18n.tr(SHORTCUT_TEXT[a]), trigger = hk})
 	}
 
 	for &k, a in app.shortcuts_bound {
@@ -119,8 +119,8 @@ app_shortcuts_bind :: proc(app: ^App) {
 
 	for f in flows {
 		hk, _ := platform.hotkey_parse(f.keys)
-		collections.append(&list, shortcuts.Shortcut {id = workflow_shortcut_id(f.workflow), description = fmt.temp(i18n.tr("Run the workflow \"{}\""), f.name), trigger = hk})
-		collections.append(&app.shortcuts_workflows, Bound_Workflow {f.workflow, (strings.clone(f.keys, context.allocator) or_else ""), (strings.clone(f.name, context.allocator) or_else "")})
+		_ = collections.append(&list, shortcuts.Shortcut {id = workflow_shortcut_id(f.workflow), description = fmt.temp(i18n.tr("Run the workflow \"{}\""), f.name), trigger = hk})
+		_ = collections.append(&app.shortcuts_workflows, Bound_Workflow {f.workflow, (strings.clone(f.keys, context.allocator) or_else ""), (strings.clone(f.name, context.allocator) or_else "")})
 	}
 
 	app.shortcuts_workflows_version = app.workflows.version
@@ -190,24 +190,20 @@ app_shortcuts_follow_workflows :: proc(app: ^App) {
 // French), for a text that is read: the system's when it bound them (they may differ from the ones asked), else the ones
 // asked in the settings, else "". Temp allocator.
 shortcut_keys :: proc(app: ^App, a: Shortcut_Action) -> string {
-	return shortcut_keys_of(app, SHORTCUT_IDS[a], app.settings.shortcuts[a])
+	return shortcut_keys_shown(shortcuts.status(app.shortcuts, SHORTCUT_IDS[a]), app.settings.shortcuts[a])
 }
 
 // The keys of the workflow `id`'s own shortcut now, as shortcut_keys says them ("": none).
 workflow_shortcut_keys :: proc(app: ^App, id: u64) -> string {
 	o := capture_options(workflows_find(&app.workflows, id))
-	return shortcut_keys_of(app, workflow_shortcut_id(id), o.shortcut)
+	return shortcut_keys_shown(shortcuts.status(app.shortcuts, workflow_shortcut_id(id)), o.shortcut)
 }
 
-@(private = "file")
-shortcut_keys_of :: proc(app: ^App, id, asked: string) -> string {
-	if app.shortcuts != nil {
-		st := shortcuts.status(app.shortcuts, id)
-		if st.state == .Bound && st.trigger != "" {
-			// (the portal words them its own way, "CTRL+SHIFT+a": the same words as the settings' everywhere)
-			if hk, ok := platform.hotkey_parse(st.trigger); ok { return platform.key_text(hk) }
-			return platform.key_text(st.trigger)
-		}
+shortcut_keys_shown :: proc(st: shortcuts.Status, asked: string) -> string {
+	if st.state == .Bound && st.trigger != "" {
+		// (the portal words them its own way, "CTRL+SHIFT+a": the same words as the settings' everywhere)
+		if hk, ok := platform.hotkey_parse(st.trigger); ok { return platform.key_text(hk) }
+		return platform.key_text(st.trigger)
 	}
 	if hk, ok := platform.hotkey_parse(asked); ok { return platform.key_text(hk) }
 	return ""

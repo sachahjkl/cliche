@@ -105,7 +105,7 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 	blur_style := ed.model.styles[.Blur]
 	blur_px    := edit_blur_px(&ed.model.doc, blur_style)
 	edit_add(&ed.model, {kind = .Blur, a = {8, 8}, b = {40, 36}, style = blur_style})
-	collections.append(&ed.blurs, Edit_Blur {
+	_ = collections.append(&ed.blurs, Edit_Blur {
 			radius = blur_px,
 			cell   = max(blur_px / EDIT_BLUR_DOWN, 1),
 			size   = {24, 16},

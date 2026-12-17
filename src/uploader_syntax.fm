@@ -79,7 +79,7 @@ expand_from :: proc(e: ^Expander, text: string, in_call: bool, start: int) -> (o
 			case c == '{':
 				parsed: string
 				parsed, i = expand_from(e, text, true, i + 1)
-				strings.builder_write_string(&b, parsed)
+				_, _ = strings.builder_write_string(&b, parsed)
 				continue
 			case c == '}' || c == '|':
 				return finish(e, &b, in_call, nil), i
@@ -92,7 +92,7 @@ expand_from :: proc(e: ^Expander, text: string, in_call: bool, start: int) -> (o
 				for {
 					p: string
 					p, i = expand_from(e, text, false, i + 1)
-					collections.append(&params, p)
+					_ = collections.append(&params, p)
 					if i >= len(text) || text[i] != '|' do break
 				}
 
@@ -100,7 +100,7 @@ expand_from :: proc(e: ^Expander, text: string, in_call: bool, start: int) -> (o
 			}
 		}
 		escape = false
-		strings.builder_write_byte(&b, c)
+		_ = strings.builder_write_byte(&b, c)
 	}
 
 	return finish(e, &b, in_call, nil), i
@@ -179,11 +179,11 @@ url_encode :: proc(s: string, allocator: Allocator = context.temp_allocator) -> 
 
 	for c in transmute([]u8) s {
 		switch c {
-		case 'a'..='z', 'A'..='Z', '0'..='9', '-', '_', '.', '~': strings.builder_write_byte(&b, c)
+		case 'a'..='z', 'A'..='Z', '0'..='9', '-', '_', '.', '~': _ = strings.builder_write_byte(&b, c)
 		case:
-			strings.builder_write_byte(&b, '%')
-			strings.builder_write_byte(&b, hex[c >> 4])
-			strings.builder_write_byte(&b, hex[c & 15])
+			_ = strings.builder_write_byte(&b, '%')
+			_ = strings.builder_write_byte(&b, hex[c >> 4])
+			_ = strings.builder_write_byte(&b, hex[c & 15])
 		}
 	}
 
@@ -318,24 +318,24 @@ xml_decode_entities :: proc(s: string) -> string {
 
 	for i < len(s) {
 		if s[i] != '&' {
-			strings.builder_write_byte(&b, s[i])
+			_ = strings.builder_write_byte(&b, s[i])
 			i += 1
 			continue
 		}
 		semi := strings.index_byte(s[i + 1:], ';')
 		if semi < 0 {
-			strings.builder_write_byte(&b, '&')
+			_ = strings.builder_write_byte(&b, '&')
 			i += 1
 			continue
 		}
 		ent     := s[i + 1:i + 1 + semi]
 		decoded := true
 		switch ent {
-		case "amp": strings.builder_write_byte(&b, '&')
-		case "lt": strings.builder_write_byte(&b, '<')
-		case "gt": strings.builder_write_byte(&b, '>')
-		case "quot": strings.builder_write_byte(&b, '"')
-		case "apos": strings.builder_write_byte(&b, '\'')
+		case "amp": _ = strings.builder_write_byte(&b, '&')
+		case "lt": _ = strings.builder_write_byte(&b, '<')
+		case "gt": _ = strings.builder_write_byte(&b, '>')
+		case "quot": _ = strings.builder_write_byte(&b, '"')
+		case "apos": _ = strings.builder_write_byte(&b, '\'')
 		case:
 			if len(ent) >= 2 && ent[0] == '#' {
 				code: u64
@@ -346,7 +346,7 @@ xml_decode_entities :: proc(s: string) -> string {
 					code, ok = strconv.parse_u64(ent[1:], 10)
 				}
 				if ok && code <= u64(utf8.MAXIMUM_RUNE) && utf8.is_valid_rune(u32(code)) {
-					strings.builder_write_rune(&b, rune(code))
+					_, _ = strings.builder_write_rune(&b, rune(code))
 				} else {
 					decoded = false
 				}
@@ -357,7 +357,7 @@ xml_decode_entities :: proc(s: string) -> string {
 		if decoded {
 			i += semi + 2
 		} else {
-			strings.builder_write_byte(&b, '&')
+			_ = strings.builder_write_byte(&b, '&')
 			i += 1
 		}
 	}
@@ -415,7 +415,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 	if name == "" do return -1, false
 
 	id = p.doc.elements.count
-	collections.append(&p.doc.elements, Xml_Element {
+	_ = collections.append(&p.doc.elements, Xml_Element {
 			ident    = name,
 			attribs  = collections.array_make(Xml_Attr, 0, context.temp_allocator),
 			children = collections.array_make(Xml_Child, 0, context.temp_allocator),
@@ -452,7 +452,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 		if p.pos >= len(p.src) do return -1, false
 		attr_val := xml_decode_entities(p.src[val_start:p.pos])
 		p.pos    += 1
-		collections.append(&p.doc.elements.data[id].attribs, Xml_Attr {key = attr_key, val = attr_val})
+		_ = collections.append(&p.doc.elements.data[id].attribs, Xml_Attr {key = attr_key, val = attr_val})
 	}
 
 	if self_closing do return id, true
@@ -465,7 +465,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 			for p.pos < len(p.src) && p.src[p.pos] != '<' { p.pos += 1 }
 
 			text := xml_decode_entities(p.src[text_start:p.pos])
-			collections.append(&p.doc.elements.data[id].children, Xml_Child(text))
+			_ = collections.append(&p.doc.elements.data[id].children, Xml_Child(text))
 			continue
 		}
 		rest := p.src[p.pos:]
@@ -485,7 +485,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 			end := strings.index_string(rest[9:], "]]>")
 			if end < 0 do return -1, false
 			cdata := rest[9:9 + end]
-			collections.append(&p.doc.elements.data[id].children, Xml_Child(cdata))
+			_ = collections.append(&p.doc.elements.data[id].children, Xml_Child(cdata))
 			p.pos += 9 + end + 3
 		case strings.has_prefix(rest, "<?"):
 			end := strings.index_string(rest[2:], "?>")
@@ -494,7 +494,7 @@ xml_parse_element :: proc(p: ^Xml_Parser) -> (id: int, ok: bool) {
 		case:
 			child_id, child_ok := xml_parse_element(p)
 			if !child_ok do return -1, false
-			collections.append(&p.doc.elements.data[id].children, Xml_Child(child_id))
+			_ = collections.append(&p.doc.elements.data[id].children, Xml_Child(child_id))
 		}
 	}
 
@@ -521,7 +521,7 @@ xml_select :: proc(text, xpath: string) -> (out: string, problem: string) {
 	doc, ok := xml_parse_doc(text)
 	if !ok { return "", i18n.tr("the host's answer is not XML") }
 	nodes := collections.array_make(int, 0, context.temp_allocator)
-	collections.append(&nodes, XML_DOCUMENT)
+	_ = collections.append(&nodes, XML_DOCUMENT)
 	rest := xpath
 
 	for len(rest) > 0 {
@@ -563,7 +563,7 @@ xml_select :: proc(text, xpath: string) -> (out: string, problem: string) {
 			for child in xml_children(&doc, parent) {
 				if name != "*" && doc.elements.data[child].ident != name do continue
 				seen += 1
-				if position == 0 || seen == position { collections.append(&next, child) }
+				if position == 0 || seen == position { _ = collections.append(&next, child) }
 			}
 		}
 
@@ -578,12 +578,12 @@ xml_select :: proc(text, xpath: string) -> (out: string, problem: string) {
 xml_children :: proc(doc: ^Xml_Doc, el: int) -> []int {
 	out := collections.array_make(int, 0, context.temp_allocator)
 	if el == XML_DOCUMENT {
-		if doc.elements.count > 0 { collections.append(&out, 0) }
+		if doc.elements.count > 0 { _ = collections.append(&out, 0) }
 		return collections.to_slice(&out)
 	}
 
 	for v in collections.to_slice(&doc.elements.data[el].children) {
-		if child, is_child := v.(int); is_child { collections.append(&out, child) }
+		if child, is_child := v.(int); is_child { _ = collections.append(&out, child) }
 	}
 
 	return collections.to_slice(&out)
@@ -601,7 +601,7 @@ xml_descendants :: proc(doc: ^Xml_Doc, nodes: []int) -> collections.Array(int) {
 
 @(private = "file")
 xml_walk :: proc(doc: ^Xml_Doc, el: int, into: ^collections.Array(int)) {
-	collections.append(into, el)
+	_ = collections.append(into, el)
 
 	for child in xml_children(doc, el) { xml_walk(doc, child, into) }
 }
@@ -617,7 +617,7 @@ xml_text :: proc(doc: ^Xml_Doc, el: int, deep: bool) -> string {
 xml_write_text :: proc(doc: ^Xml_Doc, el: int, deep: bool, into: ^strings.Builder) {
 	for v in collections.to_slice(&doc.elements.data[el].children) {
 		switch x in v {
-		case string: strings.builder_write_string(into, x)
+		case string: _, _ = strings.builder_write_string(into, x)
 		case int: if deep { xml_write_text(doc, x, deep, into) }
 		}
 	}
@@ -759,14 +759,14 @@ re_match_class :: proc(c: ^Re_Class, r: u32) -> bool {
 @(private = "file")
 re_add_node :: proc(p: ^Re_Parser, node: Re_Ast) -> int {
 	id := p.nodes.count
-	collections.append(&p.nodes, node)
+	_ = collections.append(&p.nodes, node)
 	return id
 }
 
 @(private = "file")
 re_add_class :: proc(p: ^Re_Parser, c: Re_Class) -> int {
 	id := p.classes.count
-	collections.append(&p.classes, c)
+	_ = collections.append(&p.classes, c)
 	return id
 }
 
@@ -852,9 +852,9 @@ re_parse_class :: proc(p: ^Re_Parser) -> int {
 				hi = r
 			}
 			if hi < lo { p.err = true; return -1 }
-			collections.append(&c.ranges, Re_Range {.lo, .hi})
+			_ = collections.append(&c.ranges, Re_Range {.lo, .hi})
 		} else {
-			collections.append(&c.ranges, Re_Range {.lo, hi = lo})
+			_ = collections.append(&c.ranges, Re_Range {.lo, hi = lo})
 		}
 	}
 
@@ -868,13 +868,13 @@ re_parse_expr :: proc(p: ^Re_Parser) -> int {
 	if p.err do return -1
 	if p.pos >= len(p.src) || p.src[p.pos] != '|' do return first
 	alts := collections.array_make(int, 0, context.temp_allocator)
-	collections.append(&alts, first)
+	_ = collections.append(&alts, first)
 
 	for p.pos < len(p.src) && p.src[p.pos] == '|' {
 		p.pos += 1
 		next  := re_parse_branch(p)
 		if p.err do return -1
-		collections.append(&alts, next)
+		_ = collections.append(&alts, next)
 	}
 
 	return re_add_node(p, Re_Ast {kind = .Alt, items = alts})
@@ -889,7 +889,7 @@ re_parse_branch :: proc(p: ^Re_Parser) -> int {
 		if ch == '|' || ch == ')' do break
 		piece := re_parse_piece(p)
 		if p.err do return -1
-		collections.append(&items, piece)
+		_ = collections.append(&items, piece)
 	}
 
 	if items.count == 0 { return re_add_node(p, Re_Ast { kind = .Empty }) }
@@ -1009,7 +1009,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 				if end <= 0 { p.err = true; return -1 }
 				p.group_count += 1
 				group_id       = p.group_count
-				collections.set(&p.names, p.src[name_start:name_start + end], group_id)
+				_ = collections.set(&p.names, p.src[name_start:name_start + end], group_id)
 				p.pos += end + 1
 			case strings.has_prefix(rest, "?<") && !strings.has_prefix(rest, "?<=") && !strings.has_prefix(rest, "?<!"):
 				p.pos      += 2
@@ -1018,7 +1018,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 				if end <= 0 { p.err = true; return -1 }
 				p.group_count += 1
 				group_id       = p.group_count
-				collections.set(&p.names, p.src[name_start:name_start + end], group_id)
+				_ = collections.set(&p.names, p.src[name_start:name_start + end], group_id)
 				p.pos += end + 1
 			case strings.has_prefix(rest, "?'"):
 				p.pos      += 2
@@ -1027,7 +1027,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 				if end <= 0 { p.err = true; return -1 }
 				p.group_count += 1
 				group_id       = p.group_count
-				collections.set(&p.names, p.src[name_start:name_start + end], group_id)
+				_ = collections.set(&p.names, p.src[name_start:name_start + end], group_id)
 				p.pos += end + 1
 			case:
 				// Reject lookahead (?= (?!, lookbehind (?<= (?<!, and any unsupported (?...) extension.
@@ -1067,7 +1067,7 @@ re_parse_atom :: proc(p: ^Re_Parser) -> int {
 @(private = "file")
 re_emit :: proc(prog: ^Re_Program, inst: Re_Inst) -> int {
 	pc := prog.code.count
-	collections.append(&prog.code, inst)
+	_ = collections.append(&prog.code, inst)
 	return pc
 }
 
@@ -1105,7 +1105,7 @@ re_emit_ast :: proc(prog: ^Re_Program, nodes: []Re_Ast, id: int) {
 			prog.code.data[split_pc].a = prog.code.count
 			re_emit_ast(prog, nodes, items[i])
 			jmp_pc := re_emit(prog, Re_Inst {op = .Jmp})
-			collections.append(&jmps, jmp_pc)
+			_ = collections.append(&jmps, jmp_pc)
 			prog.code.data[split_pc].b = prog.code.count
 		}
 
@@ -1231,7 +1231,7 @@ re_add_thread :: proc(prog: ^Re_Program, list: ^collections.Array(Re_Thread), pc
 		want := inst.a == 0
 		if re_is_word_boundary(text, sp) == want { re_add_thread(prog, list, pc + 1, saved, sp, text, visited, gen) }
 	case .Char, .Dot, .Any_Rune, .Class, .Match:
-		collections.append(list, Re_Thread {.pc, .saved})
+		_ = collections.append(list, Re_Thread {.pc, .saved})
 	}
 }
 

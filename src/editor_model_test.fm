@@ -461,9 +461,9 @@ editor_scale_handle_scales :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.doc.shapes.data[1].a, Edit_Vec {500, 500})
 
 	pen := Edit_Shape {kind = .Pen, a = {0, 0}, b = {100, 50}, style = EDIT_STYLE_DEFAULT}
-	collections.append(&pen.points, Edit_Vec {0, 0})
-	collections.append(&pen.points, Edit_Vec {50, 0})
-	collections.append(&pen.points, Edit_Vec {100, 50})
+	_ = collections.append(&pen.points, Edit_Vec {0, 0})
+	_ = collections.append(&pen.points, Edit_Vec {50, 0})
+	_ = collections.append(&pen.points, Edit_Vec {100, 50})
 	edit_add(&m, pen)
 	at, _ = edit_handles(&m.doc, &m.doc.shapes.data[2])
 	testing.expect_value(t, at[.Scale], Edit_Vec {100, 50})

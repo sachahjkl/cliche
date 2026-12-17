@@ -20,6 +20,9 @@ documentation (`README.md` at the root) and not the map of the code (`docs/archi
 ## Subtleties
 
 - Nothing slow runs on the interface thread: not a `stat`, not a small read.
+- Run file fixtures on a worker. An offscreen frame marks its thread as an interface thread until the thread ends.
+- Settings footers read the shortcut service's prepared status and can copy command text during the frame.
+  The main window dispatches requests that can block after the frame.
 - What another program can use goes to the toolkit (`ext/trame`), generic. cliche keeps its own words and layout.
 - A new port of a node goes after the old ones. The links of a saved workflow name ports by their index.
 

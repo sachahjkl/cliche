@@ -28,24 +28,27 @@ history_cancels_the_oldest_remaining_save :: proc(t: ^testing.T) {
 
 @(test)
 cancel_an_encode_after_the_editor_closes :: proc(t: ^testing.T) {
-	dir  := testkit.temp_folder(t)
-	path := strings.concatenate([]string {dir, "/old.png"}, context.temp_allocator) or_else ""
-	testing.expect(t, os.write_entire_file(path, transmute([]u8) string("old")) == .None)
-	s: Saves
-	defer saves_destroy(&s)
-	ctrl    := save_begin(&s)
-	attempt := ctrl.attempt
-	job := Job_Save_As {control = ctrl, editor = 12, format = .Png_Fast,
-		path = strings.clone(path) or_else "",
-		shot = {rgba = memory.make_slice(u8, 16, context.allocator) or_else nil, size = {2, 2}, scale = 1}}
-	testing.expect(t, save_cancel(&s, attempt))
-	testing.expect(t, !save_commit(ctrl))
-	testing.expect_value(t, tasks.operation_find(&s.ops, attempt.id).phase, tasks.Operation_Phase.Cancelling)
-	result := save_as_shot(&job)
-	testing.expect(t, !save_end(&s, attempt, result))
-	testing.expect_value(t, tasks.operation_find(&s.ops, attempt.id).phase, tasks.Operation_Phase.Cancelled)
-	bytes, _ := os.read_entire_file(path, context.temp_allocator)
-	testing.expect_value(t, string(bytes), "old")
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+		t := (^testing.T)(data)
+		dir  := testkit.temp_folder(t)
+		path := strings.concatenate([]string {dir, "/old.png"}, context.temp_allocator) or_else ""
+		testing.expect(t, os.write_entire_file(path, transmute([]u8) string("old")) == .None)
+		s: Saves
+		defer saves_destroy(&s)
+		ctrl    := save_begin(&s)
+		attempt := ctrl.attempt
+		job := Job_Save_As {control = ctrl, editor = 12, format = .Png_Fast,
+			path = strings.clone(path) or_else "",
+			shot = {rgba = memory.make_slice(u8, 16, context.allocator) or_else nil, size = {2, 2}, scale = 1}}
+		testing.expect(t, save_cancel(&s, attempt))
+		testing.expect(t, !save_commit(ctrl))
+		testing.expect_value(t, tasks.operation_find(&s.ops, attempt.id).phase, tasks.Operation_Phase.Cancelling)
+		result := save_as_shot(&job)
+		testing.expect(t, !save_end(&s, attempt, result))
+		testing.expect_value(t, tasks.operation_find(&s.ops, attempt.id).phase, tasks.Operation_Phase.Cancelled)
+		bytes, _ := os.read_entire_file(path, context.temp_allocator)
+		testing.expect_value(t, string(bytes), "old")
+	}, t)
 }
 
 @(test)

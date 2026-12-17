@@ -57,13 +57,13 @@ main :: proc() {
 	p := project()
 	// Keep the licences with the same toolkit and runtime that built the executable.
 	files := collections.array_make([2]string, 6, context.temp_allocator)
-	collections.append_slice(&files, [][2]string {
+	_ = collections.append_slice(&files, [][2]string {
 			{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
 			{fmt.temp("{}/src/lucide/LICENSE.txt", toolbox.toolkit_dir(p)), "LUCIDE-LICENSE.txt"},
 			{toolbox.NOTICES_FILE, toolbox.NOTICES_FILE},
 		})
 	#if target.OS == .Windows {
-		collections.append(&files, [2]string {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
+		_ = collections.append(&files, [2]string {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
 	}
 	// (update: the release has the program alone and its manifest, signed by $UPDATE_SIGNING_KEY: what installed copies
 	// update themselves from)
@@ -71,7 +71,7 @@ main :: proc() {
 	l    := toolbox.licence_commands(LICENCE_TOOL)
 	b    := toolbox.build_commands(build_options())
 	cmds := collections.array_make(toolbox.Command, 16, context.temp_allocator)
-	collections.append_slice(&cmds, []toolbox.Command {
+	_ = collections.append_slice(&cmds, []toolbox.Command {
 			b[0],
 			toolbox.Command {name = "prepare", usage = ": builds the native library and Windows runtime assets (for CI caching)", run = run_prepare},
 			b[1], b[2],
