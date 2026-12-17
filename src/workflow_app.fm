@@ -162,7 +162,7 @@ workflow_run_start_value :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, v: flowg
 	start.id, start.workflow = app.run_next_id, wf.id
 	run := (memory.new(Run, context.allocator) or_else nil)
 	run_start_value(run, wf.graph, v, start)
-	collections.append(&app.runs, run)
+	_ = collections.append(&app.runs, run)
 	workflow_view_run_started(app, run)
 	// (the Capture node's thumbnail: its picture made smaller on the worker, as every other node's)
 	if workflow_view_wants(app, run) {
@@ -627,7 +627,7 @@ workflow_from_files :: proc(app: ^App) {
 		sync.mutex_lock(&box.lock)
 		box.choosing = false
 		if !box.closed {
-			if r.status == .Chosen { for p in r.paths { collections.append(&box.chosen, (strings.clone(p, context.allocator) or_else "")) } }
+			if r.status == .Chosen { for p in r.paths { _ = collections.append(&box.chosen, (strings.clone(p, context.allocator) or_else "")) } }
 			app_wake(box.app)
 		}
 		sync.mutex_unlock(&box.lock)

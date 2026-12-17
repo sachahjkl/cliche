@@ -474,17 +474,17 @@ run_input_work :: proc(j: ^Job_Run_Input) -> (out: Result_Run_Input) {
 			break
 		}
 		memory.free(img.png, context.allocator)
-		collections.append(&values, run_value(PORT_IMAGE, {shot = {rgba = img.rgba, size = img.size, source = .Region, scale = 1}, origin = .Capture}))
+		_ = collections.append(&values, run_value(PORT_IMAGE, {shot = {rgba = img.rgba, size = img.size, source = .Region, scale = 1}, origin = .Capture}))
 	case len(j.paths) > 0:
 		for p in j.paths {
 			kind, size := fsx.stat_follow(p)
 			if kind == .Absent || kind == .Directory do continue // (a folder is no file to upload)
-			collections.append(&values, run_value(PORT_FILE, {text = (strings.clone(p, context.allocator) or_else ""), bytes = size, origin = .Capture}))
+			_ = collections.append(&values, run_value(PORT_FILE, {text = (strings.clone(p, context.allocator) or_else ""), bytes = size, origin = .Capture}))
 		}
 
 		if values.count == 0 { out.problem = (strings.clone(i18n.tr("no file can be read"), context.allocator) or_else "") }
 	case j.text != "":
-		collections.append(&values, run_value(PORT_TEXT, {text = (strings.clone(j.text, context.allocator) or_else ""), origin = .Capture}))
+		_ = collections.append(&values, run_value(PORT_TEXT, {text = (strings.clone(j.text, context.allocator) or_else ""), origin = .Capture}))
 	case:
 		out.problem = (strings.clone(i18n.tr("the clipboard holds nothing to use"), context.allocator) or_else "")
 	}
@@ -543,7 +543,7 @@ combine_work :: proc(j: ^Job_Combine) -> (out: Result_Combined) {
 		data := fsx.read_all(p, context.allocator) or_continue
 		rgba, size, ok := picture_decode(data)
 		memory.free(data, context.allocator)
-		if ok { collections.append(&images, pic.Image { pixels = rgba, width = size.x, height = size.y }) }
+		if ok { _ = collections.append(&images, pic.Image { pixels = rgba, width = size.x, height = size.y }) }
 	}
 
 	if images.count < 2 {

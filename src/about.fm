@@ -49,14 +49,14 @@ about_diagnostics :: proc(app: ^App, allocator: Allocator = context.temp_allocat
 	info := render.adapter_info(&app.shared.r)
 	if info.name != "" {
 		if info.api != "" {
-			fmt.write(&b, "Renderer: {} ({})", info.name, info.api)
+			_, _ = fmt.write(&b, "Renderer: {} ({})", info.name, info.api)
 		} else {
-			fmt.write(&b, "Renderer: {}", info.name)
+			_, _ = fmt.write(&b, "Renderer: {}", info.name)
 		}
 	}
 	if app.backend != .None {
 		if strings.builder_len(&b) > 0 { _ = strings.builder_write_byte(&b, '\n') }
-		fmt.write(&b, "Capture: {}", capture_backend_name(app.backend))
+		_, _ = fmt.write(&b, "Capture: {}", capture_backend_name(app.backend))
 	}
 	return strings.to_string(&b)
 }

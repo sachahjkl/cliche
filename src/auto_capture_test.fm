@@ -22,8 +22,8 @@ posted_add :: proc(user: rawptr, verb: Verb, generation: u64) {
 	p := (^Posted)(user)
 	if !auto_capture_current(p.owner, generation) do return
 	sync.mutex_lock(&p.mutex)
-	collections.append(&p.verbs, verb)
-	collections.append(&p.gens, generation)
+	_ = collections.append(&p.verbs, verb)
+	_ = collections.append(&p.gens, generation)
 	sync.cond_broadcast(&p.cond)
 	sync.mutex_unlock(&p.mutex)
 }

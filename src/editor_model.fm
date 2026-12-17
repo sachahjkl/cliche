@@ -440,7 +440,7 @@ shape_clone :: proc(s: Edit_Shape) -> Edit_Shape {
 	out.points = {}
 	if s.points.count > 0 {
 		s_pts := s.points
-		collections.append_slice(&out.points, collections.to_slice(&s_pts))
+		_ = collections.append_slice(&out.points, collections.to_slice(&s_pts))
 	}
 	out.text = (strings.clone(s.text, context.allocator) or_else "")
 	return out
@@ -946,7 +946,7 @@ edit_picture_change :: proc(m: ^Edit_Model, op: Edit_Op) -> bool {
 		doc.crop, doc.has_crop = r, size.x >= 1 && size.y >= 1
 		if !doc.has_crop { doc.crop = {} }
 	}
-	collections.append(&doc.ops, o)
+	_ = collections.append(&doc.ops, o)
 	change_end(doc)
 	return true
 }
@@ -1007,10 +1007,10 @@ snapshot_free :: proc(s: ^Edit_Snapshot) {
 snapshot_restore :: proc(doc: ^Edit_Doc, s: Edit_Snapshot) {
 	shapes_free(collections.to_slice(&doc.shapes))
 	collections.clear(&doc.shapes)
-	collections.append_slice(&doc.shapes, s.shapes)
+	_ = collections.append_slice(&doc.shapes, s.shapes)
 	memory.free(s.shapes, context.allocator)
 	collections.clear(&doc.ops)
-	collections.append_slice(&doc.ops, s.ops)
+	_ = collections.append_slice(&doc.ops, s.ops)
 	memory.free(s.ops, context.allocator)
 	doc.crop, doc.has_crop = s.crop, s.has_crop
 	doc.size, doc.scale    = s.size, s.scale
@@ -1080,7 +1080,7 @@ edit_selected_shape :: proc(m: ^Edit_Model) -> ^Edit_Shape {
 // Adds a shape (taken: its points and text are the document's now) on top, alone selected; one undo step.
 edit_add :: proc(m: ^Edit_Model, s: Edit_Shape) -> int {
 	change_begin(&m.doc)
-	collections.append(&m.doc.shapes, s)
+	_ = collections.append(&m.doc.shapes, s)
 	i := m.doc.shapes.count - 1
 	text_measure(&m.doc, &m.doc.shapes.data[i])
 	eraser_sample(&m.doc, &m.doc.shapes.data[i])
@@ -1193,7 +1193,7 @@ edit_duplicate :: proc(m: ^Edit_Model) -> bool {
 		if c.kind == .Step { c.number = edit_step_next(doc) }
 		doc.shapes.data[i].picked = false
 		if i == doc.selected { shown = doc.shapes.count }
-		collections.append(&doc.shapes, c)
+		_ = collections.append(&doc.shapes, c)
 	}
 
 	doc.selected = shown
@@ -1716,10 +1716,10 @@ idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 	change_begin(doc)
 	sh := Edit_Shape {.kind, a = p, b = p, c = p, style = m.styles[m.tool]}
 	#partial switch kind {
-	case .Pen: collections.append(&sh.points, p)
+	case .Pen: _ = collections.append(&sh.points, p)
 	case .Step: sh.number = edit_step_next(doc)
 	}
-	collections.append(&doc.shapes, sh)
+	_ = collections.append(&doc.shapes, sh)
 	i := doc.shapes.count - 1
 	select_only(doc, i)
 	if kind == .Text {
@@ -1745,7 +1745,7 @@ drawing_follow :: proc(m: ^Edit_Model, s: Edit_Drawing, p: Edit_Vec, shift: bool
 	case .Pen:
 		// (a point only where the pointer went far enough: a held mouse adds none)
 		last := sh.points.data[sh.points.count - 1]
-		if length(p - last) * m.view.zoom >= 1 { collections.append(&sh.points, p) }
+		if length(p - last) * m.view.zoom >= 1 { _ = collections.append(&sh.points, p) }
 		sh.b = p
 	case .Step:
 		sh.a, sh.b = p, p

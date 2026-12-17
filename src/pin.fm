@@ -200,7 +200,7 @@ pin_open :: proc(app: ^App, shot: Shot) {
 	p.gesture = Pin_Still {}
 	// (no pointer anywhere until the first build places the picture: the screen stays usable from the start)
 	if p.on_top { platform.set_input_region(p.host.win, nil) }
-	collections.append(&app.pins, p)
+	_ = collections.append(&app.pins, p)
 	app_wake_add(app, p.host.win)
 	host.host_show(&p.host)
 	p.visible     = true
@@ -231,7 +231,7 @@ pin_picture :: proc(app: ^App, path: string) {
 		pin_load_free(work)
 		return
 	}
-	collections.append(&app.pin_loads, work)
+	_ = collections.append(&app.pin_loads, work)
 }
 
 @(private = "file")
@@ -273,7 +273,7 @@ pins_frame :: proc(app: ^App) {
 
 // The pins shown: the loop waits on them too (app_wait).
 pins_shown :: proc(app: ^App, shown: ^collections.Array(^host.Host)) {
-	for p in collections.to_slice(&app.pins) { if p.visible && !p.closed { collections.append(shown, &p.host) } }
+	for p in collections.to_slice(&app.pins) { if p.visible && !p.closed { _ = collections.append(shown, &p.host) } }
 }
 
 // Every pin closed, every file being read given up: cliche ends. The textures go while the renderer is there.
@@ -363,7 +363,7 @@ pin_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			pin_zoom(p, e.pos, e.delta.y)
 			continue
 		}
-		collections.append(&out, e)
+		_ = collections.append(&out, e)
 	}
 
 	return collections.to_slice(&out)

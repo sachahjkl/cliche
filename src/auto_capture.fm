@@ -145,7 +145,7 @@ app_auto_tick :: proc(user: rawptr, verb: Verb, generation: u64) {
 	app := (^App)(user)
 	if !auto_capture_current(&app.auto_capture, generation) do return
 	sync.mutex_lock(&app.inbox_lock)
-	collections.append(&app.inbox, Inbox_Item {.verb, auto_generation = generation})
+	_ = collections.append(&app.inbox, Inbox_Item {.verb, auto_generation = generation})
 	sync.mutex_unlock(&app.inbox_lock)
 	app_wake(app)
 }

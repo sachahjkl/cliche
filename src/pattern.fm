@@ -22,17 +22,17 @@ name_expand :: proc(pattern: string, t: Stamp, source: Source, allocator: Alloca
 		if c != '%' || i + 1 == len(pattern) { name_write_byte(&b, c); continue }
 		i += 1
 		switch pattern[i] {
-		case 'Y': fmt.write(&b, "{:04}", t.year)
-		case 'm': fmt.write(&b, "{:02}", t.month)
-		case 'd': fmt.write(&b, "{:02}", t.day)
-		case 'H': fmt.write(&b, "{:02}", t.hour)
-		case 'M': fmt.write(&b, "{:02}", t.minute)
-		case 'S': fmt.write(&b, "{:02}", t.second)
-		case 'f': fmt.write(&b, "{:03}", t.milli)
-		case 's': strings.builder_write_string(&b, SOURCE_NAMES[source])
-		case '%': strings.builder_write_byte(&b, '%')
+		case 'Y': _, _ = fmt.write(&b, "{:04}", t.year)
+		case 'm': _, _ = fmt.write(&b, "{:02}", t.month)
+		case 'd': _, _ = fmt.write(&b, "{:02}", t.day)
+		case 'H': _, _ = fmt.write(&b, "{:02}", t.hour)
+		case 'M': _, _ = fmt.write(&b, "{:02}", t.minute)
+		case 'S': _, _ = fmt.write(&b, "{:02}", t.second)
+		case 'f': _, _ = fmt.write(&b, "{:03}", t.milli)
+		case 's': _, _ = strings.builder_write_string(&b, SOURCE_NAMES[source])
+		case '%': _ = strings.builder_write_byte(&b, '%')
 		case:
-			strings.builder_write_byte(&b, '%')
+			_ = strings.builder_write_byte(&b, '%')
 			name_write_byte(&b, pattern[i])
 		}
 	}
@@ -47,8 +47,8 @@ name_expand :: proc(pattern: string, t: Stamp, source: Source, allocator: Alloca
 @(private = "file")
 name_write_byte :: proc(b: ^strings.Builder, c: u8) {
 	switch c {
-	case '/', '\\', ':', '*', '?', '"', '<', '>', '|', 0..<32, 127: strings.builder_write_byte(b, '-')
-	case: strings.builder_write_byte(b, c)
+	case '/', '\\', ':', '*', '?', '"', '<', '>', '|', 0..<32, 127: _ = strings.builder_write_byte(b, '-')
+	case: _ = strings.builder_write_byte(b, c)
 	}
 }
 

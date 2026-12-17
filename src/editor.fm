@@ -284,6 +284,8 @@ Editor :: struct {
 	close_due: bool, // closed in a frame: acted on after it (editor_after_frame)
 	close_after_export: bool, // a close asked while a Copy/Save/Upload reads back: runs once the shot goes to the worker
 	done_due: bool, // Done with nothing changed, in a frame: acted on after it (what follows may open a window)
+	action_due: Maybe(Editor_Action), // commands that submit work or open dialogs after the frame
+	size_unchanged_due: bool, // notify after the frame when a resize leaves the picture unchanged
 
 	model:       Edit_Model,
 	has_picture: bool,
@@ -477,7 +479,7 @@ editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
 	ed.font_bold = font.styled_face(&app.shared.fonts, app.shared.font, true, false)
 	// (a picture file dropped on the window opens; offscreen there is no drag to come)
 	if !headless && !platform.drop_target_enable(ed.host.win, true) { log.warn("the editor takes no files dropped here") }
-	collections.append(&app.editors, ed)
+	_ = collections.append(&app.editors, ed)
 	app_wake_add(app, ed.host.win)
 	return ed
 }
@@ -492,6 +494,11 @@ editor_find :: proc(app: ^App, id: u64) -> ^Editor {
 // After a frame of the editor: a file read, the filters asked and taken, a paste decoded, the flattened picture read, a
 // close acted on. What its picture was for goes on last: that may give this editor a new picture (editor_take).
 editor_after_frame :: proc(ed: ^Editor) {
+	editor_action_take(ed)
+	if ed.size_unchanged_due {
+		ed.size_unchanged_due = false
+		app_announce(ed.app, .Info, i18n.tr("The picture keeps its size"), "", &ed.host)
+	}
 	editor_load_take(ed)
 	editor_drops_open(ed)
 	if ed.has_picture {
@@ -721,7 +728,7 @@ editor_picture_follow :: proc(ed: ^Editor) {
 		} else if slice.equal(work.ops, ops) {
 			// (no picture made, which the model's checks keep from happening: the one shown stays, not made again and again)
 			collections.clear(&ed.picture_ops)
-			collections.append_slice(&ed.picture_ops, ops)
+			_ = collections.append_slice(&ed.picture_ops, ops)
 		}
 		editor_picture_work_free(work)
 	}
@@ -756,7 +763,7 @@ editor_picture_show :: proc(ed: ^Editor, pixels: []u8, size: [2]int, ops: []Edit
 	memory.free(ed.picture, context.allocator)
 	ed.picture, ed.picture_size = pixels, size
 	collections.clear(&ed.picture_ops)
-	collections.append_slice(&ed.picture_ops, ops)
+	_ = collections.append_slice(&ed.picture_ops, ops)
 	ed.picture_serial += 1
 	// (release so same-size pixel mutations, such as a flip, upload the new pixels on the next draw)
 	render.kept_release(&ed.tex)
@@ -884,10 +891,10 @@ editor_filter_ask :: proc(ed: ^Editor, kind: Editor_Filter_Kind, amount: int) {
 	}
 	if !tasks.add(ui.chores(), run, work) {
 		memory.free(work, context.allocator)
-		collections.append(&ed.filters, Editor_Filter {.kind, .amount}) // (the chores are stopping: its box stays grey)
+		_ = collections.append(&ed.filters, Editor_Filter {.kind, .amount}) // (the chores are stopping: its box stays grey)
 		return
 	}
-	collections.append(&ed.filters, Editor_Filter {.kind, .amount, .work})
+	_ = collections.append(&ed.filters, Editor_Filter {.kind, .amount, .work})
 }
 
 // The filters whose tasks are done: a mosaic kept, a blurred copy made a texture.
@@ -899,13 +906,13 @@ editor_filters_take :: proc(ed: ^Editor) {
 		f.work = nil
 		switch work.kind {
 		case .Mosaic:
-			collections.append(&ed.mosaics, work.mosaic)
+			_ = collections.append(&ed.mosaics, work.mosaic)
 		case .Blur:
 			w, h := work.blurred_size.x, work.blurred_size.y
 			most := render.max_texture_size(&ed.app.shared.r)
 			if w > 0 && h > 0 && w <= most && h <= most && len(work.blurred) >= w * h * 4 {
 				// (move blurred pixels without copying so Kept_Texture re-uploads them after rest or device loss)
-				collections.append(&ed.blurs, Edit_Blur {radius = work.amount, cell = work.cell, size = work.blurred_size, rgba = work.blurred})
+				_ = collections.append(&ed.blurs, Edit_Blur {radius = work.amount, cell = work.cell, size = work.blurred_size, rgba = work.blurred})
 				work.blurred = nil
 			} else {
 				memory.free(work.blurred, context.allocator)
@@ -1066,7 +1073,7 @@ editor_image_add :: proc(ed: ^Editor, rgba: []u8, size: [2]int, at: Edit_Vec) {
 	most := render.max_texture_size(&ed.app.shared.r)
 	if size.x <= 0 || size.y <= 0 || size.x > most || size.y > most || len(rgba) < size.x * size.y * 4 { return }
 	ed.image_next += 1
-	collections.append(&ed.images, Edit_Image {id = ed.image_next, .size, rgba = (slice.clone(rgba, context.allocator) or_else nil)})
+	_ = collections.append(&ed.images, Edit_Image {id = ed.image_next, .size, rgba = (slice.clone(rgba, context.allocator) or_else nil)})
 	edit_paste_image(&ed.model, ed.image_next, size, at)
 	ed.host.settle = max(ed.host.settle, 2)
 }
@@ -1244,7 +1251,7 @@ editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Even
 			edit_step(m, Edit_Wheel {at = e.pos, delta = e.delta, zoom = .Ctrl in e.mods, sideways = .Shift in e.mods})
 			continue
 		}
-		collections.append(&out, e)
+		_ = collections.append(&out, e)
 	}
 
 	return collections.to_slice(&out)
@@ -1272,7 +1279,7 @@ editor_drop_event :: proc(ed: ^Editor, e: platform.Event) {
 		if d == nil do return
 		open, left_out := drop_pictures(collections.to_slice(&d.files))
 
-		for p in open { collections.append(&ed.drops, (strings.clone(p, context.allocator) or_else "")) }
+		for p in open { _ = collections.append(&ed.drops, (strings.clone(p, context.allocator) or_else "")) }
 
 		if left_out { app_announce(ed.app, .Info, i18n.tr("Only pictures open here"), i18n.tr("PNG, JPEG, WebP and BMP files, each in an editor of its own."), &ed.host) }
 		platform.drop_data_release(win)
@@ -1377,6 +1384,7 @@ editor_action_enabled :: proc(ed: ^Editor, a: Editor_Action) -> bool {
 	return true
 }
 
+@(nonblocking)
 editor_action :: proc(ed: ^Editor, a: Editor_Action) {
 	m := &ed.model
 	// (the export draws the document at its next frame: nothing changes it before, nothing starts another)
@@ -1387,10 +1395,7 @@ editor_action :: proc(ed: ^Editor, a: Editor_Action) {
 		edit_tool_set(m, Edit_Tool(int(a) - int(Editor_Action.Tool_Select)))
 	case .Undo: edit_undo(m)
 	case .Redo: edit_redo(m)
-	case .Paste: editor_paste_begin(ed)
 	case .Select_All: edit_select_all(m)
-	case .Insert_File: editor_insert_file(ed)
-	case .Insert_Last: editor_insert_last(ed)
 	case .Insert_Cursor: edit_add_cursor(m, editor_insert_at(ed))
 	case .Rotate_Right: edit_picture_change(m, {kind = .Rotate, quarters = 1})
 	case .Rotate_Left: edit_picture_change(m, {kind = .Rotate, quarters = 3})
@@ -1399,7 +1404,6 @@ editor_action :: proc(ed: ^Editor, a: Editor_Action) {
 	case .Flip_Down: edit_picture_change(m, {kind = .Flip, across = false})
 	case .Resize: editor_size_dialog_open(ed, margins = false)
 	case .Canvas: editor_size_dialog_open(ed, margins = true)
-	case .Auto_Crop: editor_trim_begin(ed)
 	case .Delete: edit_delete(m)
 	case .Delete_All: edit_delete_all(m)
 	case .Duplicate: edit_duplicate(m)
@@ -1410,6 +1414,25 @@ editor_action :: proc(ed: ^Editor, a: Editor_Action) {
 	case .Zoom_Out: edit_view_zoom_centre(m, 1 / EDIT_ZOOM_STEP)
 	case .Zoom_Fit: edit_view_fit(m)
 	case .Zoom_Actual: edit_view_zoom_to(m, 1)
+	case .Paste, .Insert_File, .Insert_Last, .Auto_Crop, .Copy, .Save, .Save_As, .Upload, .Pin, .Print, .Done:
+		if ed.action_due == nil { ed.action_due = a }
+	case .Close: editor_close_asked(ed)
+	case .Keys: ui.shortcuts_sheet_open(&ed.sheet, slice.enumerated_array(&EDITOR_ACTIONS), i18n.tr("The editor's keys"))
+	case .Nudge: edit_nudge(m, {1, 0})
+	}
+	editor_hover(ed)
+}
+
+editor_action_take :: proc(ed: ^Editor) {
+	a, pending := ed.action_due.?
+	if !pending do return
+	ed.action_due = nil
+	if !editor_action_enabled(ed, a) do return
+	#partial switch a {
+	case .Paste: editor_paste_begin(ed)
+	case .Insert_File: editor_insert_file(ed)
+	case .Insert_Last: editor_insert_last(ed)
+	case .Auto_Crop: editor_trim_begin(ed)
 	case .Copy: editor_export_start(ed, .Copy)
 	case .Save: editor_export_start(ed, .Save)
 	case .Save_As: editor_save_as_begin(ed)
@@ -1417,9 +1440,6 @@ editor_action :: proc(ed: ^Editor, a: Editor_Action) {
 	case .Pin: editor_export_start(ed, .Pin)
 	case .Print: editor_export_start(ed, .Print)
 	case .Done: editor_export_start(ed, .Done)
-	case .Close: editor_close_asked(ed)
-	case .Keys: ui.shortcuts_sheet_open(&ed.sheet, slice.enumerated_array(&EDITOR_ACTIONS), i18n.tr("The editor's keys"))
-	case .Nudge: edit_nudge(m, {1, 0})
 	}
 	editor_hover(ed)
 }
@@ -1542,7 +1562,7 @@ editor_done :: proc(ed: ^Editor, shot: Shot) {
 ////////////////////////////////
 // The window's interface
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 editor_build :: proc(h: ^host.Host, _: host.Vec2) {
 	ed := (^Editor)(h.user)
 	em := ui.font_size()
@@ -1681,7 +1701,7 @@ editor_text_field :: proc(ed: ^Editor, em: f32) {
 
 	for {
 		nl    := strings.index_byte(rest, '\n')
-		text_w = max(text_w, font.text_width(&app.shared.fonts, face, size, nl < 0 ?rest: rest[:nl]))
+		text_w = max(text_w, ui.text_width(face, size, nl < 0 ?rest: rest[:nl]))
 		if nl < 0 do break
 		rest   = rest[nl + 1:]
 		lines += 1
@@ -1754,7 +1774,7 @@ editor_tools_bar :: proc(ed: ^Editor, em: f32) {
 
 // The bar under the picture: what is done with it (src/md/features/editor-bars.md). The zoom, undo and redo, copy,
 // save, upload and pin; then Cancel and Done, a pinned group at the bar's end: the actions wrap before them.
-@(private)
+@(private, active, nonblocking)
 editor_actions_bar :: proc(ed: ^Editor, _: f32) {
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
 	if ui.row(id = "###actions_row") {
@@ -2322,7 +2342,7 @@ editor_size_apply :: proc(ed: ^Editor) {
 	d  := &ed.size_dialog
 	op := Edit_Op {kind = .Resize, size = {d.width, d.height}}
 	if d.margins { op = { kind = .Canvas, margins = d.sides, color = d.color } }
-	if !edit_picture_change(&ed.model, op) && !d.margins { app_announce(ed.app, .Info, i18n.tr("The picture keeps its size"), "", &ed.host) }
+	if !edit_picture_change(&ed.model, op) && !d.margins { ed.size_unchanged_due = true }
 }
 
 ////////////////////////////////
@@ -2470,7 +2490,7 @@ edit_choices_text :: proc(m: ^Edit_Model) -> (tool, styles: string) {
 
 	for t in Edit_Tool {
 		s := m.styles[t]
-		if t != .Select { strings.builder_write_string(&b, ";") }
+		if t != .Select { _, _ = strings.builder_write_string(&b, ";") }
 		_ = fmt.write(&b, "{} {:06x} {} {} {:08x} {} {} {} {} {} {} {} {} {} {} {}",
 			EDIT_TOOL_NAMES[t], s.color, s.width, s.shadow, s.fill_color, s.text_size,
 			int(s.text_look), s.bold ?1: 0, int(s.step_format), s.blur_radius, s.pixel_size, int(s.dash), s.radius, int(s.heads), s.zoom, int(s.lens))

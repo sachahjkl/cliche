@@ -128,7 +128,7 @@ workflows_shortcuts :: proc(ws: ^Workflows) -> []Workflow_Shortcut {
 	for &wf in collections.to_slice(&ws.set.list) {
 		o := capture_options(&wf)
 		if strings.trim_space(o.shortcut) == "" do continue
-		collections.append(&out, Workflow_Shortcut {wf.id, wf.name, o.shortcut, o.source})
+		_ = collections.append(&out, Workflow_Shortcut {wf.id, wf.name, o.shortcut, o.source})
 	}
 
 	return collections.to_slice(&out)
@@ -248,7 +248,7 @@ label_set :: proc(wf: ^flowgraph.Graph_Entry, name: string, on: bool) {
 		return
 	}
 
-	if on { collections.append(&wf.labels, (strings.clone(name, context.allocator) or_else "")) }
+	if on { _ = collections.append(&wf.labels, (strings.clone(name, context.allocator) or_else "")) }
 }
 
 ////////////////////////////////

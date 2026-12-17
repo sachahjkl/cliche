@@ -47,7 +47,7 @@ workflow_capture_show :: proc(app: ^App, id: u64) {
 	for n in collections.to_slice(&wf.graph.nodes) {
 		if Node_Kind(n.kind) != .Capture do continue
 		collections.clear(&m.selection)
-		collections.append(&m.selection, n.id)
+		_ = collections.append(&m.selection, n.id)
 		m.inspector.node = 0
 		break
 	}
@@ -88,8 +88,8 @@ workflow_list_body :: proc(app: ^App, em: f32) {
 
 			for t in Trigger {
 				if t not_in unbound do continue
-				if strings.builder_len(&b) > 0 { strings.builder_write_string(&b, ", ") }
-				strings.builder_write_string(&b, i18n.tr(TRIGGER_WORDS[t]))
+				if strings.builder_len(&b) > 0 { _, _ = strings.builder_write_string(&b, ", ") }
+				_, _ = strings.builder_write_string(&b, i18n.tr(TRIGGER_WORDS[t]))
 			}
 
 			if ui.tags("weak") {

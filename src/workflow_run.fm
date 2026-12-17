@@ -119,7 +119,7 @@ run_tasks :: proc(run: ^Run) -> []flowgraph.Task {
 		decided := false
 
 		for task in flowgraph.run_next(&run.flow) {
-			if run_decide(run, task) { decided = true } else { collections.append(&out, task) }
+			if run_decide(run, task) { decided = true } else { _ = collections.append(&out, task) }
 		}
 
 		if !decided do break
@@ -311,8 +311,8 @@ run_notify_body :: proc(run: ^Run, i: int) -> string {
 			line = notice_text(d.text)
 		}
 		if line == "" do continue
-		if strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, '\n') }
-		strings.builder_write_string(&b, line)
+		if strings.builder_len(&b) > 0 { _ = strings.builder_write_byte(&b, '\n') }
+		_, _ = strings.builder_write_string(&b, line)
 	}
 
 	return strings.to_string(&b)
@@ -349,7 +349,7 @@ questions_destroy :: proc(q: ^Questions) {
 // Node `node` of run `run` asks: the key that the notification's answer is given with.
 questions_ask :: proc(q: ^Questions, run: u64, node: int) -> u64 {
 	q.next_key += 1
-	collections.append(&q.list, Question {key = q.next_key, .run, .node})
+	_ = collections.append(&q.list, Question {key = q.next_key, .run, .node})
 	return q.next_key
 }
 

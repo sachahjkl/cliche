@@ -82,7 +82,7 @@ page_grab :: proc(user: rawptr) -> (shot: Shot, error: Flow_Error) {
 page_wheel :: proc(p: ^Page, notches: int) -> bool {
 	if !p.wheel_ok do return false
 	if notches == 0 do return true
-	collections.append(&p.wheels, notches)
+	_ = collections.append(&p.wheels, notches)
 	p.before = p.offset
 	p.offset = clamp(p.offset + notches * p.rows_per_notch, 0, p.height - p.view)
 	p.stale  = p.lag

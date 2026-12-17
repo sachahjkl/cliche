@@ -397,7 +397,7 @@ record_job_free :: proc(j: ^Record_Job) {
 @(private = "file")
 recorder_post :: proc(r: ^Recorder, m: Record_Message) {
 	sync.mutex_lock(&r.mutex)
-	collections.append(&r.messages, m)
+	_ = collections.append(&r.messages, m)
 	sync.mutex_unlock(&r.mutex)
 	r.wake(r.wake_user)
 }

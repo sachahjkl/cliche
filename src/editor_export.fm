@@ -690,7 +690,7 @@ edit_export_record :: proc(dc: ^draw.Context, ex: ^Edit_Export, paint: Edit_Pain
 			edit_paint(dc, &p)
 			id := draw.offscreen_end(dc)
 			if id == 0 { ex.failed = true; return }
-			collections.append(&ex.tiles, Edit_Tile {.id, at = {tx, ty}, .size})
+			_ = collections.append(&ex.tiles, Edit_Tile {.id, at = {tx, ty}, .size})
 		}
 	}
 }

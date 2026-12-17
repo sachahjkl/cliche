@@ -310,7 +310,7 @@ tray_recent_items :: proc(app: ^App) -> []platform.Tray_Menu_Item {
 	for i := h.entries.count - 1; i >= 0 && out.count < TRAY_RECENT_MAX; i -= 1 {
 		e := h.entries.data[i]
 		app.tray_recent[out.count] = e.id
-		collections.append(&out, platform.Tray_Menu_Item {id = TRAY_RECENT_ID + out.count, text = fmt.temp("{} ({})", history_first_words(history_name(e), 48), history_kind_text(e.kind))})
+		_ = collections.append(&out, platform.Tray_Menu_Item {id = TRAY_RECENT_ID + out.count, text = fmt.temp("{} ({})", history_first_words(history_name(e), 48), history_kind_text(e.kind))})
 	}
 
 	return collections.to_slice(&out)
@@ -490,13 +490,14 @@ history_pixels :: proc(app: ^App, v: History_Pixels) {
 
 history_after_frame :: proc(app: ^App) {
 	hw := &app.history_window
+	settings_after_frame(app)
 	// (the textures of the entries that left the view; a map as large as the view, not as the history)
 	gone := collections.array_make(u64, 0, context.temp_allocator)
 
 	for entry in hw.thumbs.entries {
 		if entry.state != .Occupied do continue
 		id, t := entry.key, entry.value
-		if t.state == .Ready && t.seen + HISTORY_THUMB_KEEP_FRAMES < hw.frame { collections.append(&gone, id) }
+		if t.state == .Ready && t.seen + HISTORY_THUMB_KEEP_FRAMES < hw.frame { _ = collections.append(&gone, id) }
 	}
 
 	for id in collections.to_slice(&gone) { history_thumb_drop(app, id) }
@@ -793,7 +794,7 @@ history_refresh :: proc(app: ^App) {
 	collections.destroy(&hw.shown)
 	since   := history_period_start(hw.period, i64(time.instant_to_unix_nanoseconds(time.instant_now()) / 1_000_000), hw.offset_minutes)
 	hw.shown = history_shown(&hw.history, hw.query, hw.filter, hw.sort, hw.descending, since_ms = since)
-	collections.resize(&hw.shown_ids, hw.shown.count)
+	_ = collections.resize(&hw.shown_ids, hw.shown.count)
 
 	for p, i in collections.to_slice(&hw.shown) { hw.shown_ids.data[i] = hw.history.entries.data[p].id }
 
@@ -1084,7 +1085,7 @@ history_grid_lines :: proc(hw: ^History_Window, columns: int) {
 	hw.grid_columns = columns
 	n     := hw.shown_ids.count
 	lines := (n + columns - 1) / columns
-	collections.resize(&hw.grid_rows, lines)
+	_ = collections.resize(&hw.grid_rows, lines)
 
 	for r in 0..<lines { hw.grid_rows.data[r] = hw.shown_ids.data[r * columns] ~ (u64(columns) << 56) }
 
@@ -1175,7 +1176,7 @@ history_thumb :: proc(app: ^App, e: History_Entry) -> ^History_Texture {
 		return t
 	}
 	if e.path == "" || e.missing || hw.thumbs_asked >= HISTORY_THUMBS_IN_FLIGHT { return nil }
-	collections.set(&hw.thumbs, e.id, History_Texture {state = .Asked, seen = hw.frame})
+	_ = collections.set(&hw.thumbs, e.id, History_Texture {state = .Asked, seen = hw.frame})
 	hw.thumbs_asked += 1
 	picture         := history_kind_picture(e.kind)
 	worker_send(&app.worker, Job_History(History_Thumb_Ask {id = e.id, path = (strings.clone(e.path, context.allocator) or_else ""), size = HISTORY_THUMB_ASK, .picture}))
@@ -1337,11 +1338,11 @@ history_preview_view :: proc(_: ^ui.View, app: ^App) {
 history_details :: proc(hw: ^History_Window, e: History_Entry, em: f32) {
 	ui.hline(ui.fill())
 	lines := collections.array_make(string, 0, context.temp_allocator)
-	collections.append(&lines, history_name(e))
-	collections.append(&lines, fmt.temp("{}, {}", history_kind_text(e.kind), history_time_text(hw, e.time_ms)))
-	if s := history_size_text(e); s != "" { collections.append(&lines, s) }
-	if e.path != "" { collections.append(&lines, e.missing ?fmt.temp(i18n.tr("{} (missing)"), e.path): e.path) }
-	if e.url != "" { collections.append(&lines, e.url) }
+	_ = collections.append(&lines, history_name(e))
+	_ = collections.append(&lines, fmt.temp("{}, {}", history_kind_text(e.kind), history_time_text(hw, e.time_ms)))
+	if s := history_size_text(e); s != "" { _ = collections.append(&lines, s) }
+	if e.path != "" { _ = collections.append(&lines, e.missing ?fmt.temp(i18n.tr("{} (missing)"), e.path): e.path) }
+	if e.url != "" { _ = collections.append(&lines, e.url) }
 	ui.space(ui.LINE_GAP)
 
 	for line, i in collections.to_slice(&lines) {
@@ -1498,7 +1499,7 @@ history_dialogs :: proc(app: ^App) {
 		ids := collections.array_make(u64, hw.delete_ids.count, context.temp_allocator)
 
 		for id in collections.to_slice(&hw.delete_ids) {
-			if e := history_find(&hw.history, id); e != nil && e.path != "" && !e.missing { collections.append(&ids, id) }
+			if e := history_find(&hw.history, id); e != nil && e.path != "" && !e.missing { _ = collections.append(&ids, id) }
 		}
 
 		collections.clear(&hw.delete_ids)
@@ -1521,8 +1522,8 @@ history_delete_ask :: proc(app: ^App, ids: []u64) {
 
 	for id in ids {
 		if e := history_find(&hw.history, id); e != nil && e.path != "" && !e.missing {
-			collections.append(&hw.delete_ids, id)
-			collections.append(&names, e.path)
+			_ = collections.append(&hw.delete_ids, id)
+			_ = collections.append(&names, e.path)
 		}
 	}
 
@@ -1655,10 +1656,10 @@ history_action :: proc(app: ^App, a: History_Action) {
 		paths := collections.array_make(string, len(ids), context.allocator)
 
 		for id in ids {
-			if e := history_find(&hw.history, id); e != nil && history_is_picture(e^) && !e.missing { collections.append(&paths, (strings.clone(e.path, context.allocator) or_else "")) }
+			if e := history_find(&hw.history, id); e != nil && history_is_picture(e^) && !e.missing { _ = collections.append(&paths, (strings.clone(e.path, context.allocator) or_else "")) }
 		}
 
-		collections.shrink(&paths)
+		_ = collections.shrink(&paths)
 		worker_send(&app.worker, Job_Combine {paths = collections.to_slice(&paths), vertical = a == .Combine_Stack, folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
 		history_status(hw, i18n.tr("Combining the pictures…"))
 	case .Period:
@@ -1719,7 +1720,7 @@ history_copy_text :: proc(app: ^App, ids: []u64, field: proc(e: ^History_Entry) 
 	parts := collections.array_make(string, 0, context.temp_allocator)
 
 	for id in ids {
-		if e := history_find(&hw.history, id); e != nil && field(e) != "" { collections.append(&parts, field(e)) }
+		if e := history_find(&hw.history, id); e != nil && field(e) != "" { _ = collections.append(&parts, field(e)) }
 	}
 
 	if parts.count == 0 do return
@@ -1762,9 +1763,9 @@ history_time_text :: proc(hw: ^History_Window, time_ms: i64) -> string {
 // "1920 × 1080, 245 kB"; a recording's bytes and length; nothing for a text.
 history_size_text :: proc(e: History_Entry) -> string {
 	parts := collections.array_make(string, 0, context.temp_allocator)
-	if e.size.x > 0 && e.size.y > 0 { collections.append(&parts, fmt.temp("{} × {}", e.size.x, e.size.y)) }
-	if e.bytes > 0 { collections.append(&parts, timefmt.size(e.bytes, { decimal = true })) }
-	if e.length_ms > 0 { collections.append(&parts, timefmt.stopwatch(f64(e.length_ms))) }
+	if e.size.x > 0 && e.size.y > 0 { _ = collections.append(&parts, fmt.temp("{} × {}", e.size.x, e.size.y)) }
+	if e.bytes > 0 { _ = collections.append(&parts, timefmt.size(e.bytes, { decimal = true })) }
+	if e.length_ms > 0 { _ = collections.append(&parts, timefmt.stopwatch(f64(e.length_ms))) }
 	return strings.join(collections.to_slice(&parts), ", ", context.temp_allocator) or_else ""
 }
 

@@ -257,7 +257,7 @@ drop_pictures :: proc(files: []string) -> (open: []string, left_out: bool) {
 
 	for f in files {
 		if !picture_file(f) || out.count == EDITOR_DROP_MOST { left_out = true; continue }
-		collections.append(&out, f)
+		_ = collections.append(&out, f)
 	}
 
 	return collections.to_slice(&out), left_out

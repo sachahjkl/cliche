@@ -131,7 +131,7 @@ uploader_editor_open_existing :: proc(ed: ^Uploader_Editor, u: Uploader, duplica
 		p: Uploader_Pair_Edit
 		ui.line_edit_set(&p.name, h.name)
 		ui.line_edit_set(&p.value, h.value)
-		collections.append(&ed.headers, p)
+		_ = collections.append(&ed.headers, p)
 	}
 
 	pair_edits_clear(&ed.arguments)
@@ -140,7 +140,7 @@ uploader_editor_open_existing :: proc(ed: ^Uploader_Editor, u: Uploader, duplica
 		p: Uploader_Pair_Edit
 		ui.line_edit_set(&p.name, a.name)
 		ui.line_edit_set(&p.value, a.value)
-		collections.append(&ed.arguments, p)
+		_ = collections.append(&ed.arguments, p)
 	}
 
 	pair_edits_clear(&ed.parameters)
@@ -149,13 +149,12 @@ uploader_editor_open_existing :: proc(ed: ^Uploader_Editor, u: Uploader, duplica
 		p: Uploader_Pair_Edit
 		ui.line_edit_set(&p.name, a.name)
 		ui.line_edit_set(&p.value, a.value)
-		collections.append(&ed.parameters, p)
+		_ = collections.append(&ed.parameters, p)
 	}
 
 	ed.open = true
 }
 
-@(private = "file")
 uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
 	url := strings.trim_space(ui.line_edit_string(&ed.request_url))
 	if !strings.has_prefix(url, "http://") && !strings.has_prefix(url, "https://") {
@@ -187,13 +186,13 @@ uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
 	for &p in collections.to_slice(&ed.headers) {
 		k := strings.trim_space(ui.line_edit_string(&p.name))
 		if k == "" do continue
-		collections.append(&hdrs, http.Header {
+		_ = collections.append(&hdrs, http.Header {
 				strings.clone(k, context.allocator) or_else "",
 				strings.clone(ui.line_edit_string(&p.value), context.allocator) or_else "",
 			})
 	}
 
-	collections.shrink(&hdrs)
+	_ = collections.shrink(&hdrs)
 	u.headers = collections.to_slice(&hdrs)
 
 	args := collections.array_make(http.Param, 0, context.allocator)
@@ -201,13 +200,13 @@ uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
 	for &p in collections.to_slice(&ed.arguments) {
 		k := strings.trim_space(ui.line_edit_string(&p.name))
 		if k == "" do continue
-		collections.append(&args, http.Param {
+		_ = collections.append(&args, http.Param {
 				strings.clone(k, context.allocator) or_else "",
 				strings.clone(ui.line_edit_string(&p.value), context.allocator) or_else "",
 			})
 	}
 
-	collections.shrink(&args)
+	_ = collections.shrink(&args)
 	u.arguments = collections.to_slice(&args)
 
 	params := collections.array_make(http.Param, 0, context.allocator)
@@ -215,18 +214,35 @@ uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
 	for &p in collections.to_slice(&ed.parameters) {
 		k := strings.trim_space(ui.line_edit_string(&p.name))
 		if k == "" do continue
-		collections.append(&params, http.Param {
+		_ = collections.append(&params, http.Param {
 				strings.clone(k, context.allocator) or_else "",
 				strings.clone(ui.line_edit_string(&p.value), context.allocator) or_else "",
 			})
 	}
 
-	collections.shrink(&params)
+	_ = collections.shrink(&params)
 	u.parameters = collections.to_slice(&params)
 
 	existing := strings.clone(ed.existing_file, context.allocator) or_else ""
 	worker_send(&app.worker, Job_Save_Uploader {existing_file = existing, uploader = u})
 	uploader_editor_close(ed)
+}
+
+settings_use_uploader :: proc(app: ^App, name: string) {
+	if config.set_from_string(&app.prefs, "upload.uploader", name, .User) == .None {
+		app_prefs_changed(app)
+	}
+}
+
+settings_delete_uploader :: proc(app: ^App) {
+	m := &app.history_window.settings_mode
+	path := m.confirm_delete
+	if path == "" do return
+	m.confirm_delete = ""
+	if m.uploader_edit.open && m.uploader_edit.existing_file == path {
+		uploader_editor_close(&m.uploader_edit)
+	}
+	worker_send(&app.worker, Job_Delete_Uploader {file = path})
 }
 
 @(private = "file")
@@ -257,7 +273,7 @@ editor_pairs_section :: proc(id, title, key_ph, val_ph, add_label: string, arr: 
 		}
 		ui.next({font_size = math.round(em * 0.84)})
 		if ui.button(fmt.temp("ue_add_{}", id), add_label, lucide.PLUS, o = { face = .Ghost, height = math.round(em * 1.8) }).clicked {
-			collections.append(arr, Uploader_Pair_Edit {})
+			_ = collections.append(arr, Uploader_Pair_Edit {})
 		}
 	}
 	remove_idx := -1
@@ -286,7 +302,8 @@ editor_pairs_section :: proc(id, title, key_ph, val_ph, add_label: string, arr: 
 }
 
 @(private = "file")
-upload_editor_build :: proc(app: ^App, ed: ^Uploader_Editor, em: f32) {
+upload_editor_build :: proc(m: ^Settings_Mode, em: f32) {
+	ed := &m.uploader_edit
 	ui.next({
 			width = ui.fill(), height = ui.children_sum(), axis = .Y,
 			bg = ui.color("card background"), border = ui.color("border"),
@@ -403,7 +420,7 @@ upload_editor_build :: proc(app: ^App, ed: ^Uploader_Editor, em: f32) {
 				ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
 				if ui.row(id = "###ue_actions") {
 					if ui.button("ue_save", i18n.tr("Save uploader"), lucide.CHECK, o = { face = .Toggled, height = math.round(em * 2) }).clicked {
-						uploader_editor_submit(app, ed)
+						m.request = Settings_Save_Uploader {}
 					}
 					ui.space(ui.CONTROL_GAP)
 					if ui.button("ue_cancel", i18n.tr("Cancel"), o = { face = .Ghost, height = math.round(em * 2) }).clicked {
@@ -443,9 +460,9 @@ upload_foot :: proc(app: ^App, em: f32) {
 			uploader_editor_open_new(&m.uploader_edit)
 		}
 		ui.space(ui.CONTROL_GAP)
-		if foot_button("import", i18n.tr("Import a .sxcu file…"), em, SETTINGS_ACTIONS[.Import_Uploader].id) { settings_action(app, .Import_Uploader) }
+		if foot_button("import", i18n.tr("Import a .sxcu file…"), em, SETTINGS_ACTIONS[.Import_Uploader].id) { m.request = Settings_Action.Import_Uploader }
 		ui.space(ui.CONTROL_GAP)
-		if foot_button("uploaders", i18n.tr("Open the uploaders' folder"), em, SETTINGS_ACTIONS[.Open_Uploaders].id) { settings_action(app, .Open_Uploaders) }
+		if foot_button("uploaders", i18n.tr("Open the uploaders' folder"), em, SETTINGS_ACTIONS[.Open_Uploaders].id) { m.request = Settings_Action.Open_Uploaders }
 	}
 
 	for p, i in app.uploaders.problems {
@@ -464,7 +481,7 @@ upload_foot :: proc(app: ^App, em: f32) {
 
 	if m.uploader_edit.open {
 		ui.space(ui.SPACE_2)
-		upload_editor_build(app, &m.uploader_edit, em)
+		upload_editor_build(m, em)
 	}
 
 	ui.space(ui.SPACE_2)
@@ -508,9 +525,7 @@ upload_foot :: proc(app: ^App, em: f32) {
 								.tip,
 							},
 						).clicked && !is_default {
-							if config.set_from_string(&app.prefs, "upload.uploader", u.name, .User) == .None {
-								app_prefs_changed(app)
-							}
+							m.request = Settings_Use_Uploader {u.name}
 						}
 					} else {
 						kind_icon := uploader_fits(u, .Shorten) ?lucide.LINK: lucide.SHARE_2
@@ -577,13 +592,7 @@ upload_foot :: proc(app: ^App, em: f32) {
 						if ui.tags("bad") {
 							ui.next({font_size = math.round(em * 0.84)})
 							if ui.button(fmt.temp("up_del_ok_{}", i), i18n.tr("Delete"), lucide.TRASH_2, o = { face = .Raised, height = math.round(em * 1.9) }).clicked {
-								path := strings.clone(u.file, context.allocator) or_else ""
-								memory.free(m.confirm_delete, context.allocator)
-								m.confirm_delete = ""
-								if m.uploader_edit.open && m.uploader_edit.existing_file == path {
-									uploader_editor_close(&m.uploader_edit)
-								}
-								worker_send(&app.worker, Job_Delete_Uploader {file = path})
+								m.request = Settings_Delete_Uploader {}
 							}
 						}
 						ui.space(ui.SPACE_1)
