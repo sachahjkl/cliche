@@ -3,6 +3,12 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.39.1] - 2026-12-18 21:16
+
+### Fixed
+- **Align settings controls.** Fields share a column and move below their labels when the window is narrow.
+- **What's new no longer crashes**: Open the changelog from the update notification or About without closing Cliche.
+
 ## [0.39.0] - 2026-12-18 14:42
 
 ### Changed
@@ -579,6 +585,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.39.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.39.1
 [0.39.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.39.0
 [0.38.6]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.6
 [0.38.5]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.5
