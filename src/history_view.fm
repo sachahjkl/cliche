@@ -175,6 +175,7 @@ History_Window :: struct {
 	workflow_mode: Workflow_Mode, // workflow view module
 	delete_ids:    collections.Array(u64), // the files the question HISTORY_DELETE_VIEW asks about
 	about_open:    bool, // the About modal
+	whats_new_due: bool,
 	setup_due:     bool, // the setup's view opens at the next build (asked outside one: cliche --setup)
 	status:        string, // what the last action did, under the view (owned)
 }
@@ -396,9 +397,7 @@ history_window_open :: proc(app: ^App, headless: bool) -> bool {
 	if app.changelog.english == "" { app.changelog.english = CHANGELOG }
 	if !headless {
 		news := ui.Announcer {mode = .Window, state = &hw.host.state}
-		prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &news, proc(user: rawptr) {
-				about_whats_new((^App)(user))
-			}, app)
+		prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &news, about_request_whats_new, app)
 	}
 	app_standard_follow(app, &hw.host)
 	views_window(app, &hw.host)
@@ -496,6 +495,11 @@ history_pixels :: proc(app: ^App, v: History_Pixels) {
 
 history_after_frame :: proc(app: ^App) {
 	hw := &app.history_window
+	if hw.whats_new_due {
+		hw.whats_new_due = false
+		about_whats_new(app)
+		host.host_settle(&hw.host)
+	}
 	if hw.prefs_due {
 		hw.prefs_due = false
 		app_prefs_changed(app)

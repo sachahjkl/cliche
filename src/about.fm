@@ -22,10 +22,15 @@ about_show :: proc(app: ^App) {
 	app.history_window.about_open = true
 }
 
-// Jumps to the in-app What's new page in the settings (About's primary action, and the update toast).
+// About and the update toast run inside the frame. Let the history window switch pages after it.
+@(nonblocking)
+about_request_whats_new :: proc(user: rawptr) {
+	(^App)(user).history_window.whats_new_due = true
+}
+
+// Jumps to the in-app What's new page in the visible history window.
 about_whats_new :: proc(app: ^App) {
 	if app.changelog.english == "" { app.changelog.english = CHANGELOG }
-	if app.history_window.opened && !app.history_window.visible { history_window_show(app) }
 	settings_enter(app)
 	prefs_page.show(&app.history_window.settings_mode.page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
 }
@@ -71,7 +76,7 @@ about_info :: proc(app: ^App, links: ^[1]ui.About_Link) -> ui.About_Info {
 		version      = APP_VERSION,
 		licence      = "MIT",
 		copyright    = "© 2026 Froment Software",
-		on_whats_new = proc(user: rawptr) { about_whats_new((^App)(user)) },
+		on_whats_new = about_request_whats_new,
 		website_url  = ABOUT_WEBSITE_URL,
 		releases_url = ABOUT_RELEASES_URL,
 		links        = links[:],

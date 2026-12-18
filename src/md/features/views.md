@@ -49,6 +49,8 @@ docked. cliche keeps that choice per view, and which views were open, in `<state
 
 ## Subtle points
 
+- The update toast and About request the What's new page during a nonblocking build. The history window consumes
+  the request after the frame. It switches the visible window to the changelog without showing or raising it again.
 - An answer is read one build after the view ends. A question may float beside its content while that content
   changes: the delete checks that each file is still there, the size dialog applies to the picture as it is then.
 - The size dialog gives the keyboard to its first field in its first build, unseen as it is: what the person types

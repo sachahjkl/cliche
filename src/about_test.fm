@@ -7,6 +7,12 @@ config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 
+// Both UI controls dispatch the callback while the frame's nonblocking scope is active.
+@(private = "file", nonblocking)
+invoke_whats_new :: proc(callback: proc(user: rawptr), user: rawptr) {
+	callback(user)
+}
+
 // About's metadata, copy formatters and in-app What's new jump work with no window.
 @(test)
 about_info_and_whats_new_jump :: proc(t: ^testing.T) {
@@ -37,8 +43,12 @@ about_info_and_whats_new_jump :: proc(t: ^testing.T) {
 	dtext := ui.about_diagnostics_text(info)
 	testing.expect(t, strings.contains(dtext, APP_VERSION) && strings.contains(dtext, ui.VERSION) && strings.contains(dtext, "Capture: Wayland_Image_Copy"), "diagnostics text holds versions and capture backend")
 
-	// What's new opens settings directly on the built-in changelog page.
-	info.on_whats_new(info.user)
+	// The callback only requests navigation. The page changes after the frame.
+	invoke_whats_new(info.on_whats_new, info.user)
+	testing.expect(t, app.history_window.whats_new_due, "What's new requested")
+	testing.expect(t, !app.history_window.settings_mode.open, "settings stay closed during the callback")
+	history_after_frame(app)
+	testing.expect(t, !app.history_window.whats_new_due, "What's new request consumed")
 	testing.expect(t, app.history_window.settings_mode.open, "settings opened")
 	testing.expect_value(t, app.history_window.settings_mode.page.current, prefs_page.CHANGELOG_PAGE)
 	testing.expect(t, app.changelog.english != "", "embedded changelog loaded")
