@@ -3,6 +3,14 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.39.0] - 2026-12-18 14:42
+
+### Changed
+- **Capture, annotate and record from History.** Choose a region, window or screen. Edit a selected picture or start a video or GIF. Settings opens on Capture.
+
+### Fixed
+- **Selected options are easier to read.** Cliche’s light theme now shows light text on a darker orange background.
+
 ## [0.38.6] - 2026-12-17 21:38
 
 ### Fixed
@@ -571,6 +579,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.39.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.39.0
 [0.38.6]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.6
 [0.38.5]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.5
 [0.38.4]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.4
