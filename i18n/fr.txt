@@ -895,6 +895,12 @@ fr Images combinées
 en The picture cannot be read
 fr L'image ne peut pas être lue
 
+en Stop and save
+fr Arrêter et sauvegarder
+
+en Record
+fr Enregistrer
+
 ctx thumbnail size, short
 en S
 fr P
@@ -1136,9 +1142,6 @@ fr Suppression…
 
 en Stop and save ({})
 fr Arrêter et sauvegarder ({})
-
-en Stop and save
-fr Arrêter et sauvegarder
 
 en Cancel: the recording is deleted
 fr Annuler : l'enregistrement est supprimé
@@ -1458,38 +1461,38 @@ fr Dupliquer en hébergeur personnalisé
 en Delete uploader
 fr Supprimer l'hébergeur
 
+en Save
+fr Fichiers
+
+en Shortcuts
+fr Raccourcis
+
+en Upload
+fr Mettre en ligne
+
 en General
 fr Général
 
 en Appearance
 fr Apparence
 
-en Shortcuts
-fr Raccourcis
-
-en Save
-fr Fichiers
-
-en Upload
-fr Mettre en ligne
+en Input
+fr Saisie
 
 en Scrolling
 fr Défilement
 
-en Input
-fr Saisie
-
 en Delays and menus
 fr Délais et menus
+
+en Keys
+fr Touches
 
 en Updates
 fr Mises à jour
 
 en Rendering
 fr Rendu
-
-en Keys
-fr Touches
 
 en Capture the screen under the pointer
 fr Capturer l'écran sous le pointeur
@@ -1499,9 +1502,6 @@ fr Prélever une couleur à l'écran
 
 en Start or stop the auto capture
 fr Démarrer ou arrêter la capture automatique
-
-en Record
-fr Enregistrer
 
 en Choose the save folder…
 fr Choisir le dossier des captures…
