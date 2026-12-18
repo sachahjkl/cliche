@@ -3,6 +3,8 @@
 The history window is the capture desk. Separate new captures and recording from the actions on the current picture.
 Use the same commands as the palette. Keep capture preferences first, with region and recording next to them.
 Rounded controls distinguish actions from the rectangular pictures. The palette supplies all colours.
+The light palette uses a deep orange so Trame can place light text on selected controls. A fixed text colour
+would also override the contrast choice for other palettes.
 
 cliche takes a screenshot or a screen recording, then runs it through a workflow that the person draws as a graph. This
 folder records why the code has its shape: the purpose, the decisions, the refused alternatives. It is not the user's
