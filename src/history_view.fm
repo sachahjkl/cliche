@@ -169,9 +169,9 @@ History_Window :: struct {
 	enabled_made:  bool,
 
 	settings_mode: Settings_Mode, // settings view module
-	action_due: Maybe(History_Action),
-	prefs_due: bool,
-	now_ms: i64,
+	action_due:    Maybe(History_Action),
+	prefs_due:     bool,
+	now_ms:        i64,
 	workflow_mode: Workflow_Mode, // workflow view module
 	delete_ids:    collections.Array(u64), // the files the question HISTORY_DELETE_VIEW asks about
 	about_open:    bool, // the About modal
@@ -411,7 +411,7 @@ history_window_open :: proc(app: ^App, headless: bool) -> bool {
 	hw.host.before_input = proc(h: ^host.Host) {
 		(^App)(h.user).history_window.now_ms = i64(time.instant_to_unix_nanoseconds(time.instant_now()) / 1_000_000)
 	}
-	hw.icons, _         = font.load_embedded(&app.shared.fonts, lucide.DATA)
+	hw.icons, _ = font.load_embedded(&app.shared.fonts, lucide.DATA)
 	hw.host.state.icon_font = hw.icons
 	hw.sort, hw.descending  = .Date, true
 	ui.table_init(&hw.table, slice.enumerated_array(&HISTORY_COLUMNS), int(History_Column.Date), descending = true)
@@ -689,8 +689,8 @@ capture_bar :: proc(app: ^App, em: f32) {
 	hw := &app.history_window
 	ui.next({width = ui.fill(), height = ui.px(math.round(em * 4)), axis = .X, cross = .Center})
 	if ui.row(.Center, id = "###capture_bar") {
-		bounds := ui.parent_box().rect
-		width := (bounds.max.x - bounds.min.x) / em
+		bounds  := ui.parent_box().rect
+		width   := (bounds.max.x - bounds.min.x) / em
 		compact := width < 68
 		ui.space(ui.SPACE_3)
 		if width > 83 {
@@ -698,31 +698,34 @@ capture_bar :: proc(app: ^App, em: f32) {
 			ui.space(ui.look_space(.Group))
 		}
 		busy := flow_busy(app.flow) || scroll_busy(&app.scroll)
-		if capture_button(HISTORY_ACTIONS[.Capture_Region], width < 31 ? "": i18n.tr("Region"), lucide.SCISSORS, busy, .Primary) {
+		if capture_button(HISTORY_ACTIONS[.Capture_Region], width < 31 ?"": i18n.tr("Region"), lucide.SCISSORS, busy, .Primary) {
 			history_action(app, .Capture_Region)
 		}
+
 		for action in [Settings_Action.Capture_Window, Settings_Action.Capture_Screen, Settings_Action.Capture_Edit] {
 			command := SETTINGS_ACTIONS[action]
-			title := action == .Capture_Window ? i18n.tr("Window"): action == .Capture_Screen ? i18n.tr("Screen"): i18n.tr(command.label)
-			ui.space(action == .Capture_Edit ? ui.ITEM_GAP: ui.CONTROL_GAP)
-			if capture_button(command, compact ? "": title, command.icon, busy) { hw.settings_mode.request = action }
+			title   := action == .Capture_Window ?i18n.tr("Window"): action == .Capture_Screen ?i18n.tr("Screen"): i18n.tr(command.label)
+			ui.space(action == .Capture_Edit ?ui.ITEM_GAP: ui.CONTROL_GAP)
+			if capture_button(command, compact ?"": title, command.icon, busy) { hw.settings_mode.request = action }
 		}
+
 		ui.spacer(ui.fill())
 		if record_running(app.record) {
-			_, stopping := app.record.(Record_Stopping)
+			_, stopping   := app.record.(Record_Stopping)
 			_, discarding := app.record.(Record_Discarding)
-			if ui.button("###stop", compact ? "": i18n.tr("Stop and save"), lucide.SQUARE, {
+			if ui.button("###stop", compact ?"": i18n.tr("Stop and save"), lucide.SQUARE, {
 					icon_font = ui.lucide_icons(), tip = i18n.tr("Stop and save"), disabled = stopping || discarding,
-				}).clicked { hw.settings_mode.request = Settings_Action.Record }
+				}).clicked {hw.settings_mode.request = Settings_Action.Record}
 		} else {
 			if width > 83 {
 				ui.look_label(.Heading, i18n.tr("Record"))
 				ui.space(ui.ITEM_GAP)
 			}
+
 			for action in [Settings_Action.Record, Settings_Action.Record_Gif] {
 				command := SETTINGS_ACTIONS[action]
 				ui.space(ui.CONTROL_GAP)
-				if capture_button(command, action == .Record ? "MP4": "GIF", width < 36 ? "": command.icon, busy || record_busy(app.record)) {
+				if capture_button(command, action == .Record ?"MP4": "GIF", width < 36 ?"": command.icon, busy || record_busy(app.record)) {
 					hw.settings_mode.request = action
 				}
 			}
@@ -1066,7 +1069,7 @@ history_main :: proc(app: ^App, em: f32) {
 		keys := shortcut_keys(app, .Region)
 		note := keys != "" ?fmt.temp(i18n.tr("Press {}, or click Cliche's icon in the notification area: each capture comes here."), keys): i18n.tr("Click Cliche's icon in the notification area, or run cliche --region: each capture comes here.")
 		if !hw.loaded { note = i18n.tr("Reading the history…") }
-		ui.empty_state("empty", { icon = lucide.HISTORY, title = i18n.tr("No capture yet"), .note })
+		ui.empty_state("empty", {icon = lucide.HISTORY, title = i18n.tr("No capture yet"), .note})
 		return
 	}
 	if hw.shown_ids.count == 0 {
@@ -1406,12 +1409,14 @@ history_preview_view :: proc(_: ^ui.View, app: ^App) {
 			ui.next({width = ui.fill(), height = ui.px(em * 3), axis = .X, cross = .Center})
 			if ui.row(.Center, id = "###picture_actions") {
 				ui.spacer(ui.fill())
+
 				for action in [History_Action.Edit, History_Action.Copy_Picture, History_Action.Pin] {
 					command := HISTORY_ACTIONS[action]
 					ui.space(ui.CONTROL_GAP)
-					title := action == .Edit ? i18n.tr("Edit"): ""
+					title := action == .Edit ?i18n.tr("Edit"): ""
 					if capture_button(command, title, command.icon, false, action == .Edit ? .Primary: .Neutral) { history_action(app, action) }
 				}
+
 				ui.spacer(ui.fill())
 			}
 		}

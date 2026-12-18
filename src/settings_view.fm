@@ -297,8 +297,9 @@ settings_page_foot :: proc(user: rawptr, category: string, em: f32) {
 		if category == "region" { actions = { .Capture_Edit, .Capture_Last_Region } }
 		if category == "record" { actions = { .Record, .Record_Gif } }
 		ui.space(ui.look_space(.Group))
+
 		for action in actions {
-			command := SETTINGS_ACTIONS[action]
+			command   := SETTINGS_ACTIONS[action]
 			recording := category == "record" && record_busy(app.record)
 			if capture_button(command, i18n.tr(command.label), command.icon, recording) { m.request = action }
 			ui.space(ui.CONTROL_GAP)

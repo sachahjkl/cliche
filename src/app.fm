@@ -61,7 +61,7 @@ App :: struct {
 	prefs:        config.Prefs,
 	prefs_writer: config.User_Writer, // the preferences' file, written off this thread
 	prefs_path, workflows_path: string,
-	settings:     Settings,
+	settings:       Settings,
 	crash_settings: Crash_Settings, // what a crash report says of the preferences
 	anchor:         ^platform.Window,
 	tray:       ^platform.Tray,
