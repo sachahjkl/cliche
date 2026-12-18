@@ -121,7 +121,7 @@ workflows_changed :: proc(app: ^App, now: bool) {
 workflows_save :: proc(app: ^App) {
 	if !app.workflows_save_due do return
 	app.workflows_save_due = false
-	worker_send(&app.worker, Job_Write {path = (strings.clone(workflows_file(), context.allocator) or_else ""), text = workflows_text(&app.workflows)})
+	worker_send(&app.worker, Job_Write {path = (strings.clone(app.workflows_path, context.allocator) or_else ""), text = workflows_text(&app.workflows)})
 }
 
 // Whether an editor is opened ahead (app_prewarm): a screenshot's workflow opens one.

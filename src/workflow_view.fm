@@ -333,6 +333,7 @@ workflow_action :: proc(app: ^App, a: Workflow_Action, arguments: []string = nil
 }
 
 // The mode of the main window: the back bar, then the list, the graph and the inspector.
+@(active, nonblocking)
 workflow_build :: proc(app: ^App, em: f32) {
 	m       := &app.history_window.workflow_mode
 	m.typing = false

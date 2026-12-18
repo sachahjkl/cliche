@@ -1162,7 +1162,7 @@ editor_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	app    := ed.app
 	a      := app.settings.appearance
 	choice := prefs_page.appearance_choice(a)
-	choice.glow = 1
+	ui.set_app_look(&app.shared.theme, cliche_look())
 	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &ed.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !ed.theme_shown.light)
 	}

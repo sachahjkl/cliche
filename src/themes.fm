@@ -18,6 +18,15 @@ THEME_CLICHE :: ui.Theme_Def {"cliche",
 themes_list: [29]ui.Theme_Def
 
 // The themes the settings can show: cliche's, then the toolkit's.
+cliche_look :: proc() -> ui.App_Look {
+	return {
+		form = {shape = ui.Theme_Shape {.Control = 1.2, .Row = 0.55, .Card = 0.9, .Dialog = 1, .Menu = 0.7, .Tooltip = 0.6, .Scroll_Thumb = 5}},
+		type = {.Heading = {1.28, .Bold}, .Note = {0.94, .Regular}},
+		spacing = {.Row = 0.8, .Card = 1.15, .Group = 1.4},
+		button_inset = 0.95, icon_size = 1.15, slider_track = 0.32,
+	}
+}
+
 themes :: proc() -> []ui.Theme_Def {
 	if themes_list[0].name == "" {
 		themes_list[0] = THEME_CLICHE

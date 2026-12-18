@@ -176,7 +176,7 @@ record_overlay_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	ro     := &app.record_overlay
 	a      := app.settings.appearance
 	choice := prefs_page.appearance_choice(a)
-	choice.glow = 1
+	ui.set_app_look(&app.shared.theme, cliche_look())
 	ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &ro.theme_shown, render.blend_space(&app.shared.r))
 	bp.base = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = a.font_size, text_pad = 6, cursor = .Arrow}
 }
@@ -184,7 +184,7 @@ record_overlay_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 @(private = "file")
 Record_Frame_Draw :: struct { rect: draw.Rect, width: f32, color: draw.Color }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 record_overlay_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app   := (^App)(h.user)
 	ro    := &app.record_overlay

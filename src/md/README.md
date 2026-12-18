@@ -1,5 +1,9 @@
 # cliche: intent
 
+The history window is the capture desk. Separate new captures and recording from the actions on the current picture.
+Use the same commands as the palette. Keep capture preferences first, with region and recording next to them.
+Rounded controls distinguish actions from the rectangular pictures. The palette supplies all colours.
+
 cliche takes a screenshot or a screen recording, then runs it through a workflow that the person draws as a graph. This
 folder records why the code has its shape: the purpose, the decisions, the refused alternatives. It is not the user's
 documentation (`README.md` at the root) and not the map of the code (`docs/architecture.md`). The preferences are

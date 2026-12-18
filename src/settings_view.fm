@@ -46,23 +46,22 @@ Settings_Request :: union {
 }
 
 SETTINGS_PAGES := [16]prefs_page.Page_Info {
-	{category = "general", title = i18n.later("General"), icon = lucide.SETTINGS},
-	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
-	{category = "shortcut", title = i18n.later("Shortcuts"), icon = lucide.KEYBOARD},
 	{category = "capture", title = i18n.later("Capture"), icon = lucide.MONITOR},
 	{category = "region", title = i18n.later("Region"), icon = lucide.IMAGE},
 	{category = "record", title = i18n.later("Recording"), icon = lucide.FILM},
 	{category = "save", title = i18n.later("Save"), icon = lucide.SAVE},
-	{category = "upload", title = i18n.later("Upload"), icon = lucide.EXTERNAL_LINK, build = upload_page_build},
 	{category = "history", title = i18n.later("History"), icon = lucide.HISTORY},
-	// (the toolkit's standard groups: the same pages in every program, after cliche's own)
+	{category = "shortcut", title = i18n.later("Shortcuts"), icon = lucide.KEYBOARD},
+	{category = "upload", title = i18n.later("Upload"), icon = lucide.EXTERNAL_LINK, build = upload_page_build},
+	{category = "general", title = i18n.later("General"), icon = lucide.SETTINGS},
+	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
 	{category = "window", title = i18n.later("Window"), icon = lucide.APP_WINDOW},
-	{category = "scrolling", title = i18n.later("Scrolling"), icon = lucide.ARROW_DOWN_UP},
 	{category = "input", title = i18n.later("Input"), icon = lucide.MOUSE},
+	{category = "scrolling", title = i18n.later("Scrolling"), icon = lucide.ARROW_DOWN_UP},
 	{category = "timing", title = i18n.later("Delays and menus"), icon = lucide.TIMER},
+	{category = "keys", title = i18n.later("Keys"), icon = lucide.KEYBOARD},
 	{category = "update", title = i18n.later("Updates"), icon = lucide.REFRESH_CW},
 	{category = "rendering", title = i18n.later("Rendering"), icon = lucide.CPU},
-	{category = "keys", title = i18n.later("Keys"), icon = lucide.KEYBOARD},
 }
 
 // The actions of the palette and of the sheet of keys that the history's (History_Action) do not hold already.
@@ -123,6 +122,7 @@ settings_keys :: proc(app: ^App) {
 }
 
 // The settings' mode of the main window: the back bar, then the page.
+@(active, nonblocking)
 settings_build :: proc(app: ^App, em: f32) {
 	m := &app.history_window.settings_mode
 	o := settings_options(app)
@@ -181,7 +181,7 @@ settings_action :: proc(app: ^App, a: Settings_Action) {
 settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 	return {
 		user    = app,
-		changed = proc(user: rawptr, name: string) { app_prefs_changed((^App)(user)) },
+		changed = proc(user: rawptr, name: string) { (^App)(user).history_window.prefs_due = true },
 		choices = settings_choices,
 		themes = collections.to_slice(&app.themes_file.all), themes_file = &app.themes_file,
 		shortcuts      = app.shortcuts,
@@ -191,7 +191,7 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 		problem        = settings_problem,
 		page_foot      = settings_page_foot,
 		pages = SETTINGS_PAGES[:], icon_font = app.history_window.icons, search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
-		file    = prefs_file(),
+		file    = app.prefs_path,
 		version = APP_TITLE + " " + APP_VERSION,
 		changelog = &app.changelog, licence = app.licence.store != nil ? & app.licence: nil, install = &app.install, diagnostics = prefs_page.diagnostics_of(&app.history_window.host),
 		// (the Updates page: the Updater's state and its buttons under update.auto, as in every program of the toolkit)
@@ -292,6 +292,17 @@ settings_page_foot :: proc(user: rawptr, category: string, em: f32) {
 	app := (^App)(user)
 	m   := &app.history_window.settings_mode
 	switch category {
+	case "capture", "region", "record":
+		actions := [Settings_Action.Auto_Capture, Settings_Action.Scrolling_Capture]
+		if category == "region" { actions = { .Capture_Edit, .Capture_Last_Region } }
+		if category == "record" { actions = { .Record, .Record_Gif } }
+		ui.space(ui.look_space(.Group))
+		for action in actions {
+			command := SETTINGS_ACTIONS[action]
+			recording := category == "record" && record_busy(app.record)
+			if capture_button(command, i18n.tr(command.label), command.icon, recording) { m.request = action }
+			ui.space(ui.CONTROL_GAP)
+		}
 	case "save":
 		ui.space(ui.SPACE_3)
 		ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})

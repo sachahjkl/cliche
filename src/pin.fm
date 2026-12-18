@@ -317,7 +317,7 @@ pin_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	app    := p.app
 	a      := app.settings.appearance
 	choice := prefs_page.appearance_choice(a)
-	choice.glow = 1
+	ui.set_app_look(&app.shared.theme, cliche_look())
 	ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &p.theme_shown, render.blend_space(&app.shared.r))
 	bp.base = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = a.font_size, text_pad = 6, cursor = .Arrow}
 }
@@ -385,7 +385,7 @@ pin_zoom :: proc(p: ^Pin, pointer: [2]f32, notches: f32) {
 @(private = "file")
 Pin_Draw :: struct { pin: ^Pin, rect: draw.Rect, edge: draw.Color, px: f32 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 pin_build :: proc(h: ^host.Host, size: host.Vec2) {
 	p       := (^Pin)(h.user)
 	p.window = {size.x, size.y}

@@ -589,6 +589,7 @@ Overlay_Draw :: struct {
 @(private = "file")
 Frame_Place :: struct { origin: [2]i32, scale: f32 }
 
+@(active, nonblocking)
 overlay_build :: proc(h: ^host.Host, size: ui.Vec2) {
 	app := (^App)(h.user)
 	o   := &app.overlay

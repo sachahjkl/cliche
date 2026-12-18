@@ -49,12 +49,12 @@ captures_source :: proc(app: ^App) -> ui.Palette_Source {
 }
 
 // (at each build while the palette is open) The history changed: the captures are read again.
-@(private = "file")
+@(private = "file", active, nonblocking)
 captures_poll :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	src.version = (^App)(src.user).history_window.history.version + 1
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 captures_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app     := (^App)(src.user)
 	h       := &app.history_window.history
@@ -74,7 +74,7 @@ captures_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 			}, al)
 	}
 
-	ui.palette_answer(q, &a)
+	ui.palette_answer_here(q, &a)
 }
 
 @(private = "file")
@@ -103,12 +103,12 @@ workflows_source :: proc(app: ^App) -> ui.Palette_Source {
 }
 
 // (at each build while the palette is open) The workflows changed: they are read again.
-@(private = "file")
+@(private = "file", active, nonblocking)
 workflows_poll :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	src.version = (^App)(src.user).workflows.version + 1
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 workflows_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app  := (^App)(src.user)
 	list := collections.to_slice(&app.workflows.set.list)
@@ -120,11 +120,11 @@ workflows_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pa
 		a.items[i] = ui.palette_item_clone({id = palette_id(wf.id), title = wf.name, detail = workflow_triggers_text(&wf), icon = lucide.GIT_FORK}, al)
 	}
 
-	ui.palette_answer(q, &a)
+	ui.palette_answer_here(q, &a)
 }
 
 // The workflow shown (in the Workflows mode, and the one it shows when it opens).
-@(private = "file")
+@(private = "file", active, nonblocking)
 workflows_mark :: proc(src: ^ui.Palette_Source, id: string) -> bool {
 	app := (^App)(src.user)
 	return app.history_window.workflow_mode.shown == palette_id_number(id)

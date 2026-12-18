@@ -169,6 +169,9 @@ History_Window :: struct {
 	enabled_made:  bool,
 
 	settings_mode: Settings_Mode, // settings view module
+	action_due: Maybe(History_Action),
+	prefs_due: bool,
+	now_ms: i64,
 	workflow_mode: Workflow_Mode, // workflow view module
 	delete_ids:    collections.Array(u64), // the files the question HISTORY_DELETE_VIEW asks about
 	about_open:    bool, // the About modal
@@ -405,6 +408,9 @@ history_window_open :: proc(app: ^App, headless: bool) -> bool {
 	// (the window's close hides it)
 	hw.host.close_asked = proc(h: ^host.Host) { (^App)(h.user).history_window.hide_due = true }
 	hw.host.params      = history_params
+	hw.host.before_input = proc(h: ^host.Host) {
+		(^App)(h.user).history_window.now_ms = i64(time.instant_to_unix_nanoseconds(time.instant_now()) / 1_000_000)
+	}
 	hw.icons, _         = font.load_embedded(&app.shared.fonts, lucide.DATA)
 	hw.host.state.icon_font = hw.icons
 	hw.sort, hw.descending  = .Date, true
@@ -490,6 +496,18 @@ history_pixels :: proc(app: ^App, v: History_Pixels) {
 
 history_after_frame :: proc(app: ^App) {
 	hw := &app.history_window
+	if hw.prefs_due {
+		hw.prefs_due = false
+		app_prefs_changed(app)
+	}
+	if action, ok := hw.action_due.?; ok {
+		hw.action_due = nil
+		if action == .Capture_Region {
+			hw.hide_due = app_trigger(app, .Region)
+		} else if entry := history_find(&hw.history, history_cursor(app)); entry != nil {
+			if action == .Edit { editor_open_file(app, entry.path) } else { pin_picture(app, entry.path) }
+		}
+	}
 	settings_after_frame(app)
 	// (the textures of the entries that left the view; a map as large as the view, not as the history)
 	gone := collections.array_make(u64, 0, context.temp_allocator)
@@ -559,26 +577,27 @@ history_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	hw     := &app.history_window
 	a      := app.settings.appearance
 	choice := prefs_page.appearance_choice(a)
-	choice.glow = 1
+	ui.set_app_look(&app.shared.theme, cliche_look())
 	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &hw.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !hw.theme_shown.light)
 	}
 	bp.base = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = a.font_size, text_pad = 6, cursor = .Arrow}
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 history_build :: proc(h: ^host.Host, _: host.Vec2) {
 	app      := (^App)(h.user)
 	hw       := &app.history_window
 	hw.frame += 1
+	app.announcer.state = &h.state
+	defer { app.announcer.state = nil }
 	// (after rest or device recovery while open, drop empty textures so this build re-requests them from the worker)
 	if gen := app.shared.r.device_generation; hw.textures_gen != gen {
 		history_textures_drop(app)
 		workflow_textures_drop(app)
 		hw.textures_gen = gen
 	}
-	now_ms  := f64(time.instant_to_unix_nanoseconds(time.instant_now())) / 1e6
-	hw.today = timefmt.local_day(now_ms, hw.offset_minutes)
+	hw.today = timefmt.local_day(f64(hw.now_ms), hw.offset_minutes)
 	em      := ui.font_size()
 	history_refresh(app)
 	// (the user's own themes: read again when their file changed; every window shows the new list at its next frame)
@@ -666,7 +685,63 @@ history_views_open :: proc(app: ^App) -> bool {
 
 // The history's mode: the toolbar, the grid or the list in the dock space of the preview, the footer.
 @(private = "file")
+capture_bar :: proc(app: ^App, em: f32) {
+	hw := &app.history_window
+	ui.next({width = ui.fill(), height = ui.px(math.round(em * 4)), axis = .X, cross = .Center})
+	if ui.row(.Center, id = "###capture_bar") {
+		bounds := ui.parent_box().rect
+		width := (bounds.max.x - bounds.min.x) / em
+		compact := width < 68
+		ui.space(ui.SPACE_3)
+		if width > 83 {
+			ui.look_label(.Heading, i18n.tr("Capture"))
+			ui.space(ui.look_space(.Group))
+		}
+		busy := flow_busy(app.flow) || scroll_busy(&app.scroll)
+		if capture_button(HISTORY_ACTIONS[.Capture_Region], width < 31 ? "": i18n.tr("Region"), lucide.SCISSORS, busy, .Primary) {
+			history_action(app, .Capture_Region)
+		}
+		for action in [Settings_Action.Capture_Window, Settings_Action.Capture_Screen, Settings_Action.Capture_Edit] {
+			command := SETTINGS_ACTIONS[action]
+			title := action == .Capture_Window ? i18n.tr("Window"): action == .Capture_Screen ? i18n.tr("Screen"): i18n.tr(command.label)
+			ui.space(action == .Capture_Edit ? ui.ITEM_GAP: ui.CONTROL_GAP)
+			if capture_button(command, compact ? "": title, command.icon, busy) { hw.settings_mode.request = action }
+		}
+		ui.spacer(ui.fill())
+		if record_running(app.record) {
+			_, stopping := app.record.(Record_Stopping)
+			_, discarding := app.record.(Record_Discarding)
+			if ui.button("###stop", compact ? "": i18n.tr("Stop and save"), lucide.SQUARE, {
+					icon_font = ui.lucide_icons(), tip = i18n.tr("Stop and save"), disabled = stopping || discarding,
+				}).clicked { hw.settings_mode.request = Settings_Action.Record }
+		} else {
+			if width > 83 {
+				ui.look_label(.Heading, i18n.tr("Record"))
+				ui.space(ui.ITEM_GAP)
+			}
+			for action in [Settings_Action.Record, Settings_Action.Record_Gif] {
+				command := SETTINGS_ACTIONS[action]
+				ui.space(ui.CONTROL_GAP)
+				if capture_button(command, action == .Record ? "MP4": "GIF", width < 36 ? "": command.icon, busy || record_busy(app.record)) {
+					hw.settings_mode.request = action
+				}
+			}
+		}
+		ui.space(ui.SPACE_3)
+	}
+}
+
+capture_button :: proc(command: ui.Command, title, icon: string, disabled: bool, intent: ui.Intent = .Neutral) -> bool {
+	control := ui.button(command.id, title, icon, {
+			icon_font = ui.lucide_icons(), tip = i18n.tr(command.label), .disabled, .intent,
+		})
+	ui.act_command(control.box, command.id)
+	return control.clicked
+}
+
+@(private = "file")
 history_page :: proc(app: ^App, em: f32) {
+	capture_bar(app, em)
 	history_toolbar(app, em)
 	saves_bar(&app.saves)
 	ui.hline(ui.fill())
@@ -751,7 +826,7 @@ history_palette_chosen :: proc(app: ^App) {
 		flows_at    := settings_at + len(Settings_Action)
 		switch {
 		case i < settings_at: history_action(app, History_Action(i))
-		case i < flows_at: settings_action(app, Settings_Action(i - settings_at))
+		case i < flows_at: hw.settings_mode.request = Settings_Action(i - settings_at)
 			// (a command with arguments, Rename: their values from its form)
 		case: workflow_action(app, Workflow_Action(i - flows_at), c.arguments)
 		}
@@ -761,7 +836,7 @@ history_palette_chosen :: proc(app: ^App) {
 		history_go_to(app, palette_id_number(c.id))
 	} else if c.source == &hw.workflows_source {
 		id := palette_id_number(c.id)
-		workflows_show(app)
+		workflow_mode_enter(app)
 		workflow_show(app, id)
 	}
 }
@@ -792,7 +867,7 @@ history_refresh :: proc(app: ^App) {
 	memory.free(hw.query, context.allocator)
 	hw.query = (strings.clone(query, context.allocator) or_else "")
 	collections.destroy(&hw.shown)
-	since   := history_period_start(hw.period, i64(time.instant_to_unix_nanoseconds(time.instant_now()) / 1_000_000), hw.offset_minutes)
+	since   := history_period_start(hw.period, hw.now_ms, hw.offset_minutes)
 	hw.shown = history_shown(&hw.history, hw.query, hw.filter, hw.sort, hw.descending, since_ms = since)
 	_        = collections.resize(&hw.shown_ids, hw.shown.count)
 
@@ -991,9 +1066,7 @@ history_main :: proc(app: ^App, em: f32) {
 		keys := shortcut_keys(app, .Region)
 		note := keys != "" ?fmt.temp(i18n.tr("Press {}, or click Cliche's icon in the notification area: each capture comes here."), keys): i18n.tr("Click Cliche's icon in the notification area, or run cliche --region: each capture comes here.")
 		if !hw.loaded { note = i18n.tr("Reading the history…") }
-		if ui.empty_state("empty", { icon = lucide.HISTORY, title = i18n.tr("No capture yet"), .note, actions = { { text = i18n.tr("Capture a region"), icon = lucide.SCISSORS, intent = .Primary } } }) == 0 {
-			history_action(app, .Capture_Region)
-		}
+		ui.empty_state("empty", { icon = lucide.HISTORY, title = i18n.tr("No capture yet"), .note })
 		return
 	}
 	if hw.shown_ids.count == 0 {
@@ -1329,6 +1402,19 @@ history_preview_view :: proc(_: ^ui.View, app: ^App) {
 				ui.empty_state("no_picture", {icon = e.missing ?lucide.FILE: lucide.FILM, title = e.missing ?i18n.tr("The file is missing"): i18n.tr("No picture"), note = e.missing ?e.path: ""})
 			}
 		}
+		if picture && !e.missing {
+			ui.next({width = ui.fill(), height = ui.px(em * 3), axis = .X, cross = .Center})
+			if ui.row(.Center, id = "###picture_actions") {
+				ui.spacer(ui.fill())
+				for action in [History_Action.Edit, History_Action.Copy_Picture, History_Action.Pin] {
+					command := HISTORY_ACTIONS[action]
+					ui.space(ui.CONTROL_GAP)
+					title := action == .Edit ? i18n.tr("Edit"): ""
+					if capture_button(command, title, command.icon, false, action == .Edit ? .Primary: .Neutral) { history_action(app, action) }
+				}
+				ui.spacer(ui.fill())
+			}
+		}
 		history_details(hw, e^, em)
 	}
 }
@@ -1505,7 +1591,7 @@ history_dialogs :: proc(app: ^App) {
 		collections.clear(&hw.delete_ids)
 		if ids.count == 0 do return
 		worker_send(&app.worker, Job_History(History_Delete {ids = clone_ids(collections.to_slice(&ids))}))
-		app_announce(app, .Good, ids.count == 1 ?i18n.tr("The file is deleted"): fmt.temp(i18n.tr("{} files are deleted"), ids.count), "", history_window_of(app))
+		ui.announce(&app.announcer, .Good, ids.count == 1 ?i18n.tr("The file is deleted"): fmt.temp(i18n.tr("{} files are deleted"), ids.count), "")
 	case .Cancelled:
 		collections.clear(&hw.delete_ids)
 	case .None:
@@ -1597,7 +1683,7 @@ history_is_picture :: proc(e: History_Entry) -> bool {
 	return e.path != "" && history_kind_picture(e.kind)
 }
 
-@(private = "file")
+@(private = "file", active, nonblocking)
 history_action :: proc(app: ^App, a: History_Action) {
 	hw := &app.history_window
 	if a not_in history_enabled(app) do return
@@ -1629,10 +1715,8 @@ history_action :: proc(app: ^App, a: History_Action) {
 		history_copy_text(app, ids, proc(e: ^History_Entry) -> string { return e.url }, "\n", i18n.tr("The URL is on the clipboard"), i18n.tr("The URLs are on the clipboard"))
 	case .Copy_Text:
 		history_copy_text(app, ids, proc(e: ^History_Entry) -> string { return e.text }, "\n\n", i18n.tr("The text is on the clipboard"), i18n.tr("The texts are on the clipboard"))
-	case .Edit:
-		editor_open_file(app, focus.path)
-	case .Pin:
-		pin_picture(app, focus.path)
+	case .Edit, .Pin:
+		hw.action_due = a
 	case .Open_Url:
 		opened := 0
 
@@ -1670,7 +1754,7 @@ history_action :: proc(app: ^App, a: History_Action) {
 		gone := clone_ids(ids)
 		history_remove(&hw.history, gone)
 		worker_send(&app.worker, Job_History(History_Remove {ids = gone}))
-		app_announce(app, .Good, len(gone) == 1 ?i18n.tr("Removed from the history"): fmt.temp(i18n.tr("{} removed from the history"), len(gone)), len(gone) == 1 ?i18n.tr("The file stays."): i18n.tr("The files stay."), history_window_of(app))
+		ui.announce(&app.announcer, .Good, len(gone) == 1 ?i18n.tr("Removed from the history"): fmt.temp(i18n.tr("{} removed from the history"), len(gone)), len(gone) == 1 ?i18n.tr("The file stays."): i18n.tr("The files stay."))
 	case .Preview:
 		// (a pane the user may have floated or docked elsewhere: it comes back where it was)
 		if ui.view_is_open(&app.views, PREVIEW_VIEW) {
@@ -1694,8 +1778,7 @@ history_action :: proc(app: ^App, a: History_Action) {
 	case .Open_Folder:
 		worker_send(&app.worker, Job_Open_Folder {folder = (strings.clone(app.settings.folder, context.allocator) or_else "")})
 	case .Capture_Region:
-		hw.hide_due = true
-		app_trigger(app, .Region)
+		hw.action_due = a
 	case .Workflows:
 		workflow_mode_enter(app)
 	case .Settings:
@@ -1724,15 +1807,14 @@ history_copy_text :: proc(app: ^App, ids: []u64, field: proc(e: ^History_Entry) 
 	}
 
 	if parts.count == 0 do return
-	if platform.clipboard_set(app.anchor, { text = strings.join(collections.to_slice(&parts), separator, context.temp_allocator) or_else "" }) {
-		app_announce(app, .Good, parts.count == 1 ?one: several, "", history_window_of(app))
-	}
+	ui.window_clipboard_set(strings.join(collections.to_slice(&parts), separator, context.temp_allocator) or_else "")
+	ui.announce(&app.announcer, .Good, parts.count == 1 ?one: several)
 }
 
 // A preference of the history set from the window (written by the worker, applied by app_prefs_changed).
 @(private = "file")
 history_pref :: proc(app: ^App, name, value: string) {
-	if config.set_from_string(&app.prefs, name, value, .User) == .None { app_prefs_changed(app) }
+	if config.set_from_string(&app.prefs, name, value, .User) == .None { app.history_window.prefs_due = true }
 }
 
 @(private = "file")

@@ -60,6 +60,7 @@ Inbox_Item :: struct { verb: Verb, token: string, auto_generation: u64 }
 App :: struct {
 	prefs:        config.Prefs,
 	prefs_writer: config.User_Writer, // the preferences' file, written off this thread
+	prefs_path, workflows_path: string,
 	settings:     Settings,
 	crash_settings: Crash_Settings, // what a crash report says of the preferences
 	anchor:         ^platform.Window,
@@ -142,6 +143,9 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	heap := os.heap_allocator()
 	app  := (memory.new(App, heap) or_else nil)
 	defer memory.free(app, heap)
+	app.prefs_path, app.workflows_path = prefs_file(heap), workflows_file(heap)
+	defer memory.free(app.prefs_path, heap)
+	defer memory.free(app.workflows_path, heap)
 	app.inbox.allocator     = heap
 	app.wakes.allocator     = heap
 	app.editors.allocator   = heap

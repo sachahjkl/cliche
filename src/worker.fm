@@ -128,8 +128,8 @@ worker_start :: proc(w: ^Worker, wake: proc(user: rawptr), wake_user: rawptr) {
 	w.left.allocator    = heap
 	w.wake, w.wake_user = wake, wake_user
 	w.pointer = pointer_on_desktop
-	tasks.start(&w.pool, {threads = 1})
-	tasks.start(&w.copy_pool, {threads = 1})
+	tasks.start(&w.pool, {threads = 1, submission_capacity = 4096})
+	tasks.start(&w.copy_pool, {threads = 1, submission_capacity = 4096})
 	w.started = true
 }
 
@@ -151,14 +151,15 @@ worker_stop :: proc(w: ^Worker) {
 	collections.destroy(&w.results)
 }
 
+@(active, nonblocking)
 worker_send :: proc(w: ^Worker, j: Job) -> bool {
 	heap := os.heap_allocator()
 	it   := (memory.new(Worker_Item, heap) or_else nil)
 	it^   = {w, j}
-	// (a pool not started runs its work on the caller's thread: an app of clichetool shots has no worker, nothing runs)
+	// Shots have no worker. The frame can submit work without locking either pool.
 	pool := &w.pool
 	if _, is_copy := j.(Job_Copy_Encode); is_copy { pool = &w.copy_pool }
-	if !w.started || !tasks.add(pool, worker_item_run, it) {
+	if !w.started || !tasks.submit(pool, worker_item_run, it) {
 		job_free(&it.job)
 		memory.free(it, heap)
 		return false
