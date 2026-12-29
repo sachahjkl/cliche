@@ -12,6 +12,9 @@ AppKit can ask for commands before the first frame or while another editor is cu
 Query and close the palette and the shortcut sheet in the application's view registry with the target editor's instances.
 Menu queries must leave the current editor unchanged.
 
+Offscreen photo tests open real editor hosts. Register the default preferences and shortcuts before the first host
+starts watching them. Use an in-memory theme catalogue and leave the user's profile untouched.
+
 Open a PNG, JPEG, WebP or BMP from Finder, pass an explicit path, use the native Open panel, or drop an image on an editor. The package associates these formats as an alternate editor so it does not displace the user's default.
 
 Finder and the picker deliver paths that only live for the callback. Keep owned paths in a bounded queue and open them after the frame. Finder has no drag data or pointer position. Keep its queue separate from drops and pass its paths to the worker without normalizing their Unicode spelling.

@@ -5,8 +5,10 @@
 #import "std:os"
 #import "std:slice"
 #import "std:testing"
+config :: #import "trame:config"
 #import "trame:platform"
 png :: #import "trame:png"
+prefs_page :: #import "trame:prefs_page"
 #import "trame:render"
 #import "trame:testkit"
 #import "trame:ui"
@@ -151,8 +153,15 @@ darwin_editor_finder_keeps_documents_separate_during_close :: proc(t: ^testing.T
 @(private = "file")
 darwin_photo_test_editor :: proc(t: ^testing.T) -> ^Editor {
 	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return nil }
+	// Each real host watches the registered defaults, even when its surface is offscreen.
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs, context.temp_allocator)
+	app.settings = prefs_read(&app.prefs)
 	app.image_only, app.announcer.mode = true, .Window
 	app.settings.system_title = true
+	app_keymap_start(app)
+	ui.keymap_known(&app.keymap, {EDITOR_OPEN_DARWIN})
+	prefs_page.themes_file_init(&app.themes_file, "", themes())
 	views_start(app, "")
 	testing.cleanup(t, proc(data: rawptr) {
 			app := (^App)(data)
@@ -161,6 +170,7 @@ darwin_photo_test_editor :: proc(t: ^testing.T) -> ^Editor {
 
 			_ = ui.chores_stop()
 			ui.views_destroy(&app.views)
+			prefs_page.themes_file_destroy(&app.themes_file)
 			collections.destroy(&app.standards)
 			collections.destroy(&app.editors)
 			app_free(app)
