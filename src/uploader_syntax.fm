@@ -1122,9 +1122,9 @@ re_emit_ast :: proc(prog: ^Re_Program, nodes: []Re_Ast, id: int) {
 
 		if node.max_rep < 0 {
 			// Unbounded tail: e* or e*?
-			loop_pc  := prog.code.count
-			split_pc := re_emit(prog, Re_Inst {op = .Split})
-			body_pc  := prog.code.count
+			loop\  _pc := prog.code.count
+			split\ _pc := re_emit(prog, Re_Inst {op = .Split})
+			body\  _pc := prog.code.count
 			re_emit_ast(prog, nodes, node.child)
 			re_emit(prog, Re_Inst {op = .Jmp, a = loop_pc})
 			out_pc := prog.code.count
@@ -1138,8 +1138,8 @@ re_emit_ast :: proc(prog: ^Re_Program, nodes: []Re_Ast, id: int) {
 		} else {
 			// Bounded optional tail: (max_rep - min_rep) optional copies
 			for _ in node.min_rep..<node.max_rep {
-				split_pc := re_emit(prog, Re_Inst {op = .Split})
-				body_pc  := prog.code.count
+				split\ _pc := re_emit(prog, Re_Inst {op = .Split})
+				body\  _pc := prog.code.count
 				re_emit_ast(prog, nodes, node.child)
 				out_pc := prog.code.count
 				if node.lazy {

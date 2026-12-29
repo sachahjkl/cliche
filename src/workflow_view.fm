@@ -32,7 +32,7 @@ WORKFLOW_UNDO_MAX :: 100
 // The wait after the last change of a parameter before the file is written (a slider dragged is one change).
 WORKFLOW_SAVE_DELAY_MS :: 700
 // Ems: the list's width, the inspector's.
-WORKFLOW_LIST_EM :: 15
+WORKFLOW_LIST\    _EM :: 15
 WORKFLOW_INSPECTOR_EM :: 19
 
 // What the last run of the workflow shown did to a node.

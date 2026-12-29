@@ -343,6 +343,9 @@ fr L'image garde sa taille
 en The picture cannot be read: it is not a PNG, JPEG, WebP or BMP file, or it is gone.
 fr L'image ne peut pas être lue : ce n'est pas un fichier PNG, JPEG, WebP ou BMP, ou il n'existe plus.
 
+en The image is too large for the editor.
+fr L’image est trop grande pour l’éditeur.
+
 en Not saved
 fr Non enregistrée
 
@@ -394,6 +397,9 @@ fr Mise en ligne…
 en Reading the picture…
 fr Lecture de l'image…
 
+en Open…
+fr Ouvrir…
+
 en Drawing
 fr Dessin
 
@@ -414,6 +420,12 @@ fr Tourner, inverser, redimensionner ou rogner l'image
 
 en Zoom
 fr Zoom
+
+en Screen Capture…
+fr Capture d’écran…
+
+en Save PNG
+fr Enregistrer le PNG
 
 en Done
 fr Terminé
@@ -694,6 +706,57 @@ fr Copiée dans le presse-papiers
 en The picture cannot go to the clipboard
 fr L'image ne peut pas aller dans le presse-papiers
 
+en The capture editor could not open.
+fr Impossible d’ouvrir l’éditeur de capture.
+
+en Cliche needs Screen Recording access in System Settings under Privacy & Security.
+fr Dans Réglages Système, ouvrez Confidentialité et sécurité. Autorisez Cliche à enregistrer l’écran.
+
+en Screen capture is unavailable. It requires macOS 14 or later.
+fr La capture d’écran nécessite macOS 14 ou une version ultérieure.
+
+en The selected display is no longer available.
+fr L’écran sélectionné n’est plus disponible.
+
+en The display could not be captured.
+fr Impossible de capturer l’écran.
+
+en No displays could be listed.
+fr Aucun écran disponible.
+
+en Capturing the display…
+fr Capture de l’écran…
+
+en Listing the displays…
+fr Recherche des écrans…
+
+en List Displays
+fr Lister les écrans
+
+en Dismiss
+fr Fermer
+
+en Previous Display
+fr Écran précédent
+
+en Next Display
+fr Écran suivant
+
+en Capture
+fr Capture
+
+en Some images did not open
+fr Certaines images ne se sont pas ouvertes
+
+en Open the remaining images in a separate request.
+fr Ouvrez les images restantes séparément.
+
+en Open an image
+fr Ouvrir une image
+
+en The image could not be opened
+fr Impossible d’ouvrir l’image
+
 en Save the picture as
 fr Enregistrer l'image sous
 
@@ -825,9 +888,6 @@ fr URL
 
 en Open
 fr Ouvrir
-
-en Capture
-fr Capture
 
 en Open the URL
 fr Ouvrir l'URL

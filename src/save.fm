@@ -29,10 +29,16 @@ Saved :: struct {
 save_shot :: proc(j: ^Job_Save) -> (out: Saved) {
 	defer job_free_save(j)
 	if j.control != nil && intrinsics.atomic_load(&j.control.phase) == .Cancelled { return }
+	if j.export.recorded { j.shot = edit_export_shot(&j.export, j.shot.source) }
 	file := png.encode(j.shot.rgba, j.shot.size.x, j.shot.size.y, .Small)
 	defer memory.free(file, context.allocator)
 	if file == nil { out.error = .Empty; return }
 	if !save_commit(j.control) do return
+	if j.path != "" {
+		if !fsx.write_atomic(j.path, file, fsx.DOCUMENT) { out.error = .Not_Saved; return }
+		out.path, j.path = j.path, ""
+		return
+	}
 	pattern := j.pattern != "" ?j.pattern: DEFAULT_NAME_PATTERN
 	name    := name_expand(pattern, stamp_now(), j.shot.source, context.temp_allocator)
 	out.path, out.error = save_file(file, j.folder, name)
@@ -125,9 +131,10 @@ save_as_shot :: proc(j: ^Job_Save_As) -> (out: Saved) {
 	return
 }
 
-@(private = "file")
 job_free_save :: proc(j: ^Job_Save) {
-	shot_free(&j.shot)
+	if !j.borrowed { shot_free(&j.shot) }
+	edit_export_pixels_free(&j.export)
+	memory.free(j.path, context.allocator)
 	memory.free(j.folder, context.allocator)
 	memory.free(j.pattern, context.allocator)
 }

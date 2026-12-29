@@ -1,0 +1,110 @@
+#module cliche
+
+#import "std:memory"
+#import "std:testing"
+#import "trame:platform"
+#import "trame:ui"
+
+@(test)
+darwin_editor_menu_uses_live_state_and_bindings :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app, context.allocator)
+	defer ui.keymap_destroy(&app.keymap)
+	app.image_only = true
+	ed := memory.new(Editor) or { testing.expect(t, false, "allocate the editor"); return }
+	defer memory.free(ed, context.allocator)
+	ed.app = app
+
+	for item in editor_menu_model_darwin(ed).items {
+		switch item.command {
+		case EDITOR_OPEN_ID_DARWIN:
+			testing.expect(t, item.menu == .File && item.key == "o" && item.mods == {.Ctrl} && !item.disabled,
+				"Open works before a picture loads")
+		case "save_as", "zoom_fit", "duplicate":
+			testing.expect(t, item.disabled, "picture commands need a picture")
+		case "close", "copy", "undo", "redo", "select_all", "paste":
+			testing.expect(t, false, "AppKit already supplies this command")
+		}
+	}
+
+	ui.keymap_known(&app.keymap, {EDITOR_OPEN_DARWIN, EDITOR_ACTIONS[.Save_As]})
+	ui.keymap_bind(&app.keymap, EDITOR_OPEN_ID_DARWIN, {{{.O, {.Ctrl}}, {.P, {.Ctrl}}}})
+	ui.keymap_bind(&app.keymap, EDITOR_ACTIONS[.Save_As].id, {{{.J, {.Ctrl, .Alt}}}})
+	ed.has_picture        = true
+	ed.model.doc.selected = -1 // No annotation is selected in the open picture.
+	saw_open, saw_save   := false, false
+
+	for item in editor_menu_model_darwin(ed).items {
+		switch item.command {
+		case EDITOR_OPEN_ID_DARWIN:
+			saw_open = true
+			testing.expect(t, item.key == "" && !item.disabled, "AppKit cannot represent a sequence, but Open stays clickable")
+		case "save_as":
+			saw_save = true
+			testing.expect(t, item.menu == .File && item.key == "j" && item.mods == {.Ctrl, .Alt} && !item.disabled,
+				"Save As follows the current binding")
+		case "zoom_fit": testing.expect(t, !item.disabled, "enable View commands for an open picture")
+		case "duplicate": testing.expect(t, item.disabled, "do not duplicate an empty selection")
+		}
+	}
+
+	testing.expect(t, saw_open && saw_save, "publish both file commands")
+}
+
+@(test)
+darwin_editor_menu_discards_work_on_close_and_targets_one_window :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app, context.allocator)
+	app.image_only = true
+	first         := memory.new(Editor) or { testing.expect(t, false, "allocate the first editor"); return }
+	defer memory.free(first, context.allocator)
+	second := memory.new(Editor) or { testing.expect(t, false, "allocate the second editor"); return }
+	defer memory.free(second, context.allocator)
+	first.app, first.visible, first.has_picture = app, true, true
+	second.app, second.visible = app, true
+	save := EDITOR_ACTIONS[.Save_As].id
+	testing.expect(t, !editor_menu_choose_darwin(second, save), "recheck the target document before saving")
+	testing.expect(t, editor_menu_choose_darwin(first, save) && first.action_due.? == .Save_As && second.action_due == nil,
+		"queue Save As only on the chosen editor")
+	editor_close_asked(first)
+	testing.expect(t, first.close_due && first.action_due == nil && !editor_menu_choose_darwin(first, save),
+		"close clears a queued save and ignores later choices")
+
+	testing.expect(t, editor_menu_choose_darwin(second, EDITOR_OPEN_ID_DARWIN) && second.open_due && !first.open_due,
+		"queue Open on the empty editor")
+	testing.expect(t, !editor_menu_choose_darwin(second, EDITOR_OPEN_ID_DARWIN), "queue only one Open panel")
+	editor_close_asked(second)
+	testing.expect(t, !second.open_due && !editor_menu_choose_darwin(second, EDITOR_OPEN_ID_DARWIN),
+		"close clears a queued Open even if no picture exists")
+	second.close_due, second.visible = false, false
+	testing.expect(t, !editor_menu_choose_darwin(second, EDITOR_OPEN_ID_DARWIN), "ignore choices while the editor is kept hidden")
+	second.visible = true
+	pending: platform.Darwin_Panel_Request
+	second.file_panel = &pending
+	testing.expect(t, !editor_menu_choose_darwin(second, EDITOR_OPEN_ID_DARWIN), "an attached sheet owns file commands")
+}
+
+@(test)
+darwin_editor_menu_lists_before_capture_and_refuses_an_invalid_selection :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app, context.allocator)
+	app.image_only = true
+	ed := memory.new(Editor) or { testing.expect(t, false, "allocate the editor"); return }
+	defer memory.free(ed, context.allocator)
+	ed.app, ed.visible = app, true
+
+	// Only inspect command state. No native window, dialog or capture backend is opened.
+	window: platform.Window
+	ed.host.win = &window
+	testing.expect(t, editor_menu_choose_darwin(ed, "screen_capture") && ed.screen_capture.action == .List &&
+		ed.screen_capture.work == nil, "the menu queues a list request, never a capture")
+	window.offscreen = true
+	editor_capture_follow_darwin(ed)
+	testing.expect(t, ed.screen_capture.work == nil && !editor_menu_choose_darwin(ed, "screen_capture"),
+		"offscreen editors cannot submit capture work")
+
+	window.offscreen         = false
+	ed.screen_capture.action = .Capture
+	editor_capture_follow_darwin(ed)
+	testing.expect(t, ed.screen_capture.work == nil, "refuse Capture without a selected display")
+}

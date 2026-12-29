@@ -59,9 +59,9 @@ Uploader :: struct {
 	file_form_name: string, // the form field of the file
 	data: string, // a JSON or XML body
 	url:  string, // the URL of the upload, read from the answer ("": the answer itself)
-	thumbnail_url: string,
-	deletion_url:  string,
-	error_message: string, // the host's reason, read from an answer that is not 2xx
+	thumbnail\ _url: string,
+	deletion\  _url: string,
+	error_message:   string, // the host's reason, read from an answer that is not 2xx
 }
 
 uploader_destroy :: proc(u: ^Uploader, allocator: Allocator = context.allocator) {

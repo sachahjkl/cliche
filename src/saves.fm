@@ -88,16 +88,19 @@ saves_bar :: proc(s: ^Saves) {
 	}
 }
 
-save_submit :: proc(app: ^App, job: Job) {
-	ctrl := save_begin(&app.saves)
-	j    := job
+save_submit :: proc(app: ^App, job: Job) -> tasks.Attempt {
+	ctrl    := save_begin(&app.saves)
+	attempt := ctrl.attempt
+	j       := job
 	switch &v in j {
 	case Job_Save: v.control = ctrl
 	case Job_Save_As: v.control = ctrl
 	case: assert(false)
 	}
-	if !worker_send(&app.worker, j) {
-		_ = save_end(&app.saves, ctrl.attempt, {error = .Not_Saved})
+	sent := worker_send(&app.worker, j)
+	if !sent {
+		_ = save_end(&app.saves, attempt, {error = .Not_Saved})
 	}
 	if app.history_window.visible { host.host_settle(&app.history_window.host) }
+	return sent ?attempt: {}
 }

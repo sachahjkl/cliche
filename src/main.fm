@@ -4,6 +4,7 @@
 // it the command and ends at once: on Wayland the compositor binds a key to that command.
 #module cliche
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
@@ -63,6 +64,7 @@ main :: proc() {
 
 run :: proc(all_args: []string) -> cli.Exit {
 	#if CLICHE_SHOTS != "" { return shots_run(CLICHE_SHOTS, len(all_args) > 0 ?all_args[0]: "") }
+	#if target.OS == .Darwin { return run_darwin(all_args) }
 	// (once, before the preferences are read: the folders of the old lowercase name become the vendor's; the log is not
 	// open yet, so a folder that cannot move is said on stderr)
 	if _, why := platform.user_dirs_move(APP_NAME, APP_FOLDER); why != "" {

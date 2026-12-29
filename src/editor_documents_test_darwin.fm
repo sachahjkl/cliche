@@ -1,0 +1,68 @@
+#module cliche
+
+#import "std:collections"
+#import "std:memory"
+#import "std:slice"
+#import "std:testing"
+
+@(test)
+foreground_editor_owns_finder_paths_after_callback :: proc(t: ^testing.T) {
+	// A borrowed path with a combining accent must survive buffer reuse without normalization.
+	PATH :: "/tmp/Carre\u0301 bleu.png"
+	SECOND_PATH :: "/tmp/Champ rouge.png"
+	bytes := slice.clone(transmute([]byte) PATH, context.allocator) or {
+		testing.expect(t, false, "allocate the borrowed Finder path")
+		return
+	}
+	defer memory.free(bytes, context.allocator)
+	ed := memory.new(Editor, context.allocator) or {
+		testing.expect(t, false, "allocate the editor state")
+		return
+	}
+	defer memory.free(ed, context.allocator)
+	ed.host.user = ed
+	// A pending drop must stay in its own queue.
+	DROP :: "/tmp/Dropped.png"
+	_ = collections.append(&ed.drops, DROP)
+	defer collections.destroy(&ed.drops)
+	queue := &ed.finder_documents
+	defer {
+		for path in collections.to_slice(queue) { memory.free(path, context.allocator) }
+
+		collections.destroy(queue)
+	}
+	paths := [transmute(string) bytes, SECOND_PATH]
+	editor_open_documents_darwin(&ed.host, paths)
+	// Reuse both the path's storage and the array that carried it.
+	slice.fill(bytes, 0)
+	paths = {}
+	if !testing.expect_value(t, queue.count, len(paths)) do return
+	testing.expect_value(t, queue.data[0], PATH)
+	testing.expect_value(t, queue.data[1], SECOND_PATH)
+	testing.expect(t, slice.equal(collections.to_slice(&ed.drops), []string {DROP}), "keep the drop queued separately")
+}
+
+@(test)
+foreground_editor_bounds_finder_paths_across_batches :: proc(t: ^testing.T) {
+	// Leave room for only the first entry of the next batch.
+	PATH :: "/tmp/First batch.png"
+	LAST_ACCEPTED :: "/tmp/Last accepted.png"
+	REFUSED :: "/tmp/Over the limit.png"
+	queue: collections.Array(string)
+	defer {
+		for path in collections.to_slice(&queue) { memory.free(path, context.allocator) }
+
+		collections.destroy(&queue)
+	}
+	first: [EDITOR_DROP_MOST - 1]string
+	slice.fill(first, PATH)
+	if !testing.expect(t, editor_queue_documents_darwin(&queue, first), "accept a batch below the window limit") do return
+	testing.expect(t, !editor_queue_documents_darwin(&queue, {LAST_ACCEPTED, REFUSED}), "report the unopened path")
+	if !testing.expect_value(t, queue.count, EDITOR_DROP_MOST) do return
+
+	for path in collections.to_slice(&queue)[:len(first)] { testing.expect_value(t, path, PATH) }
+
+	testing.expect_value(t, queue.data[len(first)], LAST_ACCEPTED)
+	testing.expect(t, !editor_queue_documents_darwin(&queue, {REFUSED}), "refuse further opens until the queue drains")
+	testing.expect_value(t, queue.count, EDITOR_DROP_MOST)
+}

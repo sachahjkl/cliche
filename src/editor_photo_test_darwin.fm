@@ -1,0 +1,196 @@
+#module cliche
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:testing"
+#import "trame:platform"
+png :: #import "trame:png"
+#import "trame:render"
+#import "trame:testkit"
+#import "trame:ui"
+
+@(test)
+darwin_editor_prepares_and_rebinds_photos :: proc(t: ^testing.T) {
+	ed := darwin_photo_test_editor(t)
+	if ed == nil do return
+	pixel :: [4]u8 {187, 83, 139, 128} // non-grey, half-transparent source
+	size :: [2]int {1, 1}
+	path := darwin_photo_test_file(t, size, pixel)
+	if path == "" do return
+	defer memory.free(path, os.heap_allocator())
+	r := &ed.app.shared.r
+	if !testing.expect_value(t, render.blend_space(r), render.Blend_Space.Linear) do return
+
+	editor_load_file(ed, path)
+	if !darwin_photo_test_receive(t, ed) do return
+	if !testing.expect(t, ed.has_picture && slice.equal(ed.shot.rgba, pixel[:]), "keep the original straight RGBA") do return
+	photo    := &ed.metal_photo
+	prepared := photo.prepared
+	texture  := editor_metal_texture(ed, r)
+	if !testing.expect(t, prepared != nil && texture != 0, "bind the decoded photo") do return
+	version := render.texture_version(r, texture)
+	testing.expect_value(t, editor_metal_texture(ed, r), texture)
+	testing.expect_value(t, render.texture_version(r, texture), version)
+	render.kept_release(&ed.tex)
+	testing.expect(t, editor_metal_texture(ed, r) != 0 && photo.prepared == prepared, "rebind without preparing again")
+
+	render.set_blend_space(r, .Srgb)
+	testing.expect_value(t, editor_metal_texture(ed, r), render.Texture(0))
+	editor_export_start(ed, .Copy)
+	testing.expect(t, ed.export_wait && !ed.exporting, "wait to record the export in the new space")
+	editor_metal_follow(ed)
+	if !darwin_photo_test_receive(t, ed) do return
+	texture = editor_metal_texture(ed, r)
+	if !testing.expect(t, texture != 0 && !editor_metal_pending(ed), "bind after preparing the new space") do return
+	testing.expect_value(t, render.texture_space(r, texture), render.Blend_Space.Srgb)
+	testing.expect(t, slice.equal(ed.shot.rgba, pixel[:]), "changing space preserves the original straight RGBA")
+
+	render.set_blend_space(r, .Linear)
+	editor_metal_follow(ed)
+	editor_close(ed)
+	testing.expect(t, !ed.has_picture && ed.shot.rgba == nil && photo.source == nil && photo.prepared == nil,
+		"closing releases the editor's references while preparation can still run")
+}
+
+@(test)
+darwin_editor_discards_cancelled_and_failed_photo_loads :: proc(t: ^testing.T) {
+	ed := darwin_photo_test_editor(t)
+	if ed == nil do return
+	first\ _pixel :: [4]u8 {204, 68, 153, 255}
+	next\  _pixel :: [4]u8 {31, 175, 201, 128}
+	size :: [2]int {1, 1}
+	first := darwin_photo_test_file(t, size, first_pixel)
+	defer memory.free(first, os.heap_allocator())
+	next := darwin_photo_test_file(t, size, next_pixel)
+	defer memory.free(next, os.heap_allocator())
+	wide      := [2]int {render.max_texture_size(&ed.app.shared.r) + 1, size.y}
+	oversized := darwin_photo_test_file(t, wide, first_pixel)
+	defer memory.free(oversized, os.heap_allocator())
+	if first == "" || next == "" || oversized == "" do return
+
+	editor_load_file(ed, first)
+	if !testing.expect(t, testkit.await(&ed.host.state, ui.posts_pending), "queue the first photo before cancelling") do return
+	editor_close(ed)
+	_ = ui.drain_posts(&ed.host.state)
+	testing.expect(t, ed.metal_photo.ready == nil && !ed.has_picture, "a queued result cannot reopen a closed editor")
+
+	editor_show(ed)
+	editor_load_file(ed, first)
+	if !testing.expect(t, testkit.await(&ed.host.state, ui.posts_pending), "queue the first photo before replacing its request") do return
+	editor_load_file(ed, next)
+	if !darwin_photo_test_receive(t, ed) do return
+	if !testing.expect(t, ed.has_picture && slice.equal(ed.shot.rgba, next_pixel[:]), "keep only the newest request") do return
+	prepared := ed.metal_photo.prepared
+	if !testing.expect(t, prepared != nil, "retain a preparation of the open photo") do return
+
+	editor_load_file(ed, oversized)
+	if !darwin_photo_test_receive(t, ed) do return
+	testing.expect(t, ed.load_problem != "" && ed.metal_photo.prepared == prepared && slice.equal(ed.shot.rgba, next_pixel[:]),
+		"refuse an unpreparable photo and keep the open one")
+
+	editor_load_file(ed, first)
+	if !darwin_photo_test_receive(t, ed) do return
+	testing.expect(t, ed.load_problem == "" && slice.equal(ed.shot.rgba, first_pixel[:]), "replace the open photo after a successful retry")
+	testing.expect(t, ed.metal_photo.prepared != prepared && editor_metal_texture(ed, &ed.app.shared.r) != 0,
+		"bind a new preparation even when the photo has the same size")
+}
+
+@(private = "file")
+darwin_photo_test_receive :: proc(t: ^testing.T, ed: ^Editor) -> bool {
+	if !testing.expect(t, testkit.await(ed, proc(ed: ^Editor) -> bool {
+				_ = ui.drain_posts(&ed.host.state)
+				return ed.metal_photo.ready != nil
+			}), "receive the worker's result before the deadline") do return false
+	editor_metal_follow(ed)
+	return true
+}
+
+@(test)
+darwin_editor_finder_keeps_documents_separate_during_close :: proc(t: ^testing.T) {
+	first := darwin_photo_test_editor(t)
+	if first == nil do return
+	app := first.app
+	if !testing.expect_value(t, render.renderer_backend(&app.shared.r), render.Backend.Metal) do return
+	// A single opaque pixel distinguishes the documents without opening any real files.
+	size :: [2]int {1, 1}
+	first\ _pixel :: [4]u8 {204, 68, 153, 255}
+	next\  _pixel :: [4]u8 {31, 175, 201, 255}
+	first_path := darwin_photo_test_file(t, size, first_pixel)
+	defer memory.free(first_path, os.heap_allocator())
+	next_path := darwin_photo_test_file(t, size, next_pixel)
+	defer memory.free(next_path, os.heap_allocator())
+	if first_path == "" || next_path == "" do return
+
+	editor_open_documents_darwin(&first.host, {first_path})
+	editor_after_frame(first)
+	if !darwin_photo_test_receive(t, first) do return
+	two_documents :: 2 // The already occupied editor cannot take another document.
+	editor_open_documents_darwin(&first.host, {next_path})
+	editor_after_frame(first)
+	if !testing.expect_value(t, app.editors.count, two_documents) do return
+	second := app.editors.data[two_documents - 1]
+	if !testing.expect(t, platform.is_offscreen(second.host.win), "the separate editor stays offscreen") do return
+	if !darwin_photo_test_receive(t, second) do return
+	testing.expect(t, slice.equal(first.shot.rgba, first_pixel[:]) && slice.equal(second.shot.rgba, next_pixel[:]),
+		"preserve the open image when Finder delivers a different image")
+
+	editor_open_documents_darwin(&first.host, {next_path})
+	editor_close_asked(first)
+	editor_after_frame(first)
+	three_editors :: two_documents + 1 // The closing editor is still in the app until the sweep.
+	if !testing.expect_value(t, app.editors.count, three_editors) do return
+	third := app.editors.data[three_editors - 1]
+	if !testing.expect(t, !first.visible && second.visible && third.visible && platform.is_offscreen(third.host.win),
+		"deliver Finder's request without reopening the closing editor") do return
+	if !darwin_photo_test_receive(t, third) do return
+	testing.expect(t, slice.equal(third.shot.rgba, next_pixel[:]), "keep Finder's pending document")
+}
+
+@(private = "file")
+darwin_photo_test_editor :: proc(t: ^testing.T) -> ^Editor {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return nil }
+	app.image_only, app.announcer.mode = true, .Window
+	app.settings.system_title = true
+	views_start(app, "")
+	testing.cleanup(t, proc(data: rawptr) {
+			app := (^App)(data)
+
+			for app.editors.count > 0 { editor_dispose(app.editors.data[app.editors.count - 1]) }
+
+			_ = ui.chores_stop()
+			ui.views_destroy(&app.views)
+			collections.destroy(&app.standards)
+			collections.destroy(&app.editors)
+			app_free(app)
+			memory.free(app, context.allocator)
+		}, app)
+	ed := editor_open(app, headless = true)
+	if !testing.expect(t, ed != nil, "open an offscreen editor") do return nil
+	editor_show(ed)
+	return ed
+}
+
+@(private = "file")
+darwin_photo_test_file :: proc(t: ^testing.T, size: [2]int, pixel: [4]u8) -> string {
+	Fixture :: struct { t: ^testing.T, size: [2]int, pixel: [4]u8, path: string }
+	fixture := Fixture {.t, .size, .pixel}
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			fixture       := (^Fixture)(data)
+			width, height := fixture.size.x, fixture.size.y
+			pixels        := memory.make_slice([4]u8, width * height) or { return }
+			defer memory.free(pixels, context.allocator)
+
+			slice.fill(pixels, fixture.pixel)
+			encoded := png.encode(slice.to_bytes(pixels), width, height, .Fast)
+			defer memory.free(encoded, context.allocator)
+			folder := testkit.temp_folder(fixture.t)
+			path   := path_join(folder, "photo.png")
+			if encoded != nil && write_file(path, encoded) {
+				fixture.path = path_join(folder, "photo.png", os.heap_allocator())
+			}
+		}, &fixture)
+	testing.expect(t, fixture.path != "", "write the PNG fixture on the worker")
+	return fixture.path
+}

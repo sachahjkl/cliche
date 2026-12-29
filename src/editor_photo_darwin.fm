@@ -1,0 +1,199 @@
+#module cliche
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+host :: #import "trame:host"
+i18n :: #import "trame:i18n"
+#import "trame:render"
+#import "trame:ui"
+
+Editor_Metal_Photo :: struct {
+	task:     ui.Task_Slot,
+	ready:    ^Editor_Metal_Work,
+	source:   ^Editor_Metal_Source,
+	prepared: ^render.Metal_Prepared_Texture,
+	space:    Maybe(render.Blend_Space), // the space of the preparation or the latest attempt
+	loading:  bool, // a file load, rather than a new preparation of the same pixels
+}
+
+Editor_Metal_Source :: struct {
+	shot: Shot,
+	refs: int, // the editor and each task that still reads its original RGBA
+}
+
+Editor_Metal_Work :: struct {
+	editor:   ^Editor, // only the delivery callback can use this pointer
+	path:     string,
+	source:   ^Editor_Metal_Source,
+	prepared: ^render.Metal_Prepared_Texture,
+	space:    render.Blend_Space,
+}
+
+editor_metal_load :: proc(ed: ^Editor, path: string) {
+	editor_metal_cancel(ed)
+	photo := &ed.metal_photo
+	if photo.prepared == nil { photo.space = nil }
+	heap := os.heap_allocator()
+	work := memory.new(Editor_Metal_Work, heap) or_else nil
+	if work == nil { editor_metal_load_problem(ed, i18n.tr("The picture cannot be read.")); return }
+	work.path = strings.clone(path, heap) or_else ""
+	if work.path == "" {
+		editor_metal_work_free(work)
+		editor_metal_load_problem(ed, i18n.tr("The picture cannot be read."))
+		return
+	}
+	photo.loading = true
+	editor_metal_submit(ed, work, render.blend_space(&ed.app.shared.r))
+}
+
+@(private = "file")
+editor_metal_submit :: proc(ed: ^Editor, work: ^Editor_Metal_Work, space: render.Blend_Space) {
+	work.editor, work.space = ed, space
+	ui.task_latest(&ed.host.state, &ed.metal_photo.task, editor_metal_prepare, editor_metal_ready, work, editor_metal_work_free)
+	host.host_settle(&ed.host)
+}
+
+editor_metal_prepare :: proc(data: rawptr) {
+	work := (^Editor_Metal_Work)(data)
+	if work.source == nil {
+		heap       := os.heap_allocator()
+		source     := memory.new(Editor_Metal_Source, heap) or { return }
+		source.refs = 1 // the task owns the new source until delivery
+		work.source = source
+		rgba, size, ok := editor_load_pixels(work.path, heap)
+		source.shot     = {.rgba, .size, source = .Region}
+		if !ok do return
+	}
+	shot         := work.source.shot
+	work.prepared = render.metal_prepare_rgba(shot.rgba, shot.size.x, shot.size.y, work.space)
+}
+
+@(private = "file")
+editor_metal_ready :: proc(data: rawptr, _: u64) {
+	work := (^Editor_Metal_Work)(data)
+	ed   := work.editor
+	ed.metal_photo.ready = work
+	host.host_settle(&ed.host)
+}
+
+// Keep delivery after the frame: accepting a file can show the editor.
+editor_metal_follow :: proc(ed: ^Editor) {
+	if ed.close_due do return
+	photo := &ed.metal_photo
+	if photo.loading && ed.png_save.id != 0 do return
+	if work := photo.ready; work != nil {
+		photo.ready = nil
+		defer editor_metal_work_free(work)
+		if photo.loading {
+			photo.loading = false
+			editor_metal_accept(ed, work)
+		} else if work.space == render.blend_space(&ed.app.shared.r) {
+			photo.prepared, work.prepared = work.prepared, nil
+			if photo.prepared == nil { editor_metal_display_problem(ed) }
+		}
+	} else if photo.loading {
+		if !ui.task_pending(&photo.task) {
+			photo.loading = false
+			editor_metal_load_problem(ed, i18n.tr("The picture cannot be read."))
+		}
+		return
+	}
+	if photo.source == nil do return
+	space := render.blend_space(&ed.app.shared.r)
+	if attempted, known := photo.space.?; known && attempted == space do return
+
+	editor_metal_cancel(ed)
+	render.kept_release(&ed.tex)
+	render.metal_prepared_release(photo.prepared)
+	photo.prepared, photo.space = nil, space
+	work := memory.new(Editor_Metal_Work, os.heap_allocator()) or_else nil
+	if work == nil { editor_metal_display_problem(ed); return }
+	_ = intrinsics.atomic_add(&photo.source.refs, 1)
+	work.source = photo.source
+	editor_metal_submit(ed, work, space)
+	if !ui.task_pending(&photo.task) { editor_metal_display_problem(ed) }
+}
+
+editor_metal_accept :: proc(ed: ^Editor, work: ^Editor_Metal_Work) {
+	if work.source == nil { editor_metal_load_problem(ed, i18n.tr("The picture cannot be read.")); return }
+	if work.source.shot.rgba == nil {
+		editor_metal_load_problem(ed, i18n.tr("The picture cannot be read: it is not a PNG, JPEG, WebP or BMP file, or it is gone."))
+		return
+	}
+	shot  := work.source.shot
+	limit := render.max_texture_size(&ed.app.shared.r)
+	if shot.size.x > limit || shot.size.y > limit {
+		editor_metal_load_problem(ed, i18n.tr("The image is too large for the editor."))
+		return
+	}
+	if work.prepared == nil || !editor_set_shot(ed, shot) {
+		editor_metal_load_problem(ed, i18n.tr("The picture could not be made"))
+		return
+	}
+	photo := &ed.metal_photo
+	photo.source, work.source     = work.source, nil
+	photo.prepared, work.prepared = work.prepared, nil
+	photo.space = work.space
+	host.host_settle(&ed.host)
+}
+
+editor_metal_pending :: proc(ed: ^Editor) -> bool {
+	photo        := &ed.metal_photo
+	space, known := photo.space.?
+	return photo.source != nil && (!known || space != render.blend_space(&ed.app.shared.r) ||
+		!photo.loading && (photo.ready != nil || ui.task_pending(&photo.task)))
+}
+
+editor_metal_texture :: proc(ed: ^Editor, renderer: ^render.Renderer) -> render.Texture {
+	return render.metal_kept_texture(renderer, &ed.tex, ed.metal_photo.prepared)
+}
+
+editor_metal_cancel :: proc(ed: ^Editor) {
+	photo := &ed.metal_photo
+	ui.task_cancel(&photo.task)
+	if photo.ready != nil { editor_metal_work_free(photo.ready) }
+	photo.ready, photo.loading = nil, false
+}
+
+editor_metal_drop :: proc(ed: ^Editor) {
+	editor_metal_cancel(ed)
+	photo := &ed.metal_photo
+	render.metal_prepared_release(photo.prepared)
+	if photo.source != nil {
+		// The source owns the bytes; the editor's shot only borrows them.
+		ed.shot = {}
+		editor_metal_source_release(photo.source)
+	}
+	photo^ = {}
+}
+
+@(private = "file")
+editor_metal_work_free :: proc(data: rawptr) {
+	work := (^Editor_Metal_Work)(data)
+	render.metal_prepared_release(work.prepared)
+	editor_metal_source_release(work.source)
+	heap := os.heap_allocator()
+	memory.free(work.path, heap)
+	memory.free(work, heap)
+}
+
+editor_metal_source_release :: proc(source: ^Editor_Metal_Source) {
+	if source == nil || intrinsics.atomic_sub(&source.refs, 1) != 1 do return
+	heap := os.heap_allocator()
+	memory.free(source.shot.rgba, heap)
+	memory.free(source, heap)
+}
+
+@(private = "file")
+editor_metal_load_problem :: proc(ed: ^Editor, problem: string) {
+	ed.load_problem = problem
+	host.host_settle(&ed.host)
+	if ed.has_picture { app_announce(ed.app, .Bad, problem, "", &ed.host) }
+}
+
+@(private = "file")
+editor_metal_display_problem :: proc(ed: ^Editor) {
+	app_announce(ed.app, .Bad, i18n.tr("The picture could not be made"), "", &ed.host)
+}

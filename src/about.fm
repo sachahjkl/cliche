@@ -12,8 +12,8 @@ prefs_page :: #import "trame:prefs_page"
 #import "trame:render"
 #import "trame:ui"
 
-ABOUT_WEBSITE_URL :: "https://cliche.froment.software/"
-ABOUT_RELEASES_URL :: "https://cliche.froment.software/changelog/"
+ABOUT_WEBSITE\  _URL :: "https://cliche.froment.software/"
+ABOUT_RELEASES\ _URL :: "https://cliche.froment.software/changelog/"
 ABOUT_REPOSITORY_URL :: "https://github.com/sachahjkl/cliche"
 
 // Shows the main window with the About modal open (tray menu).
@@ -44,6 +44,7 @@ capture_backend_name :: proc(b: capture.Backend) -> string {
 	case .Portal: return "Portal"
 	case .X11: return "X11"
 	case .Windows: return "Windows"
+	case .ScreenCaptureKit: return "ScreenCaptureKit"
 	}
 	return "None"
 }

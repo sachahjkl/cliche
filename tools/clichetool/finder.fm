@@ -1,0 +1,132 @@
+#module clichetool
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+bmp :: #import "std:media/image/bmp"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+time :: #import "std:temporal"
+cdp :: #import "trame:cdp"
+toolbox :: #import "trame:toolbox"
+
+@(private = "file")
+Finder_Picture :: struct {
+	name: string,
+	width, height: int,
+	pixel:         [4]u8,
+}
+
+// Different dimensions identify the source. Pure primaries expose channel swaps in Metal readback.
+@(private) FINDER_COLD :: Finder_Picture {"Red field.png", 512, 384, {255, 0, 0, 255}}
+// The combining acute accent exercises the spelling Finder can send to the editor.
+@(private) FINDER_WARM :: Finder_Picture {"Carre\u0301 bleu.bmp", 320, 256, {0, 0, 255, 255}}
+// Allow the initial decode, upload and asynchronous readback on the isolated runner.
+@(private = "file") FINDER_PICTURE_LIMIT :: 10 * time.Second
+
+prepare_finder :: proc(directory: string) -> (cold, warm, why: string) {
+	paths: [2]string
+
+	for fixture, index in [FINDER_COLD, FINDER_WARM] {
+		paths[index] = fmt.temp("{}/{}", directory, fixture.name)
+		pixels := memory.make_slice([4]u8, fixture.width * fixture.height, context.temp_allocator) or {
+			return "", "", "cannot allocate the Finder test picture"
+		}
+		slice.fill(pixels, fixture.pixel)
+		if strings.has_suffix(fixture.name, ".bmp") {
+			// A 24-bit BMP has no alpha channel for a decoder to misinterpret.
+			BMP_OPAQUE_BITS :: 24
+			data := bmp.encode({ width = fixture.width, height = fixture.height, pixels = slice.to_bytes(pixels) }, BMP_OPAQUE_BITS, context.temp_allocator) or {
+				return "", "", fmt.temp("cannot encode {}", fixture.name)
+			}
+			if os.write_entire_file(paths[index], data) != .None do return "", "", fmt.temp("cannot write {}", fixture.name)
+		} else if !cdp.png_write(paths[index], { fixture.width, fixture.height, slice.to_bytes(pixels) }) {
+			return "", "", fmt.temp("cannot write {}", fixture.name)
+		}
+	}
+
+	return paths[0], paths[1], ""
+}
+
+validate_finder :: proc(first: ^cdp.Client, _: string, warm: bool) -> string {
+	if !warm {
+		if why := finder_picture(first, FINDER_COLD); why != "" do return why
+		return finder_annotate(first)
+	}
+
+	// A Trame target is one native window. Keep the first connection for the edit check.
+	port := toolbox.free_port() or { return "no loopback port for the second editor" }
+	if !cdp.debug_set(first, "Cliche editor/second port", fmt.temp("{}", port)) {
+		return fmt.temp("cannot request the second editor endpoint: {}", first.failure)
+	}
+	second, connected, _ := cdp.connect_wait(port, FINDER_PICTURE_LIMIT)
+	if !connected do return "the second editor did not serve its endpoint"
+	defer cdp.close(&second)
+	cdp.set_read_limit(&second, FINDER_PICTURE_LIMIT)
+	frame := cdp.call(&second, "Page.getFrameTree") or { return "cannot identify the second editor target" }
+
+	for name in ["frameTree", "frame", "id"] {
+		object := frame.(json.Object) or { return "invalid second editor frame tree" }
+		frame   = json.object_get(&object, name) or { return "missing second editor frame identifier" }
+	}
+
+	identifier := cdp.str(frame)
+	if identifier == "" do return "empty second editor frame identifier"
+	if why := cdp.wait_watches(first, { { "Cliche editor/second frame", identifier } }, FINDER_PICTURE_LIMIT); why != "" do return why
+	if why := finder_picture(&second, FINDER_WARM); why != "" do return why
+	return finder_document(first, FINDER_COLD, edited = true)
+}
+
+@(private = "file")
+finder_document :: proc(client: ^cdp.Client, fixture: Finder_Picture, edited: bool) -> string {
+	return cdp.wait_watches(client, {
+			{"Cliche editor/visible", "true"},
+			{"Cliche editor/picture ready", "true"},
+			{"Cliche editor/width", fmt.temp("{}", fixture.width)},
+			{"Cliche editor/height", fmt.temp("{}", fixture.height)},
+			{ "Cliche editor/annotations", "1" if edited else "0" },
+			{ "Cliche editor/edited", "true" if edited else "false" },
+		}, FINDER_PICTURE_LIMIT)
+}
+
+@(private = "file")
+finder_picture :: proc(client: ^cdp.Client, fixture: Finder_Picture) -> string {
+	if why := finder_document(client, fixture, edited = false); why != "" do return why
+	data := cdp.screenshot(client, allocator = context.temp_allocator) or {
+		return fmt.temp("cannot capture the editor: {}", client.failure)
+	}
+	frame := cdp.png_decode(data, context.temp_allocator) or { return "the editor returned an invalid screenshot" }
+	if frame.width <= 0 || frame.height <= 0 do return "the editor returned an empty screenshot"
+	pixels := slice.from_bytes([4]u8, frame.pixels)
+	centre := pixels[(frame.height / 2) * frame.width + frame.width / 2]
+	if centre != fixture.pixel {
+		return fmt.temp("expected {} at the centre of {}, got {}", fixture.pixel, fixture.name, centre)
+	}
+	return ""
+}
+
+@(private = "file")
+finder_annotate :: proc(client: ^cdp.Client) -> string {
+	width, height, sized := cdp.window_size(client)
+	if !sized || width <= 0 || height <= 0 do return "cannot locate the first editor canvas"
+	if !cdp.key(client, "a") do return fmt.temp("cannot select Arrow: {}", client.failure)
+	// Draw inside the image without crossing the centre used for the pixel check.
+	STROKE_HALF_WIDTH :: 32
+	STROKE_OFFSET :: 32
+	y := height / 2 - STROKE_OFFSET
+	steps := []struct { kind: string, x: f64, buttons: int } {
+		{"mousePressed", width / 2 - STROKE_HALF_WIDTH, 1},
+		{"mouseMoved", width / 2 + STROKE_HALF_WIDTH, 1},
+		{"mouseReleased", width / 2 + STROKE_HALF_WIDTH, 0},
+	}
+
+	for step in steps {
+		_, sent := cdp.call(client, "Input.dispatchMouseEvent", fmt.temp(
+				`{{"type":"{}","x":{},"y":{},"button":"left","buttons":{},"clickCount":1}}`,
+				step.kind, step.x, y, step.buttons))
+		if !sent do return fmt.temp("cannot draw an arrow: {}", client.failure)
+	}
+
+	return finder_document(client, FINDER_COLD, edited = true)
+}

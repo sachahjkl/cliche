@@ -1,0 +1,110 @@
+#module cliche
+
+#import "std:os"
+base :: #import "trame:base"
+#import "trame:debug"
+#import "trame:devtools"
+host :: #import "trame:host"
+#import "trame:platform"
+#import "trame:render"
+tasks :: #import "trame:tasks"
+
+// Toolbox supplies the first port. The Finder check requests a separate port for the next editor.
+Darwin_Editor_Devtools :: struct {
+	pool:   tasks.Pool,
+	active: bool,
+	first, second:  Darwin_Editor_Endpoint,
+	requested_port: u16,
+}
+
+@(private = "file")
+Darwin_Editor_Endpoint :: struct {
+	editor: ^Editor,
+	server: Atomic(^devtools.Server),
+	port:   u16,
+}
+
+// One submission per window served by this diagnostic session.
+@(private = "file") DARWIN_EDITOR_ENDPOINTS :: 2
+
+editor_devtools_start_darwin :: proc(app: ^App, session: ^Darwin_Editor_Devtools) {
+	if !devtools.TRAME_DEVTOOLS || os.get_env("TRAME_DEVTOOLS", context.temp_allocator) == "" do return
+	base.restrict_if_elevated()
+	if base.restricted() do return
+	// Listener startup is serial. No socket bind or thread join runs during a frame.
+	tasks.start(&session.pool, {threads = 1, submission_capacity = DARWIN_EDITOR_ENDPOINTS})
+	session.active = true
+	app.editor_devtools_darwin = session
+}
+
+editor_devtools_stop_darwin :: proc(session: ^Darwin_Editor_Devtools) {
+	if !session.active do return
+	_ = tasks.stop(&session.pool)
+	devtools.stop(session.second.server.load(.Acquire))
+	devtools.stop(session.first.server.load(.Acquire))
+}
+
+editor_devtools_attach_darwin :: proc(ed: ^Editor) {
+	session := (^Darwin_Editor_Devtools)(ed.app.editor_devtools_darwin)
+	if session == nil do return
+	if session.first.editor == nil {
+		session.first.editor = ed
+		editor_devtools_listen_darwin(session, &session.first)
+	} else if session.second.editor == nil {
+		session.second.editor = ed
+	} else {
+		return
+	}
+	ed.host.before_input = editor_devtools_service_darwin
+	debug.panel(&ed.host.state, "Cliche editor", editor_debug_darwin, ed)
+}
+
+// Keep the window alive until its listener has stopped, even if the user closes it.
+editor_devtools_keeps_darwin :: proc(ed: ^Editor) -> bool {
+	session := (^Darwin_Editor_Devtools)(ed.app.editor_devtools_darwin)
+	return session != nil && session.second.editor == ed
+}
+
+@(private = "file")
+editor_devtools_listen_darwin :: proc(session: ^Darwin_Editor_Devtools, endpoint: ^Darwin_Editor_Endpoint) {
+	_ = tasks.submit(&session.pool, proc(data: rawptr) {
+			endpoint := (^Darwin_Editor_Endpoint)(data)
+			win      := endpoint.editor.host.win
+			server   := devtools.start_from_env(win, APP_NAME) if endpoint.port == 0 else
+			devtools.start(win, int(endpoint.port), APP_NAME)
+			endpoint.server.store(server, .Release)
+			platform.wake(win)
+		}, endpoint)
+}
+
+@(private = "file")
+editor_devtools_service_darwin :: proc(h: ^host.Host) {
+	ed       := (^Editor)(h.user)
+	session  := (^Darwin_Editor_Devtools)(ed.app.editor_devtools_darwin)
+	endpoint := &session.first if ed == session.first.editor else &session.second
+	if session.second.editor != nil && session.second.port == 0 && session.requested_port != 0 {
+		session.second.port = session.requested_port
+		editor_devtools_listen_darwin(session, &session.second)
+	}
+	// Readbacks belong to a renderer surface. The host scopes its draw separately.
+	renderer := &h.shared.r
+	render.surface_scope(renderer, &h.surface)
+	devtools.service(endpoint.server.load(.Acquire), &h.state, renderer)
+}
+
+@(private = "file")
+editor_debug_darwin :: proc(ed: ^Editor) {
+	debug.watch("visible", ed.visible)
+	debug.watch("picture ready", ed.has_picture && ed.tex.texture != 0)
+	if ed.has_picture {
+		debug.watch("width", ed.shot.size.x)
+		debug.watch("height", ed.shot.size.y)
+		debug.watch("annotations", ed.model.doc.shapes.count)
+		debug.watch("edited", edit_changed(&ed.model))
+	}
+	session := (^Darwin_Editor_Devtools)(ed.app.editor_devtools_darwin)
+	if ed != session.first.editor do return
+	_ = debug.number("second port", &session.requested_port)
+	// The first endpoint vouches for the second endpoint's frame ID.
+	if server := session.second.server.load(.Acquire); server != nil { debug.watch("second frame", server.id) }
+}

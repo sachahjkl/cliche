@@ -1,0 +1,178 @@
+#module cliche
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+host :: #import "trame:host"
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+#import "trame:platform"
+#import "trame:ui"
+
+EDITOR_OPEN_ID_DARWIN :: "open_image"
+EDITOR_OPEN_DARWIN := ui.Command {
+	id = EDITOR_OPEN_ID_DARWIN, label = i18n.later("Open…"), keys = {{.O, {.Ctrl}}}, icon = lucide.FOLDER_OPEN,
+}
+
+editor_closing_darwin :: proc(ed: ^Editor) -> bool {
+	return ed.close_due || ed.drop_due || ed.close_after_export ||
+	ed.app != nil && ui.view_is_open(&ed.app.views, EDITOR_DROP_VIEW, ed.name)
+}
+
+editor_open_enabled_darwin :: proc(ed: ^Editor) -> bool {
+	return !editor_closing_darwin(ed) && !editor_views_open(ed) &&
+	!(ed.has_picture && ed.field_shown) && ed.color_target == .None
+}
+
+// Poll about once per frame even if the host stops scheduling frames for an occluded window.
+@(private = "file") DARWIN_EXPORT_POLL_MS :: 16
+
+editor_export_deadline_darwin :: proc(ed: ^Editor, pending: bool) {
+	if pending {
+		// Expiring the event wait is enough: the editor polls again after the frame pass.
+		platform.wait_deadline_set(DARWIN_EXPORT_POLL_MS, proc(_: rawptr) {}, &ed.export)
+	} else {
+		platform.wait_deadline_clear(&ed.export)
+	}
+}
+
+// Finder delivers borrowed paths before input. Open windows only after the frame.
+editor_open_documents_darwin :: proc(h: ^host.Host, paths: []string) {
+	ed := (^Editor)(h.user)
+	if !editor_queue_documents_darwin(&ed.finder_documents, paths) {
+		editor_documents_left_out_darwin(ed)
+	}
+}
+
+editor_documents_left_out_darwin :: proc(ed: ^Editor) {
+	app_announce(ed.app, .Info, i18n.tr("Some images did not open"),
+		i18n.tr("Open the remaining images in a separate request."), &ed.host)
+}
+
+// Apply the same window budget as drops, independently of any drops in this frame.
+editor_queue_documents_darwin :: proc(queue: ^collections.Array(string), paths: []string) -> bool {
+	remaining := max(EDITOR_DROP_MOST - queue.count, 0)
+	accepted  := len(paths) <= remaining
+
+	for path in paths[:min(len(paths), remaining)] {
+		if path == "" do continue
+		copy, err := strings.clone(path, context.allocator)
+		if err != .None { accepted = false; continue }
+		if collections.append(queue, copy) != .None {
+			memory.free(copy, context.allocator)
+			accepted = false
+		}
+	}
+
+	return accepted
+}
+
+editor_pick_image_darwin :: proc(ed: ^Editor) {
+	patterns := ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"]
+	editor_panel_request_darwin(ed, .Open, {
+			title = i18n.tr("Open an image"), filters = {{i18n.tr("Pictures"), patterns[:]}}, multiple = true,
+		}, editor_open_panel_result_darwin)
+}
+
+editor_pick_save_darwin :: proc(ed: ^Editor) {
+	editor_panel_request_darwin(ed, .Save, {
+			title = i18n.tr("Save PNG"), default_ext = SAVE_FORMAT_EXTENSION[.Png_Small][1:],
+			filters = {{"PNG", {SAVE_FORMAT_EXTENSION[.Png_Small]}}}, overwrite_prompt = true,
+		}, editor_save_panel_result_darwin)
+}
+
+@(private = "file")
+editor_panel_request_darwin :: proc(ed: ^Editor, kind: platform.File_Dialog_Kind, options: platform.File_Dialog,
+	callback: proc(data: rawptr, result: platform.Dialog_Result)) {
+	if ed.host.win == nil || platform.is_offscreen(ed.host.win) || ed.file_panel != nil || editor_closing_darwin(ed) do return
+	options         := options
+	options.owner    = ed.host.win
+	request, status := platform.darwin_file_panel_request(kind, options, callback, ed)
+	ed.file_panel    = request
+	if request == nil { callback(ed, { .status }) }
+}
+
+editor_panel_discard_darwin :: proc(ed: ^Editor) {
+	request := (^platform.Darwin_Panel_Request)(ed.file_panel)
+	if request == nil do return
+	ed.file_panel = nil
+	// AppKit can complete during discard. Trame suppresses the callback before cancelling the sheet.
+	platform.darwin_file_panel_discard(request)
+}
+
+editor_open_panel_result_darwin :: proc(data: rawptr, result: platform.Dialog_Result) {
+	ed     := (^Editor)(data)
+	result := result
+	defer platform.dialog_result_destroy(&result, os.heap_allocator())
+	ed.file_panel = nil
+	host.host_settle(&ed.host)
+	platform.wake(ed.host.win)
+	if result.status == .Cancelled || editor_closing_darwin(ed) do return
+	if result.status != .Chosen || len(result.paths) == 0 {
+		app_announce(ed.app, .Bad, i18n.tr("The image could not be opened"), "", &ed.host)
+		return
+	}
+	if !editor_queue_documents_darwin(&ed.drops, result.paths) {
+		editor_documents_left_out_darwin(ed)
+	}
+}
+
+editor_save_panel_result_darwin :: proc(data: rawptr, result: platform.Dialog_Result) {
+	ed     := (^Editor)(data)
+	result := result
+	defer platform.dialog_result_destroy(&result, os.heap_allocator())
+	ed.file_panel = nil
+	host.host_settle(&ed.host)
+	platform.wake(ed.host.win)
+	if result.status == .Cancelled || editor_closing_darwin(ed) || !editor_action_enabled(ed, .Save_As) do return
+	if result.status == .Chosen && len(result.paths) == 1 {
+		ed.save_path = (strings.clone(result.paths[0], context.allocator) or_else "")
+	}
+	if ed.save_path == "" {
+		app_announce(ed.app, .Bad, i18n.tr("Not saved"), i18n.tr(FLOW_ERROR_TEXT[.Not_Saved]), &ed.host)
+	}
+}
+
+// Start the export after the frame, with the editor's normal context.
+editor_save_ready_darwin :: proc(ed: ^Editor) {
+	if editor_closing_darwin(ed) {
+		memory.free(ed.save_path, context.allocator)
+		ed.save_path = ""
+		return
+	}
+	if edit_idle(&ed.model) && !edit_changed(&ed.model) {
+		// Keep the decoded values for an unedited PNG, including RGB under transparent pixels.
+		editor_save_png_darwin(ed, {shot = ed.shot, borrowed = true})
+		return
+	}
+	editor_export_start(ed, .Save)
+	if ed.exporting || ed.export_wait do return
+	memory.free(ed.save_path, context.allocator)
+	ed.save_path = ""
+	app_announce(ed.app, .Bad, i18n.tr("Not saved"), i18n.tr("The picture could not be made"), &ed.host)
+}
+
+// The worker owns these bytes. There are no live readback IDs after a successful poll.
+editor_export_submit_darwin :: proc(ed: ^Editor) {
+	export   := ed.export
+	ed.export = {}
+	shot     := Shot {source = ed.shot.source}
+	if export.purpose == .Save {
+		editor_save_png_darwin(ed, {.shot, .export})
+	} else if !worker_send(&ed.app.worker, Job_Copy_Encode { editor = ed.id, .shot, .export }) {
+		app_announce(ed.app, .Bad, i18n.tr("The picture cannot go to the clipboard"), "", &ed.host)
+	}
+}
+
+@(private = "file")
+editor_save_png_darwin :: proc(ed: ^Editor, job: Job_Save) {
+	job := job
+	job.editor, job.path = ed.id, ed.save_path
+	ed.save_path         = ""
+	ed.png_save = save_submit(ed.app, job)
+	if ed.png_save.id == 0 {
+		ed.close_after_export = false
+		app_announce(ed.app, .Bad, i18n.tr("Not saved"), i18n.tr(FLOW_ERROR_TEXT[.Not_Saved]), &ed.host)
+	}
+}

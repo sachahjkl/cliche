@@ -504,7 +504,7 @@ History_Remove :: struct { ids: []u64 } // entries forgotten (their files stay)
 History_Trim :: struct { cap: int } // history.size changed
 History_Check :: struct {} // which files are gone: History_Checked comes back
 History_Delete :: struct { ids: []u64 } // their files deleted (the entries stay, missing)
-History_Thumb_Ask :: struct { id: u64, path: string, size: int, picture: bool } // a thumbnail: History_Thumb comes back
+History_Thumb\ _Ask :: struct { id: u64, path: string, size: int, picture: bool } // a thumbnail: History_Thumb comes back
 History_Picture_Ask :: struct { id: u64, path: string, purpose: History_Picture_Purpose } // the PNG decoded
 History_Upload :: struct { id: u64, path, uploader: string } // the file uploaded again: History_Uploaded comes back
 History_Open :: struct { path: string } // the file opened with the system's program

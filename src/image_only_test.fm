@@ -1,0 +1,130 @@
+#module cliche
+
+#import "base:target"
+#import "std:collections"
+#import "std:memory"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
+#import "trame:fsx"
+pic :: #import "trame:image"
+png :: #import "trame:png"
+#import "trame:testkit"
+
+@(test)
+foreground_editor_saves_decoded_pixels_without_replacing_the_input :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t      := (^testing.T)(data)
+			folder := testkit.temp_folder(t)
+			name :: "test image.png"
+			path := path_join(folder, name)
+			// Different colors and alpha expose a channel swap or the loss of transparency.
+			pixels  := [8]u8 {255, 0, 0, 255, 0, 128, 255, 128}
+			size    := [2, 1]
+			encoded := png.encode(pixels, size.x, size.y, .Fast)
+			defer memory.free(encoded, context.allocator)
+			if !testing.expect(t, encoded != nil && write_file(path, encoded), "write synthetic PNG") do return
+
+			app := (memory.new(App, context.allocator) or_else nil)
+			defer memory.free(app, context.allocator)
+			work := (memory.new(Editor_Load_Work, context.allocator) or_else nil)
+			work^ = {path = (strings.clone(path, context.allocator) or_else ""), .app}
+			editor_load_run(work)
+			defer editor_load_free(work)
+			if !testing.expect(t, work.ok && work.size == size, "decode the PNG on the worker") do return
+			job := Job_Save {
+				shot = {rgba = work.rgba, .size}, borrowed = true,
+				folder  = (strings.clone(folder, context.allocator) or_else ""),
+				pattern = (strings.clone(name, context.allocator) or_else ""),
+			}
+			saved := save_shot(&job)
+			defer memory.free(saved.path, context.allocator)
+			if !testing.expect(t, saved.error == .None && saved.path == path_join(folder, "test image (2).png"),
+				"save under the first unused name") do return
+
+			original, read := fsx.read_all(path, context.temp_allocator)
+			testing.expect(t, read && slice.equal(original, encoded), "leave the original file unchanged")
+			output, read_output := fsx.read_all(saved.path, context.temp_allocator)
+			if !testing.expect(t, read_output, "read the new PNG") do return
+			image, _, decoded := pic.decode(output)
+			defer memory.free(image.pixels, context.allocator)
+			testing.expect(t, decoded && image.width == size.x && image.height == size.y &&
+				slice.equal(image.pixels, pixels), "preserve dimensions, colors and alpha")
+			testing.expect(t, slice.equal(work.rgba, pixels), "the editor still owns its pixels")
+		}, t)
+}
+
+@(test)
+foreground_editor_keeps_borrowed_pixels_until_the_save_finishes :: proc(t: ^testing.T) {
+	app := (memory.new(App, context.allocator) or_else nil)
+	defer memory.free(app, context.allocator)
+	defer saves_destroy(&app.saves)
+	defer collections.destroy(&app.editors)
+	app.image_only     = true
+	app.announcer.mode = .Window
+	ed := (memory.new(Editor, context.allocator) or_else nil)
+	defer memory.free(ed, context.allocator)
+	ed.app, ed.has_picture = app, true
+	first_editor_id :: 1 // Editor IDs start at one.
+	ed.id = first_editor_id
+	_     = collections.append(&app.editors, ed)
+	testing.expect(t, editor_action_enabled(ed, .Zoom_Fit) && editor_action_enabled(ed, .Save))
+	testing.expect(t, editor_action_enabled(ed, .Tool_Arrow))
+	testing.expect_value(t, editor_action_enabled(ed, .Save_As), target.OS == .Darwin)
+	old     := save_begin(&app.saves).attempt
+	_        = save_end(&app.saves, old, {})
+	current := save_begin(&app.saves).attempt
+	ed.png_save = current
+	testing.expect(t, !editor_action_enabled(ed, .Save), "accept only one save for these pixels")
+	editor_close_asked(ed)
+	testing.expect(t, ed.close_after_export && !ed.close_due, "defer closing while the worker reads the pixels")
+	editor_saved(app, {editor = ed.id, attempt = old})
+	testing.expect(t, ed.png_save == current && !ed.close_due, "a stale result cannot release another save's pixels")
+	if !testing.expect(t, save_cancel(&app.saves, current), "cancel before writing") do return
+	testing.expect(t, !editor_action_enabled(ed, .Save) && !ed.close_due, "cancelling does not release the worker's borrow")
+	editor_saved(app, {editor = ed.id, attempt = current})
+	testing.expect(t, ed.png_save.id == 0 && ed.close_due && !ed.close_after_export,
+		"the suppressed completion releases the borrow and resumes the close")
+	ed.close_due = false
+	testing.expect(t, editor_action_enabled(ed, .Save), "a cancelled write leaves no save in flight")
+
+	failed     := save_begin(&app.saves).attempt
+	ed.png_save = failed
+	editor_close_asked(ed)
+	editor_saved(app, {editor = ed.id, attempt = failed, saved = {error = .Not_Saved}})
+	testing.expect(t, editor_action_enabled(ed, .Save) && !ed.close_due && !ed.close_after_export,
+		"leave the editor open for a retry after a failed write")
+}
+
+@(test)
+foreground_editor_writes_the_selected_png_path :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t      := (^testing.T)(data)
+			folder := testkit.temp_folder(t)
+			// A custom name exercises the exact path; one pixel with partial alpha exposes unwanted conversion.
+			name :: "Été # 1.png"
+			expected_pixels :: [4]u8 {32, 96, 160, 128}
+			size :: [2]int {1, 1}
+			path   := path_join(folder, name)
+			pixels := expected_pixels
+			shot   := Shot {rgba = pixels[:], .size}
+			job    := Job_Save {.shot, borrowed = true, path = (strings.clone(path, context.allocator) or_else "")}
+			saved  := save_shot(&job)
+			defer memory.free(saved.path, context.allocator)
+			if !testing.expect(t, saved.error == .None && saved.path == path, "write the exact selected path") do return
+
+			encoded, read := fsx.read_all(path, context.temp_allocator)
+			if !testing.expect(t, read, "read the selected PNG") do return
+			image, _, decoded := pic.decode(encoded)
+			defer memory.free(image.pixels, context.allocator)
+			testing.expect(t, decoded && slice.equal(image.pixels, expected_pixels[:]), "preserve the borrowed pixels")
+
+			// A file cannot be the parent directory of the destination.
+			bad_path := path_join(path, "child.png")
+			bad_job  := Job_Save {.shot, borrowed = true, path = (strings.clone(bad_path, context.allocator) or_else "")}
+			refused  := save_shot(&bad_job)
+			defer memory.free(refused.path, context.allocator)
+			testing.expect(t, refused.error == .Not_Saved && refused.path == "", "report a refused write")
+			testing.expect_value(t, pixels, expected_pixels)
+		}, t)
+}

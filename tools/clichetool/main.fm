@@ -35,7 +35,7 @@ project :: proc() -> toolbox.Project {
 		name = "cliche", repository = "https://github.com/sachahjkl/cliche", changelog = "CHANGELOG.md",
 		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
 		linux_defines = LINUX_DEFINES[:],
-		systems       = {.Windows, .Linux},
+		systems       = {.Windows, .Linux, .Darwin},
 		// (a release has only the icons cliche names: lucide.<NAME> constants everywhere; WebP on Windows: its export)
 		features = {.Lucide_Subset, .Webp},
 		// (what Windows shows of it: integration module's identity says the same)
@@ -70,11 +70,12 @@ main :: proc() {
 	r    := release.commands({ project = p, dist = "build/dist", files = collections.to_slice(&files), check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = cliche_update.PRODUCT })
 	l    := toolbox.licence_commands(LICENCE_TOOL)
 	b    := toolbox.build_commands(build_options())
-	cmds := collections.array_make(toolbox.Command, 16, context.temp_allocator)
+	cmds := collections.array_make(toolbox.Command, 0, context.temp_allocator)
 	_ = collections.append_slice(&cmds, []toolbox.Command {
 			b[0],
 			toolbox.Command {name = "prepare", usage = ": builds the native library and Windows runtime assets (for CI caching)", run = run_prepare},
 			b[1], b[2],
+			toolbox.finder_command("Cliche", prepare_finder, validate_finder),
 			toolbox.Command {name = "shots", usage = "[folder [window...]]: (window: settings, editor, history, workflows, record, or motion: the Workflows mode frame by frame) the windows drawn offscreen, as PNG files (default build/shots)", run = run_shots},
 			toolbox.logo_command(logo()),
 			tk_changelog.command(p),

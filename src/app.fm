@@ -58,6 +58,8 @@ TRAY_RECENT_ID :: 1000
 Inbox_Item :: struct { verb: Verb, token: string, auto_generation: u64 }
 
 App :: struct {
+	image_only: bool, // the foreground editor starts without capture or a resident process
+	editor_devtools_darwin: rawptr, // the foreground run owns its optional CDP session
 	prefs:        config.Prefs,
 	prefs_writer: config.User_Writer, // the preferences' file, written off this thread
 	prefs_path, workflows_path: string,
@@ -90,7 +92,7 @@ App :: struct {
 	has_desktop: bool,
 	capture_target:    Capture_Target, // what started this capture: its workflow runs on its picture
 	capture_use:       Region_Use, // what this capture's rectangle is for
-	last_region:       Rect, // the rectangle chosen last on the overlay (Source.Last_Region)
+	last\   _region:   Rect, // the rectangle chosen last on the overlay (Source.Last_Region)
 	has_last_region:   bool,
 	countdown_shown:   bool, // a capture's countdown is said now (Result_Countdown)
 	workflows:         Workflows, // workflow module, workflow store module
@@ -116,7 +118,7 @@ App :: struct {
 	shortcuts_bound:     [Shortcut_Action]string, // the keys the service was given last (owned)
 	shortcuts_workflows: collections.Array(Bound_Workflow), // the workflows' own keys the service was given last (owned)
 	shortcuts_workflows_version: u64, // the workflows' version they were read at
-	tray_keys:      [Shortcut_Action]string, // the keys the tray's menu shows (owned): built again when they change
+	tray\    _keys: [Shortcut_Action]string, // the keys the tray's menu shows (owned): built again when they change
 	tray_edit_keys: string, // the keys of "Capture a region and edit": its workflow's own (owned)
 	tray_menu:      Tray_Menu, // the menu shown
 	tray_auto:      Tray_Auto, // its auto capture's item as shown
@@ -254,7 +256,6 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	return true
 }
 
-@(private = "file")
 app_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
 
@@ -295,7 +296,6 @@ app_prewarm :: proc(app: ^App) {
 }
 
 // The shown windows' frames, else the anchor: what ends the wait is a wake of any window (app_wake), input, the tray.
-@(private = "file")
 app_wait :: proc(app: ^App) {
 	shown := collections.array_make(^host.Host, 4, context.temp_allocator)
 
@@ -312,7 +312,6 @@ app_wait :: proc(app: ^App) {
 
 // A frame of each shown window, then what it decided. A close the system asked for is each window's close_asked: each of
 // these windows is hidden or given up, never closed by the system.
-@(private = "file")
 app_frames :: proc(app: ^App) {
 	if app.overlay.visible {
 		overlay_prepare(app)
@@ -344,7 +343,6 @@ app_frames :: proc(app: ^App) {
 }
 
 // The windows with a renderer close in the order the host asks: the renderer's own window last.
-@(private = "file")
 app_windows_close :: proc(app: ^App) {
 	// (no other thread wakes a window about to go; the anchor goes after them)
 	sync.mutex_lock(&app.wake_lock)
@@ -619,7 +617,6 @@ app_countdown :: proc(app: ^App, r: Result_Countdown) {
 }
 
 // The worker's results, in order.
-@(private = "file")
 app_results :: proc(app: ^App) {
 	for r in worker_take(&app.worker) {
 		switch v in r {

@@ -126,12 +126,12 @@ Edit_Style :: struct {
 EDIT_COLORS := [8]u32 {0xE53935, 0xFB8C00, 0xFDD835, 0x43A047, 0x1E88E5, 0x8E24AA, 0x000000, 0xFFFFFF}
 EDIT_OPAQUE :: u32(0xFF000000) // the alpha of a fill colour that is there
 EDIT_WIDTH_MIN :: 1 // a stroke's width, logical pixels: the slider's ends
-EDIT_WIDTH_MAX :: 40
-EDIT_RADIUS_MAX :: 60 // a rectangle's corners, logical pixels: the slider's end
+EDIT_WIDTH\  _MAX :: 40
+EDIT_RADIUS\ _MAX :: 60 // a rectangle's corners, logical pixels: the slider's end
 EDIT_TEXT_SIZES := [4]f32 {16, 24, 32, 48}
 EDIT_TEXT_SIZE_MIN :: 6 // what the scale handle can make of a text or a step, logical pixels
 EDIT_TEXT_SIZE_MAX :: 400
-EDIT_SHADOW_MAX :: 20 // the shadow's slider's end, logical pixels
+EDIT_SHADOW\  _MAX :: 20 // the shadow's slider's end, logical pixels
 // The choices of Blur's radius and Pixelate's cell: a few, each a blurred copy or a mosaic made once per picture
 EDIT_BLUR_RADII    := [4]f32 {4, 8, 16, 32}
 EDIT_PIXEL_SIZES   := [4]f32 {6, 12, 24, 48}
@@ -143,9 +143,9 @@ EDIT_HIGHLIGHT_ALPHA :: 0.4
 // A balloon's own: dark words and a dark edge on a white box, as a comic's
 EDIT_BALLOON_STYLE :: Edit_Style {color = 0x000000, fill_color = EDIT_OPAQUE | 0xFFFFFF, width = 2, shadow = 3, text_size = 24, blur_radius = 8, pixel_size = 12, heads = .End, zoom = 2}
 
-EDIT_HIT_PX :: 6 // how far from a stroke a press still takes it, window pixels
-EDIT_HANDLE_PX :: 7 // how far from a handle's centre a press takes it, window pixels
-EDIT_SMALL_PX :: 4 // a shape drawn smaller than this on the screen was a click: it is dropped
+EDIT_HIT\    _PX :: 6 // how far from a stroke a press still takes it, window pixels
+EDIT_HANDLE\ _PX :: 7 // how far from a handle's centre a press takes it, window pixels
+EDIT_SMALL\  _PX :: 4 // a shape drawn smaller than this on the screen was a click: it is dropped
 EDIT_ZOOM_MIN :: 0.05
 EDIT_ZOOM_MAX :: 16
 EDIT_ZOOM_STEP :: 1.25 // one notch of the wheel, one Ctrl+= or Ctrl+-
@@ -156,13 +156,13 @@ EDIT_NUDGE_FAST :: 10 // picture pixels a step with Shift
 EDIT_DUPLICATE_PX :: 16 // logical pixels a copy lands from its original
 EDIT_STEP_RADIUS :: 0.8 // a step's radius, in its text size
 EDIT_TEXT_OUTLINE :: 0.16 // a text's outline, in its text size (half of it shows: the letters cover the rest)
-EDIT_TEXT_BOX_PAD :: 0.25 // the room around a text on a box, in its text size
-EDIT_BALLOON_PAD :: 0.5 // the room around a balloon's text, in its text size
+EDIT_TEXT_BOX\ _PAD :: 0.25 // the room around a text on a box, in its text size
+EDIT_BALLOON\  _PAD :: 0.5 // the room around a balloon's text, in its text size
 EDIT_BALLOON_TAIL :: 16 // the least a new balloon's tail reaches below its box, logical pixels
 EDIT_PASTE_FIT :: 0.9 // a pasted picture larger than this share of the picture is made smaller to fit it
 EDIT_SCALE_MIN :: 0.02 // the least a pen's drawing or a pointer is scaled to, of its size
-EDIT_STICKER_SIZE :: 48 // an emoji's size when it comes, logical pixels
-EDIT_CURSOR_SIZE :: Edit_Vec {23, 36} // a pointer's box when it comes, logical pixels
+EDIT_STICKER\ _SIZE :: 48 // an emoji's size when it comes, logical pixels
+EDIT_CURSOR\  _SIZE :: Edit_Vec {23, 36} // a pointer's box when it comes, logical pixels
 EDIT_PICTURE_MAX :: 16384 // the largest side a resize or margins can give the picture, pixels
 
 // The emoji offered as stickers: what a screenshot is annotated with (a verdict, a warning, a pointer, a reaction).
@@ -248,8 +248,8 @@ Edit_View :: struct {
 Edit_Handle :: enum u8 { None, Top_Left, Top, Top_Right, Right, Bottom_Right, Bottom, Bottom_Left, Left, Start, End, Scale, Tail }
 Edit_Handles :: bit_set[Edit_Handle; u16]
 
-EDIT_BOX_HANDLES :: Edit_Handles {.Top_Left, .Top, .Top_Right, .Right, .Bottom_Right, .Bottom, .Bottom_Left, .Left}
-EDIT_LINE_HANDLES :: Edit_Handles {.Start, .End}
+EDIT_BOX\  _HANDLES :: Edit_Handles {.Top_Left, .Top, .Top_Right, .Right, .Bottom_Right, .Bottom, .Bottom_Left, .Left}
+EDIT_LINE\ _HANDLES :: Edit_Handles {.Start, .End}
 
 // The interaction's states.
 Edit_Idle :: struct {}

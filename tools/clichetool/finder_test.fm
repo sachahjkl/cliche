@@ -1,0 +1,39 @@
+#module clichetool
+
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:slice"
+#import "std:testing"
+pic :: #import "trame:image"
+#import "trame:testkit"
+
+@(test)
+finder_fixtures_have_distinct_dimensions_and_pixels :: proc(t: ^testing.T) {
+	testing.expect(t, FINDER_COLD.width != FINDER_WARM.width && FINDER_COLD.height != FINDER_WARM.height,
+		"both source dimensions distinguish the fixtures")
+	testing.expect(t, FINDER_COLD.pixel != FINDER_WARM.pixel, "the rendered sample distinguishes the fixtures")
+	dir := testkit.temp_folder(t)
+	cold, warm, problem := prepare_finder(dir)
+	if !testing.expect_value(t, problem, "") do return
+	testing.expect_value(t, filepath.base_name(cold), FINDER_COLD.name)
+	// Spell the accent as bytes to detect an accidental change to its composed form.
+	DECOMPOSED_FILENAME :: "Carre\xcc\x81 bleu.bmp"
+	testing.expect_value(t, filepath.base_name(warm), DECOMPOSED_FILENAME)
+
+	for path, index in [cold, warm] {
+		fixture    := [FINDER_COLD, FINDER_WARM][index]
+		bytes, err := os.read_entire_file(path, context.temp_allocator)
+		if !testing.expect(t, err == .None, "read the generated image") do return
+		picture, format, ok := pic.decode(bytes, context.temp_allocator)
+		if !testing.expect(t, ok, "decode the generated image") do return
+		testing.expect_value(t, format, [2]pic.File_Format {.Png, .Bmp} [index])
+		testing.expect_value(t, picture.width, fixture.width)
+		testing.expect_value(t, picture.height, fixture.height)
+
+		for pixel in slice.from_bytes([4]u8, picture.pixels) {
+			if pixel == fixture.pixel do continue
+			testing.expect_value(t, pixel, fixture.pixel)
+			return
+		}
+	}
+}

@@ -1,0 +1,59 @@
+#module cliche
+
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+
+@(test)
+darwin_editor_capture_keeps_the_newest_answer_after_cancel :: proc(t: ^testing.T) {
+	heap := os.heap_allocator()
+	ed   := memory.new(Editor, heap) or { testing.expect(t, false, "allocate the editor"); return }
+	defer memory.free(ed, heap)
+	defer editor_capture_cancel_darwin(ed)
+	first := memory.new(Editor_Capture_Work, heap) or { testing.expect(t, false, "allocate the first result"); return }
+	first^ = {owner = ed, refs = EDITOR_CAPTURE_INITIAL_REFS, result = {error = .Unsupported}}
+	ed.screen_capture.work   = first
+	ed.screen_capture.action = .Cancel
+	editor_capture_follow_darwin(ed)
+	testing.expect(t, ed.screen_capture.work == nil, "cancel detaches the in-flight answer")
+
+	next := memory.new(Editor_Capture_Work, heap) or {
+		editor_capture_ready(first, 0)
+		testing.expect(t, false, "allocate the next result")
+		return
+	}
+	next^ = {owner = ed, refs = EDITOR_CAPTURE_INITIAL_REFS, result = {error = .Denied}}
+	ed.screen_capture.work = next
+	editor_capture_ready(first, 0)
+	testing.expect(t, ed.screen_capture.work == next && !ed.screen_capture.ready, "an older answer cannot mark the new answer ready")
+	editor_capture_ready(next, 0)
+	editor_capture_follow_darwin(ed)
+	testing.expect(t, ed.screen_capture.work == nil && ed.screen_capture.problem == editor_capture_problem(.Denied, false),
+		"only the current answer can update the editor")
+}
+
+@(test)
+darwin_editor_capture_close_discards_an_answer_before_or_after_delivery :: proc(t: ^testing.T) {
+	heap := os.heap_allocator()
+
+	for already_delivered in [false, true] {
+		ed := memory.new(Editor, heap) or { testing.expect(t, false, "allocate the editor"); return }
+		work := memory.new(Editor_Capture_Work, heap) or {
+			memory.free(ed, heap)
+			testing.expect(t, false, "allocate the capture answer")
+			return
+		}
+		work^ = {owner = ed, refs = EDITOR_CAPTURE_INITIAL_REFS, result = {error = .Gone}}
+		ed.screen_capture.work = work
+		if already_delivered { editor_capture_ready(work, 0) }
+		editor_close_asked(ed)
+		editor_capture_follow_darwin(ed)
+		testing.expect(t, ed.close_due && ed.screen_capture.work == nil && ed.screen_capture.problem == "",
+			"closing takes priority over an answer")
+		memory.free(ed, heap)
+		if !already_delivered {
+			// A queued answer can outlive the editor itself.
+			editor_capture_ready(work, 0)
+		}
+	}
+}

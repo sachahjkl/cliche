@@ -161,9 +161,9 @@ overlay_draw_renders_selection_with_and_without_texture :: proc(t: ^testing.T) {
 	if !testing.expect(t, len(px) == 64 * 64 * 4, "rendered overlay pixel buffer matches size") { return }
 
 	// Selected interior (32, 32) stays brighter than dimmed exterior (4, 4), and outline pixel (16, 32) is bright white.
-	ext_i  := (4 * 64 + 4) * 4
-	int_i  := (32 * 64 + 32) * 4
-	edge_i := (32 * 64 + 16) * 4
+	ext\  _i := (4 * 64 + 4) * 4
+	int\  _i := (32 * 64 + 32) * 4
+	edge\ _i := (32 * 64 + 16) * 4
 	testing.expect(t, px[int_i] > px[ext_i] + 20, "selection interior is brighter than dimmed background")
 	testing.expect(t, px[edge_i] > 200 && px[edge_i + 1] > 200 && px[edge_i + 2] > 200, "selection outline draws white")
 

@@ -1,0 +1,93 @@
+#module cliche
+
+#import "trame:host"
+#import "trame:i18n"
+#import "trame:platform"
+#import "trame:ui"
+
+// AppKit provides Close, Undo, Redo, Copy and Select All through the responder chain.
+@(private = "file")
+Editor_Menu_Action :: struct { group: platform.Menu_Group, action: Editor_Action }
+
+@(private = "file")
+EDITOR_MENU_ACTIONS := Editor_Menu_Action.[
+	{.File, .Save_As},
+	{.Edit, .Duplicate}, {.Edit, .Delete}, {.Edit, .Delete_All}, {.Edit, .Remove_Crop},
+	{.View, .Zoom_In}, {.View, .Zoom_Out}, {.View, .Zoom_Fit}, {.View, .Zoom_Actual},
+]
+
+@(private = "file") MENU_CAPTURE :: "screen_capture"
+
+// Open and Screen Capture have no editor action because they also work without a picture.
+@(private = "file") EDITOR_MENU_FILE_ITEMS :: 2
+Editor_Darwin_Menu :: struct {
+	items: [EDITOR_MENU_FILE_ITEMS + len(EDITOR_MENU_ACTIONS)]platform.Menu_Command,
+}
+
+editor_menu_model_darwin :: proc(ed: ^Editor) -> (model: Editor_Darwin_Menu) {
+	model.items[0] = {menu = .File, command = EDITOR_OPEN_DARWIN.id, title = i18n.tr(EDITOR_OPEN_DARWIN.label),
+		disabled = !editor_open_enabled_darwin(ed)}
+	model.items[0].key, model.items[0].mods = ui.command_menu_key(EDITOR_OPEN_DARWIN, &ed.app.keymap)
+
+	model.items[1] = {menu = .File, command = MENU_CAPTURE, title = i18n.tr("Screen Capture…"),
+		disabled = !editor_capture_list_enabled_darwin(ed)}
+
+	for entry, index in EDITOR_MENU_ACTIONS {
+		command := EDITOR_ACTIONS[entry.action]
+		item := platform.Menu_Command {menu = entry.group, command = command.id, title = i18n.tr(command.label),
+			disabled = !editor_menu_action_enabled_darwin(ed, entry.action)}
+		item.key, item.mods = ui.command_menu_key(command, &ed.app.keymap)
+		model.items[EDITOR_MENU_FILE_ITEMS + index] = item
+	}
+
+	return
+}
+
+@(private = "file")
+editor_menu_action_enabled_darwin :: proc(ed: ^Editor, action: Editor_Action) -> bool {
+	return editor_open_enabled_darwin(ed) && !ed.exporting && edit_idle(&ed.model) &&
+	editor_action_enabled(ed, action)
+}
+
+editor_menu_publish_darwin :: proc(ed: ^Editor) {
+	if ed.host.win == nil || platform.is_offscreen(ed.host.win) do return
+	next := editor_menu_model_darwin(ed)
+
+	for item, index in next.items {
+		if item == ed.native_menu.items[index] do continue
+		if platform.set_menu_commands(ed.host.win, next.items) { ed.native_menu = next }
+		return
+	}
+}
+
+editor_menu_choose_darwin :: proc(ed: ^Editor, command: string) -> bool {
+	if !ed.visible do return false
+	switch command {
+	case EDITOR_OPEN_ID_DARWIN:
+		if !editor_open_enabled_darwin(ed) || ed.open_due || ed.action_due != nil do return false
+		ed.open_due = true
+		return true
+	case MENU_CAPTURE:
+		if !editor_capture_list_enabled_darwin(ed) || ed.open_due || ed.action_due != nil do return false
+		ed.screen_capture.action = .List
+		return true
+	}
+
+	for entry in EDITOR_MENU_ACTIONS {
+		if EDITOR_ACTIONS[entry.action].id != command do continue
+		if !editor_menu_action_enabled_darwin(ed, entry.action) || ed.open_due ||
+		ed.screen_capture.action != .None || ed.action_due != nil do return false
+		editor_action(ed, entry.action)
+		return true
+	}
+
+	return false
+}
+
+editor_menu_input_darwin :: proc(ed: ^Editor) {
+	for {
+		command := platform.take_menu_command(ed.host.win, context.temp_allocator)
+		if command == "" do break
+		if editor_menu_choose_darwin(ed, command) { host.host_settle(&ed.host) }
+	}
+}

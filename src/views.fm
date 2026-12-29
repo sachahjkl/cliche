@@ -11,10 +11,10 @@ host :: #import "trame:host"
 
 // The ids of cliche's views. The confirmations are ui.confirm_open's.
 PREVIEW_VIEW :: "preview"
-EDITOR_SIZE_VIEW :: "editor_size"
-HISTORY_DELETE_VIEW :: "history_delete"
-WORKFLOW_DELETE_VIEW :: "workflow_delete"
-EDITOR_DROP_VIEW :: "editor_drop"
+EDITOR_SIZE\     _VIEW :: "editor_size"
+HISTORY_DELETE\  _VIEW :: "history_delete"
+WORKFLOW_DELETE\ _VIEW :: "workflow_delete"
+EDITOR_DROP\     _VIEW :: "editor_drop"
 
 // The start of every editor's instance name (Editor.name): each editor's views are instances of their own.
 EDITOR_INSTANCE :: "editor-"

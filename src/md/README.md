@@ -40,6 +40,7 @@ A separate deployment job can retry with the same archive.
 
 ## File Index
 
+- [features/darwin-editor.md](features/darwin-editor.md): foreground image editing, export and explicit capture of one display
 - [infrastructure/https.md](infrastructure/https.md): why HTTPS uploads depend on Trame's Formula version
 
 - [features/auto-capture.md](features/auto-capture.md): a capture every N seconds; a thread that posts the capture's

@@ -53,7 +53,7 @@ HISTORY_ROW_EM := [3]f32 {2.6, 3.6, 5}
 // A list's thumbnail is this much wider than high (most screens' shape).
 HISTORY_ROW_THUMB_ASPECT :: 1.6
 // The preview's pane (the view PREVIEW_VIEW), in ems: its width when first docked, and its least width.
-HISTORY_PREVIEW_EM :: 26
+HISTORY_PREVIEW\   _EM :: 26
 HISTORY_PREVIEW_MIN_EM :: 14
 // The dock space of the history's page, around its grid or list: the preview's home. It is built only while the history
 // shows, so the preview steps aside in the settings and the workflows (src/md/features/views.md).
@@ -63,7 +63,7 @@ HISTORY_OPEN_MAX :: 8
 
 History_View_Mode :: enum u8 { Grid, List }
 
-HISTORY_VIEW_NAMES      := [History_View_Mode]string {.Grid = "grid", .List = "list"}
+HISTORY_VIEW\    _NAMES := [History_View_Mode]string {.Grid = "grid", .List = "list"}
 HISTORY_THUMBNAIL_NAMES := ["small", "medium", "large"]
 
 // The history's context menu (history_menu).
@@ -136,7 +136,7 @@ History_Window :: struct {
 	shown_version: u64, // history.version the lists were made at
 	shown_due:     bool, // the search, the filter or the sort changed
 	// the selection's rows changed, or are another view's: settled where they are fresh (history_rows_settle)
-	rows_due:   bool, // the rows changed: the ids gone leave the selection
+	rows\ _due: bool, // the rows changed: the ids gone leave the selection
 	cursor_due: bool, // the cursor goes back to `cursor_id` in the new rows
 	cursor_id:  u64,
 	select_due: u64, // the entry selected alone once it is shown (a new one, the tray's; 0: none)
@@ -169,14 +169,14 @@ History_Window :: struct {
 	enabled_made:  bool,
 
 	settings_mode: Settings_Mode, // settings view module
-	action_due:    Maybe(History_Action),
-	prefs_due:     bool,
+	action\ _due:  Maybe(History_Action),
+	prefs\  _due:  bool,
 	now_ms:        i64,
 	workflow_mode: Workflow_Mode, // workflow view module
 	delete_ids:    collections.Array(u64), // the files the question HISTORY_DELETE_VIEW asks about
 	about_open:    bool, // the About modal
 	whats_new_due: bool,
-	setup_due:     bool, // the setup's view opens at the next build (asked outside one: cliche --setup)
+	setup\   _due: bool, // the setup's view opens at the next build (asked outside one: cliche --setup)
 	status:        string, // what the last action did, under the view (owned)
 }
 
@@ -830,7 +830,7 @@ history_palette_chosen :: proc(app: ^App) {
 	if !ok do return
 	if i, is := ui.palette_chosen_command(&hw.palette, c); is {
 		settings_at := len(History_Action)
-		flows_at    := settings_at + len(Settings_Action)
+		flows\  _at := settings_at + len(Settings_Action)
 		switch {
 		case i < settings_at: history_action(app, History_Action(i))
 		case i < flows_at: hw.settings_mode.request = Settings_Action(i - settings_at)
@@ -951,7 +951,7 @@ history_toolbar :: proc(app: ^App, em: f32) {
 	// (each segmented control is as wide as its words need, ui.segmented's own width: the layout reads it first; the
 	// buttons and the toolkit's room between a bar's items and groups, roughly)
 	segments_w  := ui.segmented_width(slice.enumerated_array(&filters)) + ui.segmented_width(sizes) + ui.segmented_width(views)
-	tools_w     := segments_w + em * (6 * 2.2 + 5 * 0.2 + 3 * 0.8 + 3 * 1.0)
+	tools\  _w  := segments_w + em * (6 * 2.2 + 5 * 0.2 + 3 * 0.8 + 3 * 1.0)
 	placeholder := i18n.tr("Search names, texts, URLs")
 	search_min  := max(em * HISTORY_SEARCH_MIN_EM, ui.text_width(ui.top_style().font, em, placeholder) + em * 2.5)
 	// (the search beside the tools while its placeholder fits, as the last layout measured the window; else the tools go

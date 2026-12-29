@@ -50,7 +50,7 @@ Result_Node :: struct {
 }
 
 // A node's thumbnail alone, for one the worker does not run (Capture): its input picture made small.
-Job_Thumbnail :: struct { run: u64, node: int, input: flowgraph.Value } // (input: a reference of its own)
+Job\  _Thumbnail :: struct { run: u64, node: int, input: flowgraph.Value } // (input: a reference of its own)
 Result_Thumbnail :: struct { run: u64, node: int, thumbnail: []u8, thumbnail_size: [2]int } // (owned)
 
 thumbnail_work :: proc(j: ^Job_Thumbnail) -> (out: Result_Thumbnail) {

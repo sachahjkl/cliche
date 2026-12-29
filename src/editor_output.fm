@@ -59,14 +59,14 @@ editor_save_as_begin :: proc(ed: ^Editor) {
 		title   = (strings.clone(i18n.tr("Save the picture as"), context.allocator) or_else ""),
 	}
 	work :: proc(data: rawptr) {
-		ask       := (^Save_As_Ask)(data)
-		format    := SAVE_AS_FORMATS[ask.filter]
-		pattern   := ask.pattern != "" ?ask.pattern: DEFAULT_NAME_PATTERN
-		name      := name_with_extension(name_expand(pattern, stamp_now(), ask.source, context.temp_allocator), SAVE_FORMAT_EXTENSION[format])
-		folder    := ask.folder != "" ?ask.folder: save_folder_default(context.temp_allocator)
-		png_pats  := ["*.png"]
-		jpg_pats  := ["*.jpg", "*.jpeg"]
-		webp_pats := ["*.webp"]
+		ask         := (^Save_As_Ask)(data)
+		format      := SAVE_AS_FORMATS[ask.filter]
+		pattern     := ask.pattern != "" ?ask.pattern: DEFAULT_NAME_PATTERN
+		name        := name_with_extension(name_expand(pattern, stamp_now(), ask.source, context.temp_allocator), SAVE_FORMAT_EXTENSION[format])
+		folder      := ask.folder != "" ?ask.folder: save_folder_default(context.temp_allocator)
+		png\  _pats := ["*.png"]
+		jpg\  _pats := ["*.jpg", "*.jpeg"]
+		webp\ _pats := ["*.webp"]
 		filters := [len(SAVE_AS_FORMATS)]platform.File_Filter {
 			{name = "PNG", patterns = png_pats[:]},
 			{name = "JPEG", patterns = jpg_pats[:]},

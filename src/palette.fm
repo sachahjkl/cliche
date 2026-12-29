@@ -15,7 +15,7 @@ lucide :: #import "trame:lucide"
 #import "trame:ui"
 
 // The usage memory's files, in the state folder: the main window's palette, the editors'.
-PALETTE_CHOICES_FILE :: "palette_choices.txt"
+PALETTE_CHOICES\      _FILE :: "palette_choices.txt"
 EDITOR_PALETTE_CHOICES_FILE :: "editor_palette_choices.txt"
 
 // Where a palette's usage memory is ("" in a headless window: the screenshots, the tests, memory only).

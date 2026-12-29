@@ -36,8 +36,8 @@ Settings_Mode :: struct {
 }
 
 Settings_Edit_Workflow :: struct { id: u64 }
-Settings_Use_Uploader :: struct { name: string }
-Settings_Save_Uploader :: struct {}
+Settings_Use\  _Uploader :: struct { name: string }
+Settings_Save\ _Uploader :: struct {}
 Settings_Delete_Uploader :: struct {}
 Settings_Open_Save_Folder :: struct {}
 Settings_Request :: union {

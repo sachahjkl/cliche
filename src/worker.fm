@@ -27,8 +27,16 @@ Job_Open :: struct {} // the capture session, at start: ready before it is neede
 // picture; `rect`: a Last_Region's rectangle (logical).
 Job_Grab :: struct { source: Source, delay_ms: int, cursor: bool, rect: Rect }
 Job_Crop :: struct { frame: capture.Frame, rect: Rect } // `frame` stays the interface's: it is only read
-Job_Save :: struct { editor: u64, shot: Shot, folder, pattern: string, control: ^Save_Control }
-Job_Copy_Encode :: struct { editor: u64, shot: Shot } // an editor's Ctrl+C (Editor.id): its PNG for the clipboard, made here (owned)
+Job_Save :: struct {
+	editor: u64,
+	shot:   Shot,
+	export: Edit_Export, // ready tiles, if the worker must assemble the picture
+	folder, pattern: string,
+	path:     string, // exact destination confirmed in the native Save panel
+	control:  ^Save_Control,
+	borrowed: bool, // the editor keeps shot.rgba until the save result
+}
+Job_Copy_Encode :: struct { editor: u64, shot: Shot, export: Edit_Export } // an editor's Ctrl+C (Editor.id): its PNG for the clipboard
 // An editor's Save as (Editor.id): the picture to `path` in `format` (quality, 0 to 1: JPEG and WebP); owned by the job.
 Job_Save_As :: struct { editor: u64, shot: Shot, path: string, format: Save_Format, quality: f32, control: ^Save_Control }
 // An editor's Upload (Editor.id): the picture to the host named `uploader` ("": the built-in one), the file's name from
@@ -36,10 +44,10 @@ Job_Save_As :: struct { editor: u64, shot: Shot, path: string, format: Save_Form
 Job_Upload :: struct { editor: u64, shot: Shot, uploader, pattern: string }
 Job_Write :: struct { path, text: string } // a file written whole (the preferences, the workflows); owned
 Job_Workflows_Load :: struct {} // the workflows' file, read at the start
-Job_Picture_Load :: struct { path: string, workflow: u64 } // a PNG of the history decoded, for a preview run of `workflow`; owned
+Job_Picture\ _Load :: struct { path: string, workflow: u64 } // a PNG of the history decoded, for a preview run of `workflow`; owned
 Job_Uploaders :: struct {} // the uploaders found, for the settings
 Job_Import_Uploader :: struct { path: string } // a .sxcu file chosen in the system's dialog, copied in; owned
-Job_Save_Uploader :: struct { existing_file: string, uploader: Uploader } // a new or edited .sxcu written to disk; owned
+Job_Save\ _Uploader :: struct { existing_file: string, uploader: Uploader } // a new or edited .sxcu written to disk; owned
 Job_Delete_Uploader :: struct { file: string } // a custom .sxcu file removed from the uploaders' folder; owned
 Job_Open_Folder :: struct { folder: string } // the save folder in the file manager ("": the default); owned
 Job_Integrate :: struct { menu, autostart: bool } // cliche's launcher and its start with the session
@@ -58,7 +66,7 @@ Result_Desktop :: struct {
 	outputs:    []capture.Output,
 	windows:    []capture.Window,
 	have_rects: bool,
-	pointer_output:     u64, // the output the pointer is on (capture.pointer), when has_pointer_output
+	pointer\   _output: u64, // the output the pointer is on (capture.pointer), when has_pointer_output
 	has_pointer_output: bool,
 }
 
@@ -256,7 +264,9 @@ worker_do :: proc(w: ^Worker, j: Job) {
 		job := v
 		worker_post(w, thumbnail_work(&job))
 	case Job_Copy_Encode:
-		worker_post(w, Result_Copy_Encoded {editor = v.editor, shot = v.shot, png = png.encode(v.shot.rgba, v.shot.size.x, v.shot.size.y, .Fast)})
+		job := v
+		if job.export.recorded { job.shot = edit_export_shot(&job.export, job.shot.source) }
+		worker_post(w, Result_Copy_Encoded {editor = job.editor, shot = job.shot, png = png.encode(job.shot.rgba, job.shot.size.x, job.shot.size.y, .Fast)})
 	case Job_Write:
 		ok := write_file(v.path, transmute([]u8) v.text)
 		memory.free(v.text, context.allocator)
@@ -363,12 +373,11 @@ job_free :: proc(j: ^Job) {
 	#partial switch &v in j {
 	case Job_Copy_Encode:
 		shot_free(&v.shot)
+		edit_export_pixels_free(&v.export)
 	case Job_Thumbnail:
 		flowgraph.value_release(&v.input)
 	case Job_Save:
-		shot_free(&v.shot)
-		memory.free(v.folder, context.allocator)
-		memory.free(v.pattern, context.allocator)
+		job_free_save(&v)
 	case Job_Save_As:
 		shot_free(&v.shot)
 		memory.free(v.path, context.allocator)

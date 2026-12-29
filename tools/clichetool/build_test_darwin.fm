@@ -1,0 +1,22 @@
+#module clichetool
+
+#import "std:slice"
+#import "std:testing"
+toolbox :: #import "trame:toolbox"
+
+@(test)
+darwin_build_uses_trame_apple_silicon_plan :: proc(t: ^testing.T) {
+	p := project()
+	testing.expect(t, .Darwin in p.systems, "check the Darwin target")
+	defines := toolbox.project_defines(p, .Darwin)
+	testing.expect(t, slice.contains(defines, "IMAGE_WEBP=true"), "enable the decoder used by the editor")
+	testing.expect(t, !slice.contains(defines, "THREADS_PTHREAD=true"), "keep the Linux define off Darwin")
+	plan := toolbox.formula_build_plan({
+			pkg = "src", out = p.program, target = "darwin",
+			collections = toolbox.project_collections(p), .defines, link_native = true,
+		})
+
+	for argument in (["-arch", "arm64", "-mmacosx-version-min=13.0", "AppKit", "Metal", "QuartzCore", "-lobjc"]) {
+		testing.expectf(t, slice.contains(plan.link_cmd, argument), "missing linker argument {}", argument)
+	}
+}

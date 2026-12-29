@@ -1,0 +1,189 @@
+#module cliche
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
+#import "trame:draw"
+#import "trame:fsx"
+pic :: #import "trame:image"
+#import "trame:render"
+#import "trame:testkit"
+
+@(test)
+darwin_editor_exports_metal_tiles_and_releases_readbacks :: proc(t: ^testing.T) {
+	// Cross one tile boundary without allocating a full-height tile. Place the shadow across the seam.
+	right_tile_width :: 16
+	height :: 48
+	size :: [2]int {EDIT_TILE + right_tile_width, height}
+	rectangle_min :: Edit_Vec {EDIT_TILE - 24, 12}
+	rectangle_max :: Edit_Vec {EDIT_TILE - 4, 36} // leave room for shadow on both sides of the seam
+	background :: [4]u8 {144, 200, 232, 255}
+	rectangle :: [4]u8 {0xE5, 0x39, 0x35, 255} // the default red, opaque so an interior pixel is exact
+	partial :: [4]u8 {187, 83, 139, 128} // unequal channels expose an incorrect blend space or premultiplication
+	transparent :: [4]u8 {32, 96, 160, 0}
+	left\  _edge :: EDIT_TILE - 1
+	right\ _edge :: EDIT_TILE
+	frame_size :: [2]int {1, 1} // the window surface is not used by offscreen tiles
+	document_scale :: 1 // the annotation uses the default shadow size in output pixels
+	tile_count :: 2 // the full-width tile and the remainder
+
+	r: render.Renderer
+	if !testing.expect(t, render.init_offscreen(&r, frame_size), render.init_failure_text(&r)) do return
+	defer render.destroy(&r)
+	if !testing.expect_value(t, render.renderer_backend(&r), render.Backend.Metal) do return
+	space := render.blend_space(&r)
+	if !testing.expect_value(t, space, render.Blend_Space.Linear) do return
+	canvas: draw.Context
+	draw.init(&canvas, &r, nil, composition = true)
+	defer draw.destroy(&canvas)
+
+	Prepare_Fixture :: struct { space: render.Blend_Space, prepared: ^render.Metal_Prepared_Texture }
+	input := Prepare_Fixture {.space}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			input  := (^Prepare_Fixture)(data)
+			pixels := memory.make_slice([4]u8, size.x * size.y) or { return }
+			defer memory.free(pixels, context.allocator)
+
+			slice.fill(pixels, background)
+			// The first row is outside the shadow and preserves the colour and alpha of the photo.
+			pixels[left_edge], pixels[right_edge] = partial, transparent
+			input.prepared = render.metal_prepare_rgba(slice.to_bytes(pixels), size.x, size.y, input.space)
+		}, &input) do return
+	defer render.metal_prepared_release(input.prepared)
+	kept: render.Kept_Texture
+	defer render.kept_release(&kept)
+	texture := render.metal_kept_texture(&r, &kept, input.prepared)
+	if !testing.expect(t, texture != 0, "bind the worker's prepared texels") do return
+
+	model: Edit_Model
+	edit_model_init(&model, size, document_scale, nil, nil)
+	defer edit_model_destroy(&model)
+	style := EDIT_STYLE_DEFAULT
+	style.fill_color = EDIT_OPAQUE | style.color
+	if !testing.expect_value(t, collections.append(&model.doc.shapes, {
+				kind = .Rectangle, a = rectangle_min, b = rectangle_max, .style,
+			}), memory.Allocator_Error.None) do return
+	paint := Edit_Paint {doc = &model.doc, picture = texture}
+
+	export: Edit_Export
+	defer edit_export_free(&r, &export)
+	edit_export_begin(&r, &export, .Save, &model.doc)
+	render.frame_begin(&r, {})
+	draw.begin_frame(&canvas, {f32(frame_size.x), f32(frame_size.y)})
+	edit_export_record(&canvas, &export, paint)
+	tile_total := export.tiles.count
+	ids: [tile_count]render.Readback_Id
+	if tile_total == tile_count {
+		for &id, index in ids { id = export.tiles.data[index].id }
+	}
+	// A recorded tile is still pending before submission. Abandon it after submission without taking its pixels.
+	testing.expect_value(t, edit_export_poll(&r, &export), render.Capture_Status.Pending)
+	draw.end_frame(&canvas)
+	render.frame_end(&r)
+	edit_export_free(&r, &export)
+	if !testing.expect_value(t, tile_total, tile_count) do return
+	testing.expect_value(t, export.tiles.count, 0)
+
+	for id in ids {
+		_, _, status := render.readback_poll(&r, id, os.heap_allocator())
+		testing.expect_value(t, status, render.Capture_Status.Failed)
+	}
+
+	record :: proc(r: ^render.Renderer, canvas: ^draw.Context, export: ^Edit_Export, paint: Edit_Paint) {
+		edit_export_begin(r, export, .Save, paint.doc)
+		render.frame_begin(r, {})
+		draw.begin_frame(canvas, {f32(frame_size.x), f32(frame_size.y)})
+		edit_export_record(canvas, export, paint)
+		draw.end_frame(canvas)
+		render.frame_end(r)
+	}
+
+	wait :: proc(r: ^render.Renderer, export: ^Edit_Export) -> render.Capture_Status {
+		Poll_State :: struct { renderer: ^render.Renderer, export: ^Edit_Export, status: render.Capture_Status }
+		state := Poll_State {r, export, .Pending}
+		_ = testkit.await(&state, proc(current: ^Poll_State) -> bool {
+				current.status = edit_export_poll(current.renderer, current.export)
+				return current.status != .Pending
+			})
+		return state.status
+	}
+	record(&r, &canvas, &export, paint)
+	if !testing.expect_value(t, export.tiles.count, tile_count) do return
+
+	for &id, index in ids { id = export.tiles.data[index].id }
+
+	if !testing.expect_value(t, wait(&r, &export), render.Capture_Status.Ready) do return
+
+	for tile, index in collections.to_slice(&export.tiles) {
+		testing.expect(t, tile.id == 0 && len(tile.pixels) != 0, "take ownership of ready pixels")
+		_, _, status := render.readback_poll(&r, ids[index], os.heap_allocator())
+		testing.expect_value(t, status, render.Capture_Status.Failed)
+	}
+
+	Save_Fixture :: struct { test: ^testing.T, export: Edit_Export }
+	fixture := Save_Fixture {t, export}
+	export   = {}
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			fixture := (^Save_Fixture)(data)
+			t       := fixture.test
+			folder  := testkit.temp_folder(t)
+			job     := Job_Save {export = fixture.export, folder = (strings.clone(folder, context.allocator) or_else "")}
+			fixture.export = {}
+			saved         := save_shot(&job)
+			defer memory.free(saved.path, context.allocator)
+			if !testing.expect_value(t, saved.error, Flow_Error.None) do return
+			bytes, read := fsx.read_all(saved.path, context.temp_allocator)
+			if !testing.expect(t, read, "read the exported PNG") do return
+			image, _, decoded := pic.decode(bytes)
+			defer memory.free(image.pixels, context.allocator)
+			if !testing.expect(t, decoded && image.width == size.x && image.height == size.y, "keep the composed dimensions") do return
+			rgba := slice.from_bytes([4]u8, image.pixels)
+			background_sample :: 4 // the first row is above the shape and its shadow
+			inside :: [2]int {EDIT_TILE - 12, 24}
+			shadow_row :: 24 // the centre of the shadow, away from the rectangle's corners
+			rgb_channels :: 3
+			rounding_tolerance :: 2 // preparing linear RGBA8 and encoding straight sRGB each round a channel
+			testing.expect_value(t, rgba[background_sample], background)
+			testing.expect_value(t, rgba[inside.y * size.x + inside.x], rectangle)
+			tinted := rgba[left_edge]
+
+			for channel in 0..<rgb_channels {
+				testing.expect(t, abs(int(tinted[channel]) - int(partial[channel])) <= rounding_tolerance,
+					"keep the straight RGB of a partially transparent texel at the seam")
+			}
+
+			testing.expect_value(t, tinted[rgb_channels], partial[rgb_channels])
+			testing.expect_value(t, rgba[right_edge], [4]u8 {})
+
+			for column in ([2]int { left_edge, right_edge }) {
+				darkened := rgba[shadow_row * size.x + column]
+
+				for channel in 0..<rgb_channels {
+					testing.expect(t, darkened[channel] < background[channel], "keep the shadow on both sides of the seam")
+				}
+
+				testing.expect_value(t, darkened[rgb_channels], background[rgb_channels])
+			}
+		}, &fixture)
+	edit_export_pixels_free(&fixture.export)
+
+	// Metal rejects the editor's maximum shadow. It must not hand back a picture without the effect.
+	model.doc.shapes.data[0].style.shadow = EDIT_SHADOW_MAX
+	record(&r, &canvas, &export, paint)
+	if !testing.expect_value(t, export.tiles.count, tile_count) do return
+
+	for &id, index in ids { id = export.tiles.data[index].id }
+
+	testing.expect_value(t, wait(&r, &export), render.Capture_Status.Failed)
+	edit_export_free(&r, &export)
+
+	for id in ids {
+		_, _, status := render.readback_poll(&r, id, os.heap_allocator())
+		testing.expect_value(t, status, render.Capture_Status.Failed)
+	}
+
+	testing.expect_value(t, model.doc.shapes.data[0].style.shadow, f32(EDIT_SHADOW_MAX))
+}

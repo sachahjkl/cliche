@@ -1,0 +1,83 @@
+name: Apple Silicon
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: darwin-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compiler:
+    name: Cross-compile Formula
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@942e4fcca1f1b13e99c3338903e95fa75ddec9b1 # v6.2.0
+      - uses: ./ext/trame/.github/actions/build-formula-darwin
+        with:
+          trame: ext/trame
+
+  mac:
+    name: Build, install and test Cliche
+    needs: compiler
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./ext/trame/.github/actions/setup-formula-darwin
+      - uses: ./ext/trame/.github/actions/build-app-darwin
+        id: app
+        with:
+          program: cliche
+          debug: "true"
+      - name: Check Metal export, photos, menus and capture cancellation
+        timeout-minutes: 10
+        env:
+          FORMULA_TEST_FILTER: darwin_editor_
+        run: |
+          set -euo pipefail
+          ./build/clichetool test 2>&1 | tee "$RUNNER_TEMP/editor.log"
+          grep -Fx 'PASS 9 FAIL 0 TOTAL 9' "$RUNNER_TEMP/editor.log"
+      - name: Check panels, Finder, saving and simulated displays
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          FORMULA_TEST_FILTER=foreground_editor_ ./build/test_src 2>&1 | tee "$RUNNER_TEMP/files.log"
+          grep -Fx 'PASS 8 FAIL 0 TOTAL 8' "$RUNNER_TEMP/files.log"
+          # The filter matches the three injected capture tests and the two cancellation tests.
+          FORMULA_TEST_FILTER=editor_capture_ ./build/test_src 2>&1 | tee "$RUNNER_TEMP/capture.log"
+          grep -Fx 'PASS 5 FAIL 0 TOTAL 5' "$RUNNER_TEMP/capture.log"
+          ./build/test_tools_clichetool 2>&1 | tee "$RUNNER_TEMP/plan.log"
+          grep -Fx 'PASS 2 FAIL 0 TOTAL 2' "$RUNNER_TEMP/plan.log"
+      - uses: ./ext/trame/.github/actions/package-darwin
+        timeout-minutes: 20
+        with:
+          executable: build/cliche
+          name: Cliche
+          id: software.froment.cliche
+          version: ${{ steps.app.outputs.version }}
+          icon: assets/logo.png
+          documents: assets/documents.plist
+          finder-test: build/clichetool
+          launch-test: --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cliche-darwin-arm64
+          path: build/macos/Cliche.dmg
+          if-no-files-found: error

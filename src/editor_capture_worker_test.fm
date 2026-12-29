@@ -1,0 +1,137 @@
+#module cliche
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:testing"
+capture :: #import "trame:capture"
+
+@(private = "file")
+CAPTURE_TEST_FIRST :: u64(24) // Non-sequential IDs distinguish a display from its list index.
+@(private = "file")
+CAPTURE_TEST_SECOND :: u64(71)
+@(private = "file")
+CAPTURE_TEST_PIXEL :: [4]u8 {21, 64, 183, 255} // A single opaque pixel with distinct channels detects swaps.
+@(private = "file")
+CAPTURE_TEST_SIDE :: 1 // The synthetic frame has one pixel per side.
+@(private = "file")
+CAPTURE_TEST_NAME :: "External display"
+
+@(private = "file")
+Capture_Test_Backend :: struct {
+	session: capture.Session,
+	open_error, output_error:         capture.Error,
+	opened, closed, listed, captured: int,
+	chosen: u64,
+	order:  capture.Pixel_Order,
+	name:   [len(CAPTURE_TEST_NAME)]u8,
+	items:  [2]capture.Output, // The selected display is not the first display.
+	cancelled, cancel_on_open, cancel_on_output: bool,
+	frame_tracker: ^memory.Tracking_Allocator,
+}
+
+@(private = "file")
+capture_test_backend :: proc(fake: ^Capture_Test_Backend) -> Editor_Capture_Backend {
+	return {
+		data = fake,
+		open = proc(data: rawptr, _: Allocator) -> (^capture.Session, capture.Error) {
+			fake        := (^Capture_Test_Backend)(data)
+			fake.opened += 1
+			if fake.open_error != .None do return nil, fake.open_error
+			if fake.cancel_on_open { intrinsics.atomic_store(&fake.cancelled, true) }
+			fake.session = {backend = .ScreenCaptureKit, impl = fake}
+			return &fake.session
+		},
+		close = proc(session: ^capture.Session) {
+			fake        := (^Capture_Test_Backend)(session.impl)
+			fake.closed += 1
+			slice.fill(fake.name, 0) // Invalidate the borrowed name when the session closes.
+		},
+		outputs = proc(session: ^capture.Session) -> []capture.Output {
+			fake        := (^Capture_Test_Backend)(session.impl)
+			fake.listed += 1
+			copy(fake.name[:], transmute([]u8) CAPTURE_TEST_NAME)
+			fake.items = {{id = CAPTURE_TEST_FIRST, name = "Built-in display"},
+				{id = CAPTURE_TEST_SECOND, name = transmute(string) fake.name[:]}}
+			return fake.items[:]
+		},
+		output = proc(session: ^capture.Session, id: u64, allocator: Allocator) -> (capture.Frame, capture.Error) {
+			fake := (^Capture_Test_Backend)(session.impl)
+			fake.captured += 1
+			fake.chosen, fake.order = id, session.order
+			heap := allocator
+			if fake.frame_tracker != nil { heap = memory.tracking_allocator(fake.frame_tracker) }
+			pixels := slice.clone(CAPTURE_TEST_PIXEL[:], heap) or { return {}, .Failed }
+			if fake.cancel_on_output { intrinsics.atomic_store(&fake.cancelled, true) }
+			// Also return owned pixels on error so the test can check cleanup after partial capture.
+			return {.pixels, width = CAPTURE_TEST_SIDE, height = CAPTURE_TEST_SIDE, stride = len(CAPTURE_TEST_PIXEL),
+				order = session.order, allocator = heap}, fake.output_error
+		},
+	}
+}
+
+@(test)
+editor_capture_lists_then_captures_the_selected_id :: proc(t: ^testing.T) {
+	fake: Capture_Test_Backend
+	backend := capture_test_backend(&fake)
+	list    := editor_capture_read(backend, nil, &fake.cancelled)
+	defer editor_capture_displays_free(&list.displays)
+	testing.expect_value(t, list.error, capture.Error.None)
+	testing.expect_value(t, list.backend, capture.Backend.ScreenCaptureKit)
+	testing.expect(t, fake.opened == 1 && fake.closed == 1 && fake.listed == 1 && fake.captured == 0,
+		"listing closes the session without capturing pixels")
+	if !testing.expect_value(t, len(list.displays.items), len(fake.items)) do return
+	chosen := list.displays.items[len(fake.items) - 1]
+	testing.expect_value(t, chosen.name, CAPTURE_TEST_NAME)
+	testing.expect_value(t, chosen.id, CAPTURE_TEST_SECOND)
+
+	picture := editor_capture_read(backend, chosen.id, &fake.cancelled)
+	defer memory.free(picture.shot.rgba, os.heap_allocator())
+	testing.expect_value(t, picture.error, capture.Error.None)
+	testing.expect(t, fake.opened == fake.closed && fake.listed == 1 && fake.captured == 1,
+		"capture uses a new session and never rereads the list")
+	testing.expect_value(t, fake.chosen, CAPTURE_TEST_SECOND)
+	testing.expect_value(t, fake.order, capture.Pixel_Order.RGBA)
+	testing.expect(t, slice.equal(picture.shot.rgba, CAPTURE_TEST_PIXEL[:]), "keep the unmodified RGBA bytes")
+}
+
+@(test)
+editor_capture_preserves_preflight_errors :: proc(t: ^testing.T) {
+	errors := [capture.Error.Denied, .Unsupported, .Failed]
+
+	for err in errors {
+		fake   := Capture_Test_Backend {open_error = err}
+		result := editor_capture_read(capture_test_backend(&fake), nil, &fake.cancelled)
+		testing.expect_value(t, result.error, err)
+		testing.expect(t, fake.opened == 1 && fake.closed == 0 && fake.listed == 0 && fake.captured == 0,
+			"a refused session never reads outputs or pixels")
+	}
+}
+
+@(test)
+editor_capture_closes_sessions_and_releases_unwanted_frames :: proc(t: ^testing.T) {
+	fake    := Capture_Test_Backend {cancelled = true}
+	backend := capture_test_backend(&fake)
+	_        = editor_capture_read(backend, nil, &fake.cancelled)
+	testing.expect_value(t, fake.opened, 0)
+	fake = {cancel_on_open = true}
+	_    = editor_capture_read(backend, CAPTURE_TEST_FIRST, &fake.cancelled)
+	testing.expect(t, fake.opened == 1 && fake.closed == 1 && fake.captured == 0, "cancel after open closes without capturing")
+
+	heap    := os.heap_allocator()
+	tracker := memory.tracking_allocator_make(heap, heap)
+	defer memory.tracking_allocator_destroy(&tracker)
+
+	errors := [capture.Error.Gone, .Failed, .Denied, .None] // The successful frame is cancelled after output.
+
+	for err in errors {
+		fake    = {output_error = err, cancel_on_output = err == .None, frame_tracker = &tracker}
+		result := editor_capture_read(backend, CAPTURE_TEST_SECOND, &fake.cancelled)
+		testing.expect_value(t, result.error, err)
+		testing.expect(t, fake.closed == 1 && fake.captured == 1 && result.shot.rgba == nil, "do not deliver an unwanted frame")
+		leaks := memory.tracking_allocator_leaks(&tracker, heap) or_else nil
+		testing.expect_value(t, len(leaks), 0)
+		memory.free(leaks, heap)
+	}
+}

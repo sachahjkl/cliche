@@ -8,7 +8,7 @@
 instance :: #import "trame:instance"
 
 INSTANCE_NAME :: "cliche.main"
-SEND_WAIT_MS :: 1000
+SEND_WAIT\  _MS :: 1000
 ACQUIRE_WAIT_MS :: 1500
 
 Verb :: enum u8 { Ping, Region, Screen, Window, All_Screens, Last_Region, Color, Ruler, Auto_Capture, Scrolling_Capture, Qr, Ocr, Record, Record_Gif, Edit, Upload_Clipboard, Upload_File, History, Workflows, Settings, Setup, Quit }

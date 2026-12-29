@@ -45,7 +45,7 @@ Record_Overlay :: struct {
 	theme_shown: ui.Theme_Shown,
 	decision:    Record_Overlay_Decision,
 	bar:         [4]int, // the bar as the last build placed it: x, y, width, height, logical, in the window
-	bar_set:     [4]int, // the input region given to the system last
+	bar\  _set:  [4]int, // the input region given to the system last
 	region_set:  Rect, // the recording region included in the window region last (Windows)
 }
 

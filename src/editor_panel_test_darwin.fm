@@ -1,0 +1,83 @@
+#module cliche
+
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:testing"
+#import "trame:platform"
+
+@(test)
+foreground_editor_panel_cancellation_allows_another_save :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app, context.allocator)
+	app.image_only     = true
+	app.announcer.mode = .Window
+	ed := memory.new(Editor) or { testing.expect(t, false, "allocate the editor"); return }
+	defer memory.free(ed, context.allocator)
+	ed.app, ed.has_picture = app, true
+
+	// Deliver the callback contract directly. The request only marks the pending panel.
+	pending: platform.Darwin_Panel_Request
+	callbacks := [2]proc(data: rawptr, result: platform.Dialog_Result) {
+		editor_open_panel_result_darwin, editor_save_panel_result_darwin,
+	}
+
+	for complete in callbacks {
+		ed.file_panel = &pending
+		testing.expect(t, !editor_action_enabled(ed, .Save), "allow only one panel per editor")
+		complete(ed, {status = .Cancelled})
+		testing.expect(t, ed.file_panel == nil && editor_action_enabled(ed, .Save), "clear the panel on cancellation")
+	}
+
+	testing.expect(t, ed.drops.count == 0 && ed.save_path == "" && app.saves.ops.active.count == 0,
+		"cancellation queues no work")
+
+	ed.file_panel = &pending
+	editor_save_panel_result_darwin(ed, {status = .Failed})
+	testing.expect(t, ed.file_panel == nil && editor_action_enabled(ed, .Save), "allow a retry if the panel fails")
+}
+
+@(test)
+foreground_editor_drops_panel_result_when_closing :: proc(t: ^testing.T) {
+	ed := memory.new(Editor) or { testing.expect(t, false, "allocate the editor"); return }
+	defer memory.free(ed, context.allocator)
+	pending: platform.Darwin_Panel_Request
+	ed.file_panel = &pending
+	editor_close_asked(ed)
+	testing.expect(t, ed.close_due, "a pending panel cannot stop a close request")
+
+	// Simulate an answer delivered before the next frame discards the panel.
+	path :: "/tmp/unused-panel-result.png"
+	result := platform.dialog_result_clone({status = .Chosen, paths = {path}}, os.heap_allocator())
+	editor_open_panel_result_darwin(ed, result)
+	testing.expect(t, ed.file_panel == nil && ed.drops.count == 0, "ignore a chosen path after close")
+}
+
+@(test)
+foreground_editor_can_retry_when_the_worker_refuses_a_save :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app, context.allocator)
+	defer saves_destroy(&app.saves)
+	app.image_only     = true
+	app.announcer.mode = .Window
+	ed := memory.new(Editor) or { testing.expect(t, false, "allocate the editor"); return }
+	defer memory.free(ed, context.allocator)
+	ed.app, ed.has_picture = app, true
+
+	// One opaque pixel supplies a valid document. The test stops before the worker can write the path.
+	size :: [2]int {1, 1}
+	document_scale :: 1 // Match source pixels to document pixels.
+	expected_pixels :: [4]u8 {32, 96, 160, 255}
+	path :: "/tmp/unused-panel-save.png"
+	pixels := expected_pixels
+	ed.shot = {rgba = pixels[:], .size}
+	edit_model_init(&ed.model, size, document_scale, nil, nil)
+	defer edit_model_destroy(&ed.model)
+	result := platform.dialog_result_clone({status = .Chosen, paths = {path}}, os.heap_allocator())
+	editor_save_panel_result_darwin(ed, result)
+	testing.expect(t, ed.save_path == path && ed.png_save.id == 0, "retain only the path until after the frame")
+	editor_save_ready_darwin(ed)
+	testing.expect(t, ed.save_path == "" && app.saves.ops.active.count == 0 && editor_action_enabled(ed, .Save),
+		"clear the rejected submission so another save can start")
+	testing.expect(t, slice.equal(ed.shot.rgba, expected_pixels[:]), "keep the editor's borrowed pixels")
+}

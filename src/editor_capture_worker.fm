@@ -1,0 +1,89 @@
+#module cliche
+
+#import "base:intrinsics"
+image :: #import "std:media/image"
+#import "std:memory"
+#import "std:os"
+capture :: #import "trame:capture"
+
+Editor_Capture_Backend :: struct {
+	open:    proc(data: rawptr, allocator: Allocator) -> (^capture.Session, capture.Error),
+	close:   proc(session: ^capture.Session),
+	outputs: proc(session: ^capture.Session) -> []capture.Output,
+	output:  proc(session: ^capture.Session, id: u64, allocator: Allocator) -> (capture.Frame, capture.Error),
+	data:    rawptr,
+}
+
+Editor_Capture_Display :: struct { id: u64, name: string }
+
+Editor_Capture_Displays :: struct {
+	items: []Editor_Capture_Display,
+	names: []u8,
+}
+
+Editor_Capture_Result :: struct {
+	displays: Editor_Capture_Displays,
+	shot:     Shot,
+	backend:  capture.Backend,
+	error:    capture.Error,
+}
+
+editor_capture_read :: proc(backend: Editor_Capture_Backend, display: Maybe(u64), cancelled: ^bool) -> Editor_Capture_Result {
+	if intrinsics.atomic_load(cancelled) do return {}
+	heap := os.heap_allocator()
+	session, open_error := backend.open(backend.data, heap)
+	if open_error != .None do return { error = open_error }
+	defer backend.close(session)
+	result := Editor_Capture_Result {backend = session.backend}
+	if intrinsics.atomic_load(cancelled) do return result
+
+	if id, chosen := display.?; chosen {
+		capture.set_pixel_order(session, .RGBA)
+		frame, err := backend.output(session, id, heap)
+		defer capture.frame_destroy(&frame)
+		result.error = err
+		if err != .None || intrinsics.atomic_load(cancelled) do return result
+		width, height := int(frame.width), int(frame.height)
+		bytes, valid  := image.image_byte_size(width, height)
+		if !valid || frame.order != .RGBA || int(frame.stride) != bytes / height || len(frame.pixels) != bytes {
+			result.error = .Failed
+			return result
+		}
+		result.shot  = {rgba = frame.pixels, size = {width, height}, source = .Screen}
+		frame.pixels = nil // The shot takes the frame's owned allocation.
+	} else {
+		result.displays = editor_capture_copy_displays(backend.outputs(session), heap)
+		if len(result.displays.items) == 0 { result.error = .Failed }
+	}
+	return result
+}
+
+@(private = "file")
+editor_capture_copy_displays :: proc(outputs: []capture.Output, allocator: Allocator) -> Editor_Capture_Displays {
+	if len(outputs) == 0 do return {}
+	bytes := 0
+
+	for output in outputs { bytes += len(output.name) }
+
+	items := memory.make_slice(Editor_Capture_Display, len(outputs), allocator) or_else nil
+	if items == nil do return {}
+	names := memory.make_slice(u8, bytes, allocator) or_else nil
+	if names == nil && bytes != 0 { memory.free(items, allocator); return {} }
+	remaining := names
+
+	for output, index in outputs {
+		name := remaining[:len(output.name)]
+		copy(name, transmute([]u8) output.name)
+		items[index] = {output.id, transmute(string) name}
+		remaining    = remaining[len(name):]
+	}
+
+	return {items, names}
+}
+
+editor_capture_displays_free :: proc(displays: ^Editor_Capture_Displays) {
+	heap := os.heap_allocator()
+	memory.free(displays.items, heap)
+	memory.free(displays.names, heap)
+	displays^ = {}
+}

@@ -1,0 +1,97 @@
+#module cliche
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+cli :: #import "trame:cli"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:ui"
+
+DARWIN_USAGE :: `cliche: image editor for macOS
+
+  cliche                 open the editor
+  cliche --open <file>   open a PNG, JPEG, WebP or BMP file in the editor
+  cliche --version       show the version
+
+Use Open to choose an image and Save As to choose the destination PNG file.
+Use Screen Capture in the editor to capture one display on macOS 14 or later.
+`
+
+@(private = "file")
+DARWIN_CAPTURE_VERBS :: bit_set[Verb] {
+	.Region, .Screen, .Window, .All_Screens, .Last_Region, .Color, .Ruler, .Auto_Capture, .Scrolling_Capture,
+	.Qr, .Ocr, .Record, .Record_Gif, .Edit,
+}
+
+run_darwin :: proc(args: []string) -> cli.Exit {
+	if len(args) == 0 do return editor_run_darwin("")
+	switch args[0] {
+	case "version", "--version":
+		if len(args) != 1 do return .Usage
+		fmt.println("cliche {}", APP_VERSION)
+		return .Done
+	case "help", "-h", "--help":
+		if len(args) != 1 do return .Usage
+		_ = os.write_standard_output(DARWIN_USAGE)
+		return .Done
+	case "--open":
+		if len(args) == 2 && args[1] != "" do return editor_run_darwin(args[1])
+	case:
+		if verb, ok := verb_of_flag(args[0]); ok && verb in DARWIN_CAPTURE_VERBS {
+			_ = os.write_standard_error("cliche: this command is unavailable on macOS; use Screen Capture in the editor for one display\n")
+			return .Failed
+		}
+	}
+	_ = os.write_standard_error(DARWIN_USAGE)
+	return .Usage
+}
+
+@(private = "file")
+editor_run_darwin :: proc(path: string) -> cli.Exit {
+	app := (memory.new(App, os.heap_allocator()) or_else nil)
+	if app == nil do return .Failed
+	defer memory.free(app, os.heap_allocator())
+	defer app_free(app)
+	app.image_only = true
+	_, _ = prefs_open(&app.prefs, nil)
+	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
+	app.settings       = prefs_read(&app.prefs)
+	app.announcer.mode = .Window
+	app_keymap_start(app)
+	ui.keymap_known(&app.keymap, {EDITOR_OPEN_DARWIN})
+	prefs_page.themes_file_init(&app.themes_file, themes_file(), themes())
+	views_start(app, "")
+	defer {
+		app_windows_close(app)
+		ui.chores_stop()
+		prefs_page.themes_file_destroy(&app.themes_file)
+	}
+	devtools: Darwin_Editor_Devtools
+	editor_devtools_start_darwin(app, &devtools)
+	defer editor_devtools_stop_darwin(&devtools)
+
+	ed := editor_open(app, headless = false)
+	if ed == nil do return .Failed
+	app.anchor = ed.host.win
+	worker_start(&app.worker, app_wake, app)
+	defer {
+		worker_stop(&app.worker)
+		saves_destroy(&app.saves)
+	}
+	if path != "" { editor_load_file(ed, path) }
+	editor_show(ed)
+
+	for {
+		shown := false
+
+		for editor in collections.to_slice(&app.editors) { if editor.visible { shown = true; break } }
+
+		if !shown && app.saves.ops.active.count == 0 do break
+		app_wait(app)
+		app_results(app)
+		app_frames(app)
+	}
+
+	return .Done
+}

@@ -76,7 +76,7 @@ SAVE_FORMAT_EXTENSION := [Save_Format]string {.Png_Small = ".png", .Png_Fast = "
 // up. Left unlinked, it asks for nothing. Each effect also has a "done" output, which fires once its work is done, and
 // Upload a "failed": what hangs on them waits for that end (an Ask once the file is saved, a save if the upload failed).
 // (an action output is the last of its node's outputs: a link to an older port keeps its index in a saved workflow)
-DONE_OUTPUT   := flowgraph.Port_Def {name = i18n.later("done"), kind = flowgraph.ACTION, on = .Done}
+DONE\ _OUTPUT := flowgraph.Port_Def {name = i18n.later("done"), kind = flowgraph.ACTION, on = .Done}
 FAILED_OUTPUT := flowgraph.Port_Def {name = i18n.later("failed"), kind = flowgraph.ACTION, on = .Failed}
 
 CATALOG := flowgraph.Catalog {

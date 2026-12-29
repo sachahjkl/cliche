@@ -17,6 +17,7 @@
 #import "std:collections"
 #import "std:math"
 #import "std:memory"
+#import "std:os"
 #import "std:slice"
 #import "std:strings"
 #import "trame:draw"
@@ -25,13 +26,14 @@ pic :: #import "trame:image"
 #import "trame:render"
 
 EDIT_TILE :: 4096 // the side of an offscreen target of the export, at most
+EDIT_EXPORT_PIXEL_BYTES :: size_of([4]u8) // straight RGBA8 from the renderer, with no row padding
 EDIT_BLUR_DOWN :: 4 // a blurred copy's cell, in parts of its radius
 EDIT_SHADOW_FALL :: 0.8 // how far the shadow falls down and right, per pixel of its softness (Edit_Style.shadow)
 EDIT_SHADOW_COLOR :: draw.Color {0, 0, 0, 0.6}
 EDIT_STEP_RING :: 0.12 // a step's ring around a disc of its fill colour, in its radius
 EDIT_STEP_LABEL :: 1.6 // the widest a step's label is, in its radius (a longer one is written smaller)
-EDIT_TEXT_BOX_ROUND :: 0.2 // a text's box's corners, in its text size
-EDIT_BALLOON_ROUND :: 0.6 // a balloon's corners, in its text size
+EDIT_TEXT_BOX\ _ROUND :: 0.2 // a text's box's corners, in its text size
+EDIT_BALLOON\  _ROUND :: 0.6 // a balloon's corners, in its text size
 EDIT_BALLOON_BASE :: 0.25 // the width of a balloon's tail where it leaves the box, in the side it leaves (at most)
 // The dashes and the gaps, in strokes' widths. A dash's round ends reach half a width past it each side: a dash of 2
 // shows 3 widths long, a gap of 3 shows 2. A dot is a dash of nothing: a round dot, a width across, a width apart.
@@ -658,14 +660,23 @@ Edit_Export :: struct {
 }
 
 // An export is asked for: the next frame of the editor draws it.
-edit_export_begin :: proc(ex: ^Edit_Export, purpose: Edit_Export_Purpose, doc: ^Edit_Doc) {
-	edit_export_free(ex)
+edit_export_begin :: proc(r: ^render.Renderer, ex: ^Edit_Export, purpose: Edit_Export_Purpose, doc: ^Edit_Doc) {
+	edit_export_free(r, ex)
 	x, y, w, h := edit_output_box(doc)
-	ex^         = {.purpose, box = {x, y, w, h}, due = true}
+	ex^         = {.purpose, box = {x, y, w, h}, tiles = {allocator = os.heap_allocator()}, due = true}
 }
 
-edit_export_free :: proc(ex: ^Edit_Export) {
-	for t in collections.to_slice(&ex.tiles) { memory.free(t.pixels, context.allocator) }
+edit_export_free :: proc(r: ^render.Renderer, ex: ^Edit_Export) {
+	for t in collections.to_slice(&ex.tiles) {
+		if t.id != 0 { render.readback_release(r, t.id) }
+	}
+
+	edit_export_pixels_free(ex)
+}
+
+// Workers receive only completed tiles, so they never need to lock the renderer's readback table.
+edit_export_pixels_free :: proc(ex: ^Edit_Export) {
+	for t in collections.to_slice(&ex.tiles) { memory.free(t.pixels, os.heap_allocator()) }
 
 	collections.destroy(&ex.tiles)
 	ex^ = {}
@@ -690,48 +701,67 @@ edit_export_record :: proc(dc: ^draw.Context, ex: ^Edit_Export, paint: Edit_Pain
 			edit_paint(dc, &p)
 			id := draw.offscreen_end(dc)
 			if id == 0 { ex.failed = true; return }
-			_ = collections.append(&ex.tiles, Edit_Tile {.id, at = {tx, ty}, .size})
+			if collections.append(&ex.tiles, Edit_Tile { .id, at = { tx, ty }, .size }) != .None {
+				render.readback_release(dc.renderer, id)
+				ex.failed = true
+				return
+			}
 		}
 	}
 }
 
-// After a frame: the tiles read so far. Ready: `shot` is the picture (owned), at the size of the part kept.
-edit_export_poll :: proc(r: ^render.Renderer, ex: ^Edit_Export, source: Source) -> (shot: Shot, status: render.Capture_Status) {
-	if ex.failed do return {}, .Failed
-	if !ex.recorded do return {}, .Pending
+// After a frame: take ownership of completed tiles without copying their bytes on Metal.
+edit_export_poll :: proc(r: ^render.Renderer, ex: ^Edit_Export) -> render.Capture_Status {
+	if ex.failed do return .Failed
+	if !ex.recorded do return .Pending
 	waiting := false
 
 	for &t in collections.to_slice(&ex.tiles) {
-		if t.pixels != nil do continue
-		pixels, size, st := render.readback_poll(r, t.id)
+		if t.id == 0 do continue
+		pixels, size, st := render.readback_poll(r, t.id, os.heap_allocator())
 		switch st {
 		case .Ready:
-			if size != t.size { memory.free(pixels, context.allocator); ex.failed = true; return {}, .Failed }
+			t.id = 0
+			if size != t.size || len(pixels) != t.size.x * t.size.y * EDIT_EXPORT_PIXEL_BYTES {
+				memory.free(pixels, os.heap_allocator())
+				ex.failed = true
+				return .Failed
+			}
 			t.pixels = pixels
 		case .Failed:
+			t.id      = 0
 			ex.failed = true
-			return {}, .Failed
+			return .Failed
 		case .Pending, .None:
 			waiting = true
 		}
 	}
 
-	if waiting do return {}, .Pending
-	w, h       := ex.box[2], ex.box[3]
-	shot.size   = {w, h}
-	shot.source = source
-	if ex.tiles.count == 1 {
-		shot.rgba = ex.tiles.data[0].pixels
-		ex.tiles.data[0].pixels = nil
-	} else {
-		// (a picture larger than a target: its tiles put together)
-		shot.rgba = (memory.make_slice(u8, w * h * 4, context.allocator) or_else nil)
+	return waiting ? .Pending: .Ready
+}
 
-		for t in collections.to_slice(&ex.tiles) {
-			for y in 0..<t.size.y {
-				copy(shot.rgba[((t.at.y + y) * w + t.at.x) * 4:][:t.size.x * 4], t.pixels[y * t.size.x * 4:][:t.size.x * 4])
-			}
+// All tiles must be ready. For Metal, call this on the worker so joining large tiles does not delay a frame.
+edit_export_shot :: proc(ex: ^Edit_Export, source: Source) -> Shot {
+	defer edit_export_pixels_free(ex)
+	if ex.tiles.count == 0 do return {}
+	w, h := ex.box[2], ex.box[3]
+	shot := Shot {size = {w, h}, .source}
+	heap := os.heap_allocator()
+	if ex.tiles.count == 1 && context.allocator.procedure == heap.procedure && context.allocator.data == heap.data {
+		shot.rgba, ex.tiles.data[0].pixels = ex.tiles.data[0].pixels, nil
+		return shot
+	}
+	shot.rgba = (memory.make_slice(u8, w * h * EDIT_EXPORT_PIXEL_BYTES, context.allocator) or_else nil)
+	if shot.rgba == nil do return {}
+
+	for t in collections.to_slice(&ex.tiles) {
+		row_bytes := t.size.x * EDIT_EXPORT_PIXEL_BYTES
+
+		for y in 0..<t.size.y {
+			at := ((t.at.y + y) * w + t.at.x) * EDIT_EXPORT_PIXEL_BYTES
+			copy(shot.rgba[at:][:row_bytes], t.pixels[y * row_bytes:][:row_bytes])
 		}
 	}
-	return shot, .Ready
+
+	return shot
 }
