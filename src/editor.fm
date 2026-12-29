@@ -763,8 +763,8 @@ editor_close :: proc(ed: ^Editor) {
 		editor_capture_cancel_darwin(ed)
 	}
 	// (its views go with it, wherever the user put them: the editor is kept for another picture)
-	ui.palette_close(&ed.palette)
-	ui.shortcuts_sheet_close(&ed.sheet)
+	ui.palette_close(&ed.palette, &ed.app.views)
+	ui.shortcuts_sheet_close(&ed.sheet, &ed.app.views)
 	ui.view_close(&ed.app.views, EDITOR_DROP_VIEW, ed.name)
 	ed.drop_due     = false
 	ed.color_target = .None
@@ -2476,7 +2476,7 @@ editor_views_register :: proc(app: ^App) {
 editor_views_open :: proc(ed: ^Editor) -> bool {
 	vs := &ed.app.views
 	if ed.file_panel != nil do return true
-	return ui.palette_is_open(&ed.palette) || ui.shortcuts_sheet_is_open(&ed.sheet) ||
+	return ui.palette_is_open(&ed.palette, vs) || ui.shortcuts_sheet_is_open(&ed.sheet, vs) ||
 	ui.view_is_open(vs, EDITOR_DROP_VIEW, ed.name) || ui.view_is_open(vs, EDITOR_SIZE_VIEW, ed.name)
 }
 

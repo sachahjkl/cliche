@@ -8,6 +8,10 @@ The open and export controls stay in the wrapping toolbar. The capture chooser a
 
 Each real editor publishes its own File, Edit and View commands. The native menu follows the key window, the document state and the active shortcut bindings. AppKit supplies the standard window and editing items. Order commands stay on the canvas and keyboard because computing their availability scans the annotations. A native menu choice is checked again after the event pump, so it cannot start work after a close request or while a panel owns the window.
 
+AppKit can ask for commands before the first frame or while another editor is current.
+Query and close the palette and the shortcut sheet in the application's view registry with the target editor's instances.
+Menu queries must leave the current editor unchanged.
+
 Open a PNG, JPEG, WebP or BMP from Finder, pass an explicit path, use the native Open panel, or drop an image on an editor. The package associates these formats as an alternate editor so it does not displace the user's default.
 
 Finder and the picker deliver paths that only live for the callback. Keep owned paths in a bounded queue and open them after the frame. Finder has no drag data or pointer position. Keep its queue separate from drops and pass its paths to the worker without normalizing their Unicode spelling.
