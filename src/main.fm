@@ -59,7 +59,7 @@ A command starts cliche when it does not run. Bind keys to these commands in you
 `
 
 main :: proc() {
-	cli.exit(run(os.args[1:]))
+	cli.exit(run(cli.launch_arguments(os.args[1:])))
 }
 
 run :: proc(all_args: []string) -> cli.Exit {

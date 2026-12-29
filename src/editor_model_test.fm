@@ -4,6 +4,9 @@
 #import "std:memory"
 #import "std:strings"
 #import "std:testing"
+#import "trame:config"
+#import "trame:platform"
+#import "trame:ui"
 
 // A font of fixed width: half its size a character (bold: three quarters), its size and a fifth tall.
 @(private = "file")
@@ -985,12 +988,15 @@ save_as_format_names_read_back :: proc(t: ^testing.T) {
 	testing.expect_value(t, save_as_index(.Webp_Lossless), 0)
 }
 
+@(private = "file") DROP_FIRST_PICTURE :: "/a/1.png"
+@(private = "file") DROP_SECOND_PICTURE :: "/a/2.jpg"
+
 // A drop opens its pictures, each in an editor, at most EDITOR_DROP_MOST; the rest is said to be left out.
 @(test)
 a_drop_opens_its_pictures :: proc(t: ^testing.T) {
 	testing.expect(t, picture_file("/a/b.PNG") && picture_file("C:\\a\\b.jpeg") && picture_file("/a/b.webp") && picture_file("/a/b.bmp"))
 	testing.expect(t, !picture_file("/a/b.txt") && !picture_file("/a.png/b") && !picture_file("/a/png"))
-	three := ["/a/1.png", "/a/notes.txt", "/a/2.jpg"]
+	three := [DROP_FIRST_PICTURE, "/a/notes.txt", DROP_SECOND_PICTURE]
 	open, left_out := drop_pictures(three)
 	testing.expect(t, len(open) == 2 && open[0] == "/a/1.png" && open[1] == "/a/2.jpg" && left_out)
 	many: [EDITOR_DROP_MOST + 2]string
@@ -999,9 +1005,65 @@ a_drop_opens_its_pictures :: proc(t: ^testing.T) {
 
 	open, left_out = drop_pictures(many)
 	testing.expect(t, len(open) == EDITOR_DROP_MOST && left_out, "past the most: left out")
-	one := ["/a/1.png"]
+	one := [DROP_FIRST_PICTURE]
 	open, left_out = drop_pictures(one)
 	testing.expect(t, len(open) == 1 && !left_out)
+}
+
+@(test)
+drop_offer_terminal_events_keep_the_next_enter :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return }
+	defer {
+		_ = ui.chores_stop()
+		collections.destroy(&app.standards)
+		collections.destroy(&app.editors)
+		app_free(app)
+		memory.free(app, context.allocator)
+	}
+	app.image_only = true
+	app.prefs      = config.prefs_make()
+	prefs_register(&app.prefs)
+	app.settings = prefs_read(&app.prefs)
+	ed := editor_open(app, headless = true)
+	if !testing.expect(t, ed != nil, "open an offscreen editor") do return
+	defer editor_dispose(ed)
+	win := ed.host.win
+	if !testing.expect(t, platform.is_offscreen(win) && platform.drop_target_enabled(win),
+		"editor startup enables the offscreen drop target") do return
+
+	files := collections.array_make(string, 1, context.allocator)
+	defer collections.destroy(&files)
+	_     = collections.append(&files, DROP_FIRST_PICTURE)
+	data := platform.Drag_Data {.files}
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &data), "inject the first enter") do return
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Leave, {}), "inject the leave") do return
+	files.data[0] = DROP_SECOND_PICTURE
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &data), "inject the second enter") do return
+	if !testing.expect(t, platform.drop_inject(win, .Drop, {}), "inject the drop") do return
+	files.data[0] = DROP_FIRST_PICTURE
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &data), "inject the next enter before polling") do return
+
+	events := platform.poll_events(win, false)
+	leave_offer, drop_offer, next_offer: u64
+
+	for event in events {
+		#partial switch event.kind {
+		case .Drop_Leave: leave_offer = event.drop_offer
+		case .Drop: drop_offer = event.drop_offer
+		case .Drop_Enter: next_offer = event.drop_offer
+		}
+	}
+
+	if !testing.expect(t, leave_offer != 0 && leave_offer < drop_offer && drop_offer < next_offer,
+		"one poll returns both terminal events and the next enter") do return
+	_ = ed.host.input(&ed.host, events)
+	if testing.expect_value(t, ed.drops.count, 1) {
+		testing.expect_value(t, ed.drops.data[0], DROP_SECOND_PICTURE)
+	}
+	testing.expect(t, platform.drop_data(win, leave_offer) == nil && platform.drop_data(win, drop_offer) == nil,
+		"release both terminal offers during input")
+	testing.expect(t, platform.drop_active(win, next_offer) && platform.drop_has_files(win, next_offer),
+		"keep the next offer active with its file")
 }
 
 // A pin first shows as large as on its screen, centred; a picture larger than the output is made smaller.

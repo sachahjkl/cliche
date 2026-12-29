@@ -537,12 +537,11 @@ editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
 	ed.host.state.icon_font = ed.icons
 	// (once per window: the face is looked for, and kept by the fonts' state)
 	ed.font_bold = font.styled_face(&app.shared.fonts, app.shared.font, true, false)
-	// (a picture file dropped on the window opens; offscreen there is no drag to come)
-	if !headless && !platform.drop_target_enable(ed.host.win, true) { log.warn("the editor takes no files dropped here") }
+	if !platform.drop_target_enable(ed.host.win, true) { log.warn("the editor takes no files dropped here") }
 	#if target.OS == .Darwin {
-		if app.image_only && !headless {
+		if app.image_only {
 			platform.drop_target_effects(ed.host.win, {.Copy})
-			editor_menu_publish_darwin(ed)
+			if !headless { editor_menu_publish_darwin(ed) }
 		}
 	}
 	_ = collections.append(&app.editors, ed)
@@ -1379,32 +1378,20 @@ editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Even
 	return collections.to_slice(&out)
 }
 
-// A drag over the window: taken as a copy when it may hold a picture file (Windows says its files as it enters; X11
-// and Wayland only its types until the drop). Dropped: its pictures are kept to open after the frame, each in an
-// editor of its own (this one keeps its picture and its changes).
+// Hover checks for files without scanning their paths. Check the image extensions on drop.
 @(private = "file")
 editor_drop_event :: proc(ed: ^Editor, e: platform.Event) {
-	win := ed.host.win
+	win, offer := ed.host.win, e.drop_offer
+	if offer == 0 do return
 	#partial switch e.kind {
 	case .Drop_Enter, .Drop_Over:
-		files := false
-		if d := platform.drop_data(win); d != nil && d.files.count > 0 {
-			paths := collections.to_slice(&d.files)
-			#if target.OS == .Darwin {
-				if ed.app.image_only { paths = paths[:min(len(paths), EDITOR_DROP_MOST)] }
-			}
-
-			for f in paths { if picture_file(f) { files = true } }
-		} else {
-			for t in platform.drop_types(win) { if t == "text/uri-list" { files = true } }
-		}
 		effect: Maybe(platform.Drop_Effect)
-		if files && .Copy in e.drop_allowed { effect = .Copy }
-		platform.drop_set_effect(win, effect)
+		if .Copy in e.drop_allowed && platform.drop_has_files(win, offer) { effect = .Copy }
+		platform.drop_set_effect(win, effect, offer)
 	case .Drop:
-		d := platform.drop_data(win)
+		defer platform.drop_data_release(win, offer)
+		d := platform.drop_data(win, offer)
 		if d == nil do return
-		defer platform.drop_data_release(win)
 		#if target.OS == .Darwin {
 			if ed.app.image_only {
 				if .Copy not_in e.drop_allowed || editor_closing_darwin(ed) do return
@@ -1422,6 +1409,7 @@ editor_drop_event :: proc(ed: ^Editor, e: platform.Event) {
 
 		if left_out { app_announce(ed.app, .Info, i18n.tr("Only pictures open here"), i18n.tr("PNG, JPEG, WebP and BMP files, each in an editor of its own."), &ed.host) }
 	case .Drop_Leave:
+		platform.drop_data_release(win, offer)
 	}
 }
 

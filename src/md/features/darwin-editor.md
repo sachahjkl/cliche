@@ -2,6 +2,9 @@
 
 The first macOS entry point is a foreground image editor for Apple Silicon on macOS 13 or later. It does not start the resident capture process. Trame owns the AppKit window, input, menus and Metal renderer.
 
+Trame removes the LaunchServices process serial number before the foreground editor selects a startup command or path.
+Finder document delivery still uses the AppKit callback.
+
 The foreground editor reads the title bar preference before opening its first window. The default is a unified title bar.
 Trame reserves space on the left for the native window controls. A separate title bar leaves the editor content below it.
 The open and export controls stay in the wrapping toolbar. The capture chooser also wraps when the window is narrow.
@@ -20,6 +23,10 @@ Open a PNG, JPEG, WebP or BMP from Finder, pass an explicit path, use the native
 Finder and the picker deliver paths that only live for the callback. Keep owned paths in a bounded queue and open them after the frame. Finder has no drag data or pointer position. Keep its queue separate from drops and pass its paths to the worker without normalizing their Unicode spelling.
 
 The empty editor takes the first file. If it already has a picture or a read in flight, open another editor so an incoming file cannot replace edits or a pending read. If the editor closes with a Finder request in its queue, open the file in a different window. Discard paths from the closing window's panel or drop queue. Accept copies only for drag and drop.
+
+Enable the drop target when each editor opens, including offscreen editors. Offscreen tests use the same event path without registering an AppKit destination.
+Hover checks for file data; the drop checks image extensions. Use the event's offer for both steps, including release on leave.
+A leave or drop can arrive in the same poll as a later enter. Releasing the terminal offer keeps the later offer available.
 
 Trame serves one window per CDP endpoint. The first editor owns the supplied port. The Finder check requests a second port through the first editor and verifies the second window's frame ID there. It reads the rendered pixels of a PNG and a BMP. The first connection stays open to check that the first document retains its edit.
 

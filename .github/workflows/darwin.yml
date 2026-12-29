@@ -52,8 +52,19 @@ jobs:
           FORMULA_TEST_FILTER: darwin_editor_
         run: |
           set -euo pipefail
+          # Synthetic LaunchServices process serial number. Only its format matters.
+          launchservices_process_number="-psn_0_1"
+          nice -n 16 ./build/cliche "$launchservices_process_number" --version | cmp - <(printf '%s %s\n' 'cliche' "${{ steps.app.outputs.version }}")
           ./build/clichetool test 2>&1 | tee "$RUNNER_TEMP/editor.log"
           grep -Fx 'PASS 9 FAIL 0 TOTAL 9' "$RUNNER_TEMP/editor.log"
+      - name: Keep consecutive drops separate in one event poll
+        timeout-minutes: 5
+        env:
+          FORMULA_TEST_FILTER: drop_offer_
+        run: |
+          set -euo pipefail
+          ./build/test_src 2>&1 | tee "$RUNNER_TEMP/drop-offer.log"
+          grep -Fx 'PASS 1 FAIL 0 TOTAL 1' "$RUNNER_TEMP/drop-offer.log"
       - name: Check panels, Finder, saving and simulated displays
         timeout-minutes: 5
         run: |
