@@ -1,6 +1,7 @@
 #module cliche
 
 #import "std:collections"
+fmt :: #import "std:format"
 #import "std:memory"
 #import "std:slice"
 #import "std:strings"
@@ -38,26 +39,51 @@ clipboard_test_app :: proc(t: ^testing.T) -> ^App {
 	return app
 }
 
+// A caller that has a request ID can check the write and the following private clipboard cleanup separately.
 @(private = "file")
-clipboard_test_read :: proc(t: ^testing.T, app: ^App, format: platform.Clipboard_Format) -> (data: platform.Clipboard_Reply) {
+clipboard_test_read :: proc(t: ^testing.T, app: ^App, format: platform.Clipboard_Format, expected_write: u64 = 0) -> (data: platform.Clipboard_Reply) {
 	id := platform.clipboard_request(app.anchor, format)
 	if !testing.expect(t, id != 0, "queue a read on the offscreen anchor") do return
 	publication: u64
+	confirmed := false
 
 	for event in platform.poll_events(app.anchor, false) {
 		if event.kind != .Clipboard_Data do continue
 		reply := event.clipboard
 		if reply.write {
-			_ = clipboard_reply_take(app, reply)
+			if expected_write != 0 && reply.id != expected_write {
+				testing.expect(t, false, fmt.temp("unexpected write reply: request {}, expected {}", reply.id, expected_write))
+				continue
+			}
+			matched := clipboard_reply_take(app, reply)
+			if expected_write != 0 {
+				testing.expect(t, reply.event_owner == app.anchor, "the anchor owns the second copy's write reply")
+				testing.expect(t, matched, "the second copy's write reply matches a live receipt")
+				testing.expect(t, reply.ok, "the second copy's write reply reports publication")
+				if !matched || !reply.ok do continue
+				confirmed = true
+			}
 			publication = reply.change_count
 		} else if reply.id == id {
 			data, _ = platform.clipboard_reply_take(app.anchor, reply)
 		}
 	}
 
+	if expected_write != 0 {
+		testing.expect(t, confirmed, fmt.temp("no successful confirmation for request {}", expected_write))
+	}
 	if publication != 0 {
-		_ = platform.clipboard_clear_if_unchanged(app.anchor, publication)
-		_ = platform.poll_events(app.anchor, false)
+		clear  := platform.clipboard_clear_if_unchanged(app.anchor, publication)
+		events := platform.poll_events(app.anchor, false)
+		if expected_write != 0 {
+			testing.expect(t, clear != 0, "queue the private clipboard cleanup")
+
+			for event in events {
+				if event.kind != .Clipboard_Data do continue
+				testing.expect(t, event.clipboard.write && event.clipboard.id == clear,
+					fmt.temp("unexpected clipboard reply during cleanup: request {}, expected {}", event.clipboard.id, clear))
+			}
+		}
 	}
 	return
 }
@@ -598,6 +624,22 @@ clipboard_test_read_workflow :: proc(t: ^testing.T, app: ^App, resize: bool = fa
 	return id
 }
 
+// Only Resize posts a result. The fixture has no countdown, backend update or visible thumbnail.
+@(private = "file") RESIZE_TEST_MESSAGES :: u64(1)
+
+@(private = "file")
+clipboard_test_resize_batch :: proc(t: ^testing.T, app: ^App, previous: u64, run: u64, node: int) {
+	count := app.worker.message_read - previous
+	if count == 0 do return
+	if !testing.expect_value(t, count, RESIZE_TEST_MESSAGES) do return
+	result, is_node := app.worker.batch[0].(Result_Node)
+	if !testing.expect(t, is_node, "the worker batch contains the Resize result") do return
+	testing.expect_value(t, result.run, run)
+	testing.expect_value(t, result.node, node)
+	NO_CLIPBOARD_TICKET :: u64(0) // Resize does not reserve a clipboard receipt.
+	testing.expect(t, result.ticket == NO_CLIPBOARD_TICKET, fmt.temp("Resize result carries clipboard ticket {}", result.ticket))
+}
+
 @(test)
 darwin_clipboard_read_canvas_and_workflow_wait_before_the_next_copy :: proc(t: ^testing.T) {
 	app := clipboard_test_app(t)
@@ -693,6 +735,10 @@ darwin_clipboard_read_canvas_and_workflow_wait_before_the_next_copy :: proc(t: ^
 	run := app.runs.data[0]
 	CAPTURE\ _INDEX :: 0 // The fixture adds Capture before the worker transform.
 	RESIZE\  _INDEX :: CAPTURE_INDEX + 1
+	FIXTURE_NODES :: RESIZE_INDEX + 1 // Only Capture and Resize belong to this graph.
+	if !testing.expect_value(t, run.flow.graph.nodes.count, FIXTURE_NODES) do return
+	testing.expect_value(t, run.flow.graph.nodes.data[CAPTURE_INDEX].kind, int(Node_Kind.Capture))
+	testing.expect_value(t, run.flow.graph.nodes.data[RESIZE_INDEX].kind, int(Node_Kind.Resize))
 	testing.expect_value(t, run.workflow, workflow)
 	testing.expect_value(t, run.origin, Run_Origin.Clipboard)
 	testing.expect_value(t, run.given, PORT_IMAGE)
@@ -701,18 +747,34 @@ darwin_clipboard_read_canvas_and_workflow_wait_before_the_next_copy :: proc(t: ^
 	input   := run_data(picture.value)
 	testing.expect(t, picture.made && input != nil && input.shot.size == editor.shot.size &&
 		slice.equal(input.shot.rgba, editor.shot.rgba), "the workflow receives the first copy's pixels")
-	resize := run.flow.graph.nodes.data[RESIZE_INDEX].id
+	resize        := run.flow.graph.nodes.data[RESIZE_INDEX].id
+	run_id        := run.flow.id
+	before_resize := app.worker.message_read
 
 	if !testing.expect(t, clipboard_head(app) == second_copy, "starting the workflow releases the read") do return
-	if second_copy.id == 0 { app_results(app) }
+	if second_copy.id == 0 {
+		app_results(app)
+		clipboard_test_resize_batch(t, app, before_resize, run_id, RESIZE_INDEX)
+	}
 	if !testing.expect(t, clipboard_head(app) == second_copy && second_copy.id != 0, "submit the second copy after the read") do return
-	reply := clipboard_test_read(t, app, .Text)
+	if !testing.expect_value(t, second_copy.ticket, second_copy_ticket) do return
+	reply := clipboard_test_read(t, app, .Text, expected_write = second_copy.id)
 	defer platform.clipboard_reply_free(&reply)
 	testing.expect(t, reply.ok && reply.text == SECOND_COPY_TEXT, "the second copy publishes after the image read")
-	testing.expect(t, clipboard_head(app) == nil, "the second copy receives its write confirmation")
+	testing.expect(t, second_copy.ticket != second_copy_ticket, "the second copy's receipt is retired")
+	if head := clipboard_head(app); head != nil {
+		testing.expect(t, false, fmt.temp("receipt remains after the second copy: ticket {}, request {}, notice {}, run {}, node {}, ready {}",
+				head.ticket, head.id, head.notice, head.run, head.node, head.ready))
+	}
+	testing.expect_value(t, app.resident.clipboard_ticket, second_copy_ticket)
 
 	if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+	before_final_batch := app.worker.message_read
 	app_results(app)
+	clipboard_test_resize_batch(t, app, before_final_batch, run_id, RESIZE_INDEX)
+	testing.expect(t, app.worker.message_read - before_resize == RESIZE_TEST_MESSAGES,
+		fmt.temp("Resize result queue: read {} at delivery, read {} and wrote {} after the last batch",
+			before_resize, app.worker.message_read, app.worker.message_write))
 	testing.expect_value(t, app.runs.count, 0)
 	step := collections.get(&mode.last, resize) or_else {}
 	testing.expect_value(t, step.state, flowgraph.Node_State.Done)
