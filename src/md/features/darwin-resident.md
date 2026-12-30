@@ -58,6 +58,9 @@ capture worker. The interface still delivers the terminal result, including a pa
 entry. Then join the capture worker and the window chores before discarding replies. Keep each host state alive until
 its last drop callback returns. Destroy native resources and remove preference watches on the interface thread.
 
+The shutdown test reads History after the fixture worker and the resident have both stopped.
+The fixture and the resident each own a copy of the path. Neither can borrow a worker's temporary storage.
+
 AppKit handles native completions while each final worker runs. Each worker has time to finalize media or flush
 local storage, with a deadline so a stalled native completion or disk cannot retain the profile indefinitely.
 Keep the profile lock through the last write. If a worker cannot start, exit with an error and keep its dependencies

@@ -115,10 +115,12 @@ resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
 		Paths :: struct { t: ^testing.T, probe: ^Fixture }
 		paths := Paths {.t, probe = &probe}
 		if !testkit.run_worker(t, proc(data: rawptr) {
-				paths := (^Paths)(data)
-				paths.probe.history = path_join(testkit.temp_folder(paths.t, "resident-shutdown"), "history")
+				paths  := (^Paths)(data)
+				folder := testkit.temp_folder(paths.t, "resident-shutdown")
+				paths.probe.history = path_join(folder, "history", context.allocator)
 				_ = ui.chores()
 			}, &paths) do return
+		if !testing.expect(t, probe.history != "", "keep the history path after joining the worker") do return
 		defer memory.free(probe.history, context.allocator)
 
 		app := memory.new(App) or { testing.expect(t, false, "allocate the resident"); return }
