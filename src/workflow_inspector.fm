@@ -296,7 +296,7 @@ workflow_triggers_edit :: proc(app: ^App, wf: ^flowgraph.Graph_Entry, em: f32) {
 	ui.label(fmt.temp("{}###wf_name_title", wf.name))
 	if ui.tags("weak") {
 		ui.next({width = ui.fill(), font_size = math.round(em * 0.84), text_pad = em * ui.SPACE_3})
-		ui.paragraph(fmt.temp("{}###wf_triggers_note", i18n.tr("The captures that run this workflow. Each capture runs one workflow: one chosen here leaves the workflow that had it.")))
+		ui.paragraph(fmt.temp("{}###wf_triggers_note", i18n.tr("If a capture runs another workflow, turning it on here switches it to this one.")))
 	}
 
 	for t in Trigger {

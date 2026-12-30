@@ -252,7 +252,7 @@ label_set :: proc(wf: ^flowgraph.Graph_Entry, name: string, on: bool) {
 }
 
 ////////////////////////////////
-// The default workflows: what a new install, a missing or broken file, and "The default workflows" give.
+// The default workflows: what a new install, a missing or broken file, and "Restore default workflows" give.
 
 workflows_default :: proc() -> (ws: Workflows) {
 	add :: proc(g: ^flowgraph.Graph, kind: Node_Kind, pos: [2]f32) -> u64 {

@@ -424,7 +424,7 @@ workflow_footer :: proc(app: ^App, em: f32) {
 			text = app.desk.load_queued ?i18n.tr("Loading workflows…"): i18n.tr(WORKER_BUSY_TEXT)
 		}
 		if app.desk.write_failed {
-			text, tag = i18n.tr("The workflows cannot be written"), "bad"
+			text, tag = i18n.tr("Could not save workflows"), "bad"
 		}
 		if app.desk.write_refused {
 			text, tag = i18n.tr(WORKER_BUSY_TEXT), "bad"
@@ -449,7 +449,7 @@ workflow_graph :: proc(app: ^App, em: f32) {
 	m  := &app.history_window.workflow_mode
 	wf := workflows_find(&app.workflows, m.shown)
 	if wf == nil {
-		switch ui.empty_state("no_workflow", { icon = lucide.GIT_FORK, title = i18n.tr("No workflow"), note = i18n.tr("A workflow says what happens after a capture: the steps the picture goes through, and where it goes."), actions = { { text = i18n.tr("New workflow"), icon = lucide.PLUS, intent = .Primary }, { text = i18n.tr("The default workflows"), icon = lucide.ROTATE_CCW } } }) {
+		switch ui.empty_state("no_workflow", { icon = lucide.GIT_FORK, title = i18n.tr("No workflow"), actions = { { text = i18n.tr("New workflow"), icon = lucide.PLUS, intent = .Primary }, { text = i18n.tr("Restore default workflows"), icon = lucide.ROTATE_CCW } } }) {
 			case 0: workflow_new(app)
 			case 1: workflow_defaults_back(app)
 		}
@@ -485,7 +485,7 @@ workflow_graph :: proc(app: ^App, em: f32) {
 		// (a workflow with its Capture alone: what to do next, under the graph)
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(math.round(em * 1.8)), text_pad = em * ui.SPACE_2})
-			ui.label(fmt.temp("{}###workflow_hint", i18n.tr("Right click the graph, or drag from the Capture's picture, to add a step.")))
+			ui.label(fmt.temp("{}###workflow_hint", i18n.tr("To add a step, right-click the graph or drag from Capture's picture output.")))
 		}
 	}
 }
@@ -744,9 +744,9 @@ workflow_delete_ask :: proc(app: ^App, id: u64) {
 	wf := workflows_find(&app.workflows, id)
 	if wf == nil do return
 	m.delete_id = id
-	note       := i18n.tr("Its steps go with it. Undo cannot bring it back.")
-	if wf.labels.count > 0 { note = i18n.tr("Its steps go with it, and the captures it runs will run nothing until another workflow takes them.") }
-	ui.confirm_open(WORKFLOW_DELETE_VIEW, {title = fmt.temp(i18n.tr("Delete the workflow {:q}?"), wf.name), .note, act = i18n.tr("Delete")})
+	note       := i18n.tr("You cannot undo this.")
+	if wf.labels.count > 0 { note = i18n.tr("Assigned captures stop running workflows until you reassign them. You cannot undo this.") }
+	ui.confirm_open(WORKFLOW_DELETE_VIEW, {title = fmt.temp(i18n.tr("Delete workflow {:q}?"), wf.name), .note, act = i18n.tr("Delete")})
 }
 
 // A new workflow with its Capture node, shown, its name being typed.

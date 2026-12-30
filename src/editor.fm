@@ -119,7 +119,7 @@ EDITOR_ACTIONS := [Editor_Action]ui.Command {
 	.Tool_Cut_Out = {id = "tool_cut_out", label = i18n.later("Cut out a band"), group = i18n.later("Tools"), keys = {{.K, {}}}, icon = lucide.SCISSORS, tags = {"remove", "strip", "join", "rows", "columns"}},
 	.Undo = {id = "undo", label = i18n.later("Undo"), group = i18n.later("Edit"), keys = {{.Z, {.Ctrl}}}, icon = lucide.UNDO_2, tags = {"back", "revert"}},
 	.Redo = {id = "redo", label = i18n.later("Redo"), group = i18n.later("Edit"), keys = {{.Z, {.Ctrl, .Shift}}, {.Y, {.Ctrl}}}, icon = lucide.REDO_2, tags = {"again", "forward"}},
-	.Paste = {id = "paste", label = i18n.later("Paste a picture or a text"), group = i18n.later("Edit"), keys = {{.V, {.Ctrl}}, {.Insert, {.Shift}}}, icon = lucide.CLIPBOARD_PASTE, tags = {"clipboard", "image", "insert"}},
+	.Paste = {id = "paste", label = i18n.later("Paste picture or text"), group = i18n.later("Edit"), keys = {{.V, {.Ctrl}}, {.Insert, {.Shift}}}, icon = lucide.CLIPBOARD_PASTE, tags = {"clipboard", "image", "insert"}},
 	.Select_All = {id = "select_all", label = i18n.later("Select every annotation"), group = i18n.later("Edit"), keys = {{.A, {.Ctrl}}}, icon = lucide.BOX_SELECT, tags = {"all", "everything", "pick"}},
 	.Delete = {id = "delete", label = i18n.later("Delete the selection"), group = i18n.later("Edit"), keys = {{.Delete, {}}, {.Backspace, {}}}, icon = lucide.TRASH_2, tags = {"remove", "erase"}},
 	.Delete_All = {id = "delete_all", label = i18n.later("Delete every annotation"), group = i18n.later("Edit"), keys = {{.Delete, {.Ctrl, .Shift}}}, icon = lucide.BRUSH_CLEANING, tags = {"clear", "remove", "all", "erase"}},
@@ -146,7 +146,7 @@ EDITOR_ACTIONS := [Editor_Action]ui.Command {
 	.Zoom_Actual = {id = "zoom_actual", label = i18n.later("Actual size (100 %)"), group = i18n.later("View"), keys = {{.N1, {.Ctrl}}}, icon = lucide.SCAN, tags = {"zoom", "pixels", "one to one", "100"}},
 	.Copy = {id = "copy", label = i18n.later("Copy the picture"), group = i18n.later("Picture"), keys = {{.C, {.Ctrl}}}, icon = lucide.CLIPBOARD_COPY, tags = {"clipboard"}},
 	.Save = {id = "save", label = i18n.later("Save the picture"), group = i18n.later("Picture"), keys = {{.S, {.Ctrl}}}, icon = lucide.SAVE, tags = {"file", "png", "write"}},
-	.Save_As = {id = "save_as", label = i18n.later("Save the picture as…"), group = i18n.later("Picture"), keys = {{.S, {.Ctrl, .Shift}}}, icon = lucide.FILE_INPUT, tags = {"file", "folder", "name", "format", "jpeg", "webp", "png", "dialog"}},
+	.Save_As = {id = "save_as", label = i18n.later("Save as…"), group = i18n.later("Picture"), keys = {{.S, {.Ctrl, .Shift}}}, icon = lucide.FILE_INPUT, tags = {"file", "folder", "name", "format", "jpeg", "webp", "png", "dialog"}},
 	.Upload = {id = "upload", label = i18n.later("Upload the picture"), group = i18n.later("Picture"), keys = {{.U, {.Ctrl}}}, icon = lucide.CLOUD_UPLOAD, tags = {"share", "host", "link", "url", "address", "imgur", "sxcu"}},
 	.Pin = {id = "pin", label = i18n.later("Pin the picture to the screen"), group = i18n.later("Picture"), keys = {{.T, {.Ctrl}}}, icon = lucide.PIN, tags = {"float", "on top", "sticky", "keep", "window"}},
 	.Print = {id = "print", label = i18n.later("Print the picture"), group = i18n.later("Picture"), keys = {{.P, {.Ctrl}}}, icon = lucide.PRINTER, tags = {"paper", "printer", "page"}},
@@ -1402,7 +1402,7 @@ editor_paste_text :: proc(ed: ^Editor, text: string, at: Edit_Vec) {
 	if len(text) <= EDIT_PASTE_TEXT_BYTES && strings.trim_space(text) == "" {
 		editor_paste_nothing(ed)
 	} else {
-		app_announce(ed.app, .Bad, i18n.tr("The clipboard text could not be inserted"), "", &ed.host)
+		app_announce(ed.app, .Bad, i18n.tr("Could not paste text"), "", &ed.host)
 	}
 }
 
@@ -2490,8 +2490,8 @@ editor_tools_bar :: proc(ed: ^Editor, em: f32) {
 			}
 			if ui.toolbar_group("picture_tools", { title = i18n.tr("Picture") }) {
 				editor_tool_buttons(ed, {.Crop, .Cut_Out})
-				ui.toolbar_tool("insert", {label = i18n.tr("Insert a picture, a pointer, an emoji"), icon = lucide.IMAGE_PLUS, menu = EDITOR_INSERT_MENU})
-				ui.toolbar_tool("picture", {label = i18n.tr("Turn, mirror, resize or trim the picture"), icon = lucide.IMAGE, menu = EDITOR_PICTURE_MENU})
+				ui.toolbar_tool("insert", {label = i18n.tr("Insert"), icon = lucide.IMAGE_PLUS, menu = EDITOR_INSERT_MENU})
+				ui.toolbar_tool("picture", {label = i18n.tr("Picture tools"), icon = lucide.IMAGE, menu = EDITOR_PICTURE_MENU})
 			}
 			if ui.disabled(ed.exporting || ed.export_wait) { editor_properties(ed, em, side) }
 		}
@@ -3000,7 +3000,7 @@ editor_dialogs :: proc(ed: ^Editor) {
 	app := ed.app
 	if ed.drop_due {
 		ed.drop_due = false
-		ui.confirm_open(EDITOR_DROP_VIEW, {title = i18n.tr("Close the editor and drop the changes?"), note = i18n.tr("The annotations on this picture are lost. Nothing is copied or saved."), act = i18n.tr("Drop the changes")}, ed.name)
+		ui.confirm_open(EDITOR_DROP_VIEW, {title = i18n.tr("Discard changes?"), note = i18n.tr("Your edits won't be copied or saved."), act = i18n.tr("Discard changes")}, ed.name)
 	}
 	if ui.confirm_answer(EDITOR_DROP_VIEW, ed.name) == .Confirmed { ed.close_due = true }
 	if code, ok := ui.view_ended(&app.views, EDITOR_SIZE_VIEW, ed.name); ok && code != ui.VIEW_CANCELLED { editor_size_apply(ed) }

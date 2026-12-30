@@ -169,7 +169,7 @@ uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
 	}
 	if ed.body == .Multipart_Form_Data && (.Image_Uploader in ed.destinations || .File_Uploader in ed.destinations) && strings.trim_space(ui.line_edit_string(&ed.file_form_name)) == "" {
 		memory.free(ed.problem, context.allocator)
-		ed.problem = strings.clone(i18n.tr("File form name is required for MultipartFormData uploads"), context.allocator) or_else ""
+		ed.problem = strings.clone(i18n.tr("Enter a file form name."), context.allocator) or_else ""
 		return
 	}
 
@@ -541,7 +541,7 @@ upload_foot :: proc(app: ^App, em: f32) {
 	active_name := app.settings.uploader != "" ?app.settings.uploader: BUILTIN_UPLOADER_NAME
 
 	if len(app.uploaders.list) == 0 {
-		foot_text(i18n.tr("No uploaders loaded yet."), em)
+		foot_text(i18n.tr("No uploaders loaded"), em)
 		return
 	}
 

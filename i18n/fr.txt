@@ -241,8 +241,8 @@ fr Modifier
 en Redo
 fr Rétablir
 
-en Paste a picture or a text
-fr Coller une image ou un texte
+en Paste picture or text
+fr Coller une image ou du texte
 
 en Select every annotation
 fr Sélectionner toutes les annotations
@@ -331,8 +331,8 @@ fr Copier l'image
 en Save the picture
 fr Enregistrer l'image
 
-en Save the picture as…
-fr Enregistrer l'image sous…
+en Save as…
+fr Enregistrer sous…
 
 en Upload the picture
 fr Mettre l'image en ligne
@@ -424,8 +424,8 @@ fr Rien à coller
 en The clipboard holds no picture and no text.
 fr Le presse-papiers ne contient ni image ni texte.
 
-en The clipboard text could not be inserted
-fr Impossible d’insérer le texte du presse-papiers
+en Could not paste text
+fr Impossible de coller le texte
 
 en The clipboard's picture cannot be read
 fr L'image du presse-papiers ne peut pas être lue
@@ -505,11 +505,8 @@ fr Masquage
 en Emphasis
 fr Mise en évidence
 
-en Insert a picture, a pointer, an emoji
-fr Insérer une image, un pointeur, un émoji
-
-en Turn, mirror, resize or trim the picture
-fr Tourner, inverser, redimensionner ou rogner l'image
+en Picture tools
+fr Outils de l’image
 
 en Zoom
 fr Zoom
@@ -754,13 +751,13 @@ fr Aucun remplissage
 en Resize the picture
 fr Redimensionner l'image
 
-en Close the editor and drop the changes?
-fr Fermer l'éditeur et abandonner les modifications ?
+en Discard changes?
+fr Abandonner les modifications ?
 
-en The annotations on this picture are lost. Nothing is copied or saved.
-fr Les annotations de cette image sont perdues. Rien n'est copié ni enregistré.
+en Your edits won't be copied or saved.
+fr Vos modifications ne seront ni copiées ni enregistrées.
 
-en Drop the changes
+en Discard changes
 fr Abandonner les modifications
 
 en Add margins to the picture
@@ -1138,29 +1135,26 @@ fr Masquer l'aperçu
 en Workflows: what happens after a capture
 fr Scénarios : ce qui se passe après une capture
 
-en Press {}, or click Cliche's icon in the notification area: each capture comes here.
-fr Appuyez sur {}, ou cliquez sur l'icône de Cliche dans la zone de notification : chaque capture arrive ici.
-
-en Click Cliche's icon in the notification area, or run cliche --region: each capture comes here.
-fr Cliquez sur l'icône de Cliche dans la zone de notification, ou lancez cliche --region : chaque capture arrive ici.
-
-en Reading the history…
-fr Lecture de l'historique…
-
-en The history could not be read. Reopen this window to try again.
-fr Impossible de lire l’historique. Rouvrez cette fenêtre pour réessayer.
-
 en No capture yet
 fr Aucune capture pour l'instant
 
-en Nothing matches
-fr Aucun résultat
+en Could not load history
+fr Impossible de charger l’historique
 
-en No capture has these words, or is of this kind.
-fr Aucune capture ne contient ces mots, ou n'est de ce type.
+en Reopen this window to try again.
+fr Rouvrez cette fenêtre pour réessayer.
 
-en Clear the search
-fr Effacer la recherche
+en Loading history…
+fr Chargement de l’historique…
+
+en Press {} to capture a region.
+fr Appuyez sur {} pour capturer une zone.
+
+en No matching captures
+fr Aucune capture correspondante
+
+en Reset search and filters
+fr Réinitialiser la recherche et les filtres
 
 en {} captures
 en+ {} captures
@@ -1181,11 +1175,8 @@ fr Fichier manquant
 en {} (missing)
 fr {} (manquant)
 
-en Nothing selected
-fr Aucune sélection
-
-en Select a capture to see it here.
-fr Sélectionnez une capture pour la voir ici.
+en Select a capture to preview it
+fr Sélectionnez une capture pour l’afficher
 
 en No picture
 fr Aucune image
@@ -1193,14 +1184,14 @@ fr Aucune image
 en The file is missing
 fr Le fichier est manquant
 
-en Delete {} files for good?
+en Permanently delete {} files?
 fr Supprimer définitivement {} fichiers ?
 
-en Delete {} for good?
+en Permanently delete {}?
 fr Supprimer définitivement {} ?
 
-en The files go from the disk, not to the trash. Their lines stay in the history, marked missing.
-fr Les fichiers quittent le disque, sans passer par la corbeille. Leurs lignes restent dans l'historique, marquées manquantes.
+en History keeps the entries and marks their files as missing.
+fr L’historique conserve les entrées et indique que leurs fichiers sont manquants.
 
 en Delete
 fr Supprimer
@@ -1292,8 +1283,8 @@ fr Enregistrement partiel sauvegardé
 en No recording
 fr Aucun enregistrement
 
-en One display selected
-fr Un écran sélectionné
+en Records one display only
+fr Enregistre un seul écran
 
 ctx record button
 en Record
@@ -1323,8 +1314,8 @@ fr Suppression…
 en Stop and save ({})
 fr Arrêter et sauvegarder ({})
 
-en Cancel: the recording is deleted
-fr Annuler : l'enregistrement est supprimé
+en Discard recording
+fr Supprimer l’enregistrement
 
 en Could not queue these images
 fr Impossible de mettre ces images en attente
@@ -1581,8 +1572,8 @@ fr Cliche est occupé. Réessayez.
 en Request URL must start with http:// or https://
 fr L'URL de requête doit commencer par http:// ou https://
 
-en File form name is required for MultipartFormData uploads
-fr Le champ de fichier est requis pour les envois MultipartFormData
+en Enter a file form name.
+fr Saisissez le nom du champ de fichier.
 
 en The uploader cannot be deleted
 fr Impossible de supprimer l’hébergeur
@@ -1671,8 +1662,8 @@ fr Importer un fichier .sxcu…
 en Open the uploaders' folder
 fr Ouvrir le dossier des hébergeurs
 
-en No uploaders loaded yet.
-fr Aucun hébergeur chargé.
+en No uploaders loaded
+fr Aucun hébergeur chargé
 
 en Default upload host
 fr Hébergeur par défaut
@@ -1740,8 +1731,8 @@ fr Choisir le dossier des captures…
 en Import a ShareX uploader…
 fr Importer un hébergeur ShareX…
 
-en The system's shortcut settings…
-fr Les réglages des raccourcis du système…
+en System shortcut settings…
+fr Réglages des raccourcis du système…
 
 en Check for updates
 fr Rechercher des mises à jour
@@ -1797,17 +1788,17 @@ fr Pour lancer Cliche à l’ouverture de session, ajoutez Cliche.app dans Régl
 en Choose a folder…
 fr Choisir un dossier…
 
-en macOS can reserve shortcuts or give them to another app. If a shortcut does not bind, choose different keys. Change Apple's shortcuts in System Settings > Keyboard > Keyboard Shortcuts.
-fr macOS peut réserver un raccourci ou l’attribuer à une autre application. Si le raccourci reste indisponible, choisissez d’autres touches. Modifiez les raccourcis d’Apple dans Réglages Système > Clavier > Raccourcis clavier.
+en If macOS or another app uses a shortcut, choose different keys. To change macOS shortcuts, open System Settings > Keyboard > Keyboard Shortcuts.
+fr Si macOS ou une autre application utilise un raccourci, choisissez d’autres touches. Pour modifier les raccourcis de macOS, ouvrez Réglages Système > Clavier > Raccourcis clavier.
 
-en The desktop keeps Cliche's shortcuts while Cliche runs. It may ask you to confirm them, and you may change the keys in its own settings.
-fr Le bureau garde les raccourcis de Cliche tant que Cliche tourne. Il peut vous demander de les confirmer, et vous pouvez changer les touches dans ses propres réglages.
+en Shortcuts work while Cliche runs. The desktop can ask you to approve them. Change them in your system settings.
+fr Les raccourcis fonctionnent tant que Cliche est ouvert. Le bureau peut vous demander de les autoriser. Modifiez-les dans les réglages du système.
 
-en Windows gives these keys to Cliche in every program. Keys that another program holds cannot be used.
-fr Windows donne ces touches à Cliche dans tous les programmes. Les touches qu'un autre programme tient ne peuvent pas servir.
+en These shortcuts work in any app. If another app uses a shortcut, choose different keys.
+fr Ces raccourcis fonctionnent dans toutes les applications. Si une autre application utilise un raccourci, choisissez d’autres touches.
 
-en Global shortcuts could not start. Reopen Cliche and try again. You can still use the capture menu.
-fr Impossible d’activer les raccourcis globaux. Rouvrez Cliche et réessayez. Le menu de capture reste disponible.
+en Global shortcuts are unavailable. Restart Cliche, or use the capture menu.
+fr Les raccourcis globaux sont indisponibles. Relancez Cliche ou utilisez le menu de capture.
 
 en This desktop gives programs no shortcuts of their own. Bind keys to these commands in its settings (Hyprland: bind = CTRL, Print, exec, cliche --region; sway: bindsym Ctrl+Print exec cliche --region):
 fr Ce bureau ne donne pas de raccourcis propres aux programmes. Associez des touches à ces commandes dans ses réglages (Hyprland : bind = CTRL, Print, exec, cliche --region ; sway : bindsym Ctrl+Print exec cliche --region) :
@@ -1824,8 +1815,8 @@ fr Copier
 en WORKFLOWS
 fr WORKFLOWS
 
-en A workflow's own shortcut captures what its Capture step says, then runs that workflow. Set it on that step.
-fr Le propre raccourci d'un scénario capture ce qu'indique son étape Capture, puis exécute ce scénario. Réglez-le sur cette étape.
+en Set each workflow's shortcut on its Capture step.
+fr Réglez le raccourci de chaque scénario dans son étape Capture.
 
 en no shortcut
 fr aucun raccourci
@@ -1995,7 +1986,7 @@ fr Une mesure
 en Edit then share
 fr Modifier puis partager
 
-en The workflows cannot be written
+en Could not save workflows
 fr Impossible d’enregistrer les scénarios
 
 en Reading text…
@@ -2115,8 +2106,8 @@ fr {}. Désactivée dans un aperçu. Reliée à « quand », elle attend cette a
 en {}: makes a new picture; the others that read this one keep it as it is.
 fr {} : crée une nouvelle image ; les autres étapes qui lisent celle-ci la gardent telle quelle.
 
-en The captures that run this workflow. Each capture runs one workflow: one chosen here leaves the workflow that had it.
-fr Les captures qui exécutent ce scénario. Chaque capture exécute un seul scénario : une capture choisie ici quitte le scénario qui l'avait.
+en If a capture runs another workflow, turning it on here switches it to this one.
+fr Si une capture exécute déjà un autre scénario, l’activer ici l’associe à celui-ci.
 
 en {}; runs "{}" now
 fr {} ; exécute « {} » actuellement
@@ -2715,14 +2706,11 @@ fr Réessayer
 en No workflow
 fr Aucun scénario
 
-en A workflow says what happens after a capture: the steps the picture goes through, and where it goes.
-fr Un scénario dit ce qui se passe après une capture : les étapes que l'image traverse, et où elle va.
+en Restore default workflows
+fr Rétablir les scénarios par défaut
 
-en The default workflows
-fr Les scénarios par défaut
-
-en Right click the graph, or drag from the Capture's picture, to add a step.
-fr Faites un clic droit sur le graphe, ou glissez depuis l'image de la Capture, pour ajouter une étape.
+en To add a step, right-click the graph or drag from Capture's picture output.
+fr Pour ajouter une étape, faites un clic droit sur le graphe ou tirez un lien depuis la sortie image de Capture.
 
 en its own shortcut
 fr son propre raccourci
@@ -2733,11 +2721,11 @@ fr aucune capture ne l'exécute
 en Reset its settings
 fr Réinitialiser ses réglages
 
-en Its steps go with it. Undo cannot bring it back.
-fr Ses étapes partent avec lui. Annuler ne peut pas le rétablir.
+en You cannot undo this.
+fr Vous ne pouvez pas annuler cette action.
 
-en Its steps go with it, and the captures it runs will run nothing until another workflow takes them.
-fr Ses étapes partent avec lui, et les captures qu'il exécute n'exécuteront rien tant qu'un autre scénario ne les prend pas.
+en Assigned captures stop running workflows until you reassign them. You cannot undo this.
+fr Les captures associées n’exécuteront plus de scénario tant que vous ne les aurez pas réaffectées. Vous ne pouvez pas annuler cette action.
 
-en Delete the workflow {:q}?
+en Delete workflow {:q}?
 fr Supprimer le scénario « {} » ?

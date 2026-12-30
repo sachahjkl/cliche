@@ -62,8 +62,8 @@ editor_wraps_picture_commands_together :: proc(t: ^testing.T) {
 		session.frames(s, 4)
 		insert  := session.get(s, "insert")
 		picture := session.get(s, "picture")
-		testing.expect(t, insert.a11y != nil && insert.a11y.name == i18n.tr("Insert a picture, a pointer, an emoji"))
-		testing.expect(t, picture.a11y != nil && picture.a11y.name == i18n.tr("Turn, mirror, resize or trim the picture"))
+		testing.expect(t, insert.a11y != nil && insert.a11y.name == i18n.tr("Insert"))
+		testing.expect(t, picture.a11y != nil && picture.a11y.name == i18n.tr("Picture tools"))
 		previous: ^ui.Box
 
 		for i in 0..<TOOL_COUNT + 2 {

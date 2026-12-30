@@ -163,7 +163,7 @@ workflows_save :: proc(app: ^App, shutting_down := false) {
 	if shutting_down {
 		log.errorf("{} cannot be queued for writing", app.workflows_path)
 	} else if !app.history_window.workflow_mode.open {
-		app_announce(app, .Bad, i18n.tr("The workflows cannot be written"), app.workflows_path)
+		app_announce(app, .Bad, i18n.tr("Could not save workflows"), app.workflows_path)
 	}
 }
 
@@ -199,7 +199,7 @@ workflows_written :: proc(app: ^App, result: Result_Written) {
 	desk.write_failed = !result.ok
 	if !result.ok {
 		app.workflows_save_due = true
-		app_announce(app, .Bad, i18n.tr("The workflows cannot be written"), app.workflows_path)
+		app_announce(app, .Bad, i18n.tr("Could not save workflows"), app.workflows_path)
 	}
 }
 

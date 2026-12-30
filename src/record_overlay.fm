@@ -305,7 +305,7 @@ record_overlay_build :: proc(h: ^host.Host, size: host.Vec2) {
 	}
 	if note > 0 {
 		ui.next({fixed_x = at.x, fixed_y = at.y, width = ui.px(bar.x), height = ui.px(note), text_pad = math.round(em * ui.SPACE_2)})
-		ui.build_box({.Draw_Text, .Draw_Background, .Draw_Border}, fmt.temp("{}###record_scope", i18n.tr("One display selected")))
+		ui.build_box({.Draw_Text, .Draw_Background, .Draw_Border}, fmt.temp("{}###record_scope", i18n.tr("Records one display only")))
 	}
 	ui.next({fixed_x = at.x, fixed_y = at.y + note, width = ui.px(bar.x), height = ui.px(bar.y), axis = .X, cross = .Center, radius = math.round(em * 0.6)})
 	box := ui.build_box({.Draw_Background, .Draw_Border}, "###bar")
@@ -378,7 +378,7 @@ record_bar_running :: proc(app: ^App, em, side: f32) {
 	ui.label(fmt.temp("{}###clock", text))
 	ui.spacer(ui.fill())
 	if record_icon("stop", lucide.SQUARE, keys != "" ?fmt.temp(i18n.tr("Stop and save ({})"), keys): i18n.tr("Stop and save"), side, can) && ro.decision == .None { ro.decision = .Stop }
-	if record_icon("discard", lucide.X, i18n.tr("Cancel: the recording is deleted"), side, can) { ro.decision = .Cancel }
+	if record_icon("discard", lucide.X, i18n.tr("Discard recording"), side, can) { ro.decision = .Cancel }
 }
 
 // An icon button of the bar, as the editor's bar draws them.

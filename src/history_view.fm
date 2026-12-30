@@ -1227,15 +1227,21 @@ history_icon_button :: proc(id, glyph, tip: string, em: f32) -> bool {
 history_main :: proc(app: ^App, em: f32) {
 	hw := &app.history_window
 	if hw.history.entries.count == 0 {
-		keys := shortcut_keys(app, .Region)
-		note := keys != "" ?fmt.temp(i18n.tr("Press {}, or click Cliche's icon in the notification area: each capture comes here."), keys): i18n.tr("Click Cliche's icon in the notification area, or run cliche --region: each capture comes here.")
-		if hw.load_pending { note = i18n.tr("Reading the history…") }
-		if hw.load_failed { note = i18n.tr("The history could not be read. Reopen this window to try again.") }
-		ui.empty_state("empty", {icon = lucide.HISTORY, title = i18n.tr("No capture yet"), .note})
+		title := i18n.tr("No capture yet")
+		note: string
+		if hw.load_failed {
+			title = i18n.tr("Could not load history")
+			note  = i18n.tr("Reopen this window to try again.")
+		} else if hw.load_pending {
+			title = i18n.tr("Loading history…")
+		} else if keys := shortcut_keys(app, .Region); keys != "" {
+			note = fmt.temp(i18n.tr("Press {} to capture a region."), keys)
+		}
+		ui.empty_state("empty", {icon = lucide.HISTORY, .title, .note})
 		return
 	}
 	if hw.shown_ids.count == 0 {
-		if ui.empty_state("nothing", { icon = lucide.SEARCH, title = i18n.tr("Nothing matches"), note = i18n.tr("No capture has these words, or is of this kind."), actions = { { text = i18n.tr("Clear the search"), icon = lucide.X } } }) == 0 {
+		if ui.empty_state("nothing", { icon = lucide.SEARCH, title = i18n.tr("No matching captures"), actions = { { text = i18n.tr("Reset search and filters"), icon = lucide.X } } }) == 0 {
 			ui.line_edit_set(&hw.search, "")
 			hw.filter, hw.period = .All, .Any
 			hw.shown_due         = true
@@ -1540,7 +1546,7 @@ history_preview_view :: proc(_: ^ui.View, app: ^App) {
 	if ui.column(id = "###preview_pane") {
 		e := history_find(&hw.history, history_cursor(app))
 		if e == nil {
-			ui.empty_state("no_preview", {icon = lucide.EYE, title = i18n.tr("Nothing selected"), note = i18n.tr("Select a capture to see it here.")})
+			ui.empty_state("no_preview", {icon = lucide.EYE, title = i18n.tr("Select a capture to preview it")})
 			return
 		}
 		picture := history_kind_picture(e.kind)
@@ -1787,13 +1793,13 @@ history_delete_ask :: proc(app: ^App, ids: []u64) {
 	}
 
 	if names.count == 0 do return
-	title := fmt.temp(i18n.tr("Delete {} files for good?"), names.count)
+	title := fmt.temp(i18n.tr("Permanently delete {} files?"), names.count)
 	if names.count == 1 {
 		first := names.data[0]
-		title  = fmt.temp(i18n.tr("Delete {} for good?"), first[strings.last_index_any(first, "/\\") + 1:])
+		title  = fmt.temp(i18n.tr("Permanently delete {}?"), first[strings.last_index_any(first, "/\\") + 1:])
 	}
 	ui.use(&hw.host.state)
-	ui.confirm_open(HISTORY_DELETE_VIEW, {.title, note = i18n.tr("The files go from the disk, not to the trash. Their lines stay in the history, marked missing."), lines = collections.to_slice(&names), act = i18n.tr("Delete")})
+	ui.confirm_open(HISTORY_DELETE_VIEW, {.title, note = i18n.tr("History keeps the entries and marks their files as missing."), lines = collections.to_slice(&names), act = i18n.tr("Delete")})
 	host.host_settle(&hw.host)
 }
 
