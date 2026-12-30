@@ -45,3 +45,7 @@ Keep an empty storage owner for each submitted native read, even after its ticke
 This keeps disposal off the interface thread when a reply arrives late or when the worker refuses admission.
 Cancel editor reads on closure, minimization or document replacement. A late reply or result cannot resume
 a canceled command. Start workflow runs from a file list in bounded groups.
+
+The resident installs the startup workflows before it dispatches a command. Give offscreen fixtures
+their own loaded set before taking worker results. Otherwise the admission retry loads the profile
+and can replace a pending clipboard workflow with a different graph that has the same ID.

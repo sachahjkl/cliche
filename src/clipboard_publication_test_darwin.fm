@@ -33,6 +33,8 @@ clipboard_test_app :: proc(t: ^testing.T) -> ^App {
 			memory.free(app, context.allocator)
 		}, app)
 	app.image_only, app.announcer.mode = true, .Off
+	// Match resident startup so result admission cannot replace the fixture from the user's profile.
+	workflows_loaded(app, {})
 	ANCHOR_SIZE :: [2]int {1, 1} // Only the private event queue and clipboard are needed.
 	app.anchor = platform.open_window_offscreen("Cliche clipboard fixture", ANCHOR_SIZE)
 	if !testing.expect(t, app.anchor != nil && worker_start(&app.worker, nil, nil)) do return nil
@@ -670,6 +672,7 @@ darwin_clipboard_read_canvas_and_workflow_wait_before_the_next_copy :: proc(t: ^
 	second_copy_ticket := app.resident.clipboard_ticket
 	if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
 	app_results(app)
+	if !testing.expect(t, app.workflows_loaded && !app.desk.load_queued, "the private workflow set stays loaded") do return
 	app_anchor_events(app)
 	earliest := clipboard_head(app)
 	if !testing.expect(t, earliest != nil && earliest.ticket == copy_ticket && earliest.id == 0) do return
