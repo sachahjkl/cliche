@@ -62,7 +62,9 @@ blocks a second save.
 The native paste task reads the pasteboard and decodes images away from the event pump. A closed document drops a late response. Only test clipboard data can reach an offscreen editor.
 Closing an editor detaches its recent command choices. A task writes the detached choices. If submission fails, the app keeps the detached choices in its final storage batch.
 
-Trame rasterizes the canvas on the CPU and presents through Metal. The editor reads, decodes and prepares each photo on the chores pool. It captures the renderer's blend space before submission. The canvas and the export bind the same prepared texels without copying pixels.
+Trame draws supported canvas batches directly with Metal. If a batch group needs CPU rasterization, Trame keeps the original draw order.
+The editor reads, decodes and prepares each photo on the chores pool. It captures the renderer's blend space before submission.
+The canvas and the export bind the same prepared texels without copying pixels.
 
 The editor keeps the prepared texels for the life of the photo. The renderer holds its own reference, so a kept texture can disappear and bind again without another preparation. A blend space change discards the old preparation and schedules another from the original RGBA bytes. An export that needs the photo waits for this preparation.
 
