@@ -138,7 +138,7 @@ editor_save_panel_result_darwin :: proc(data: rawptr, result: platform.Dialog_Re
 	ed.file_panel = nil
 	host.host_settle(&ed.host)
 	platform.wake(ed.host.win)
-	if result.status == .Cancelled || editor_closing_darwin(ed) || !editor_action_enabled(ed, .Save_As) do return
+	if result.status == .Cancelled || ed.exporting || editor_closing_darwin(ed) || !editor_action_enabled(ed, .Save_As) do return
 	if result.status == .Chosen && len(result.paths) == 1 {
 		ed.save_path   = (strings.clone(result.paths[0], context.allocator) or_else "")
 		ed.save_filter = result.filter

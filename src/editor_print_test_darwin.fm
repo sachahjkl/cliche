@@ -157,11 +157,13 @@ darwin_editor_print_cancel_close_allows_another_generation :: proc(t: ^testing.T
 	ed := darwin_photo_test_editor(t)
 	if ed == nil || !testing.expect(t, editor_print_test_picture(ed), "open a synthetic image") do return
 	if !testing.expect(t, edit_add(&ed.model, { kind = .Rectangle, style = EDIT_STYLE_DEFAULT }) >= 0, "mark up the picture") do return
-	source     := ed.source
-	references := intrinsics.atomic_load(&source.refs)
-	// This fixture holds one reference for the editor and one for each admitted print.
-	editor_reference :: 1
-	if !testing.expect_value(t, references, int(editor_reference)) do return
+	source := ed.source
+	// Each owner retains the original independently.
+	document\  _reference :: 1
+	photo\     _reference :: 1
+	preparation_reference :: 1
+	print\     _reference :: 1
+	if !testing.expect_value(t, intrinsics.atomic_load(&source.refs), document_reference) do return
 	intrinsics.atomic_store(&print_test_sender_entered, false)
 	intrinsics.atomic_store(&print_test_sender_release, false)
 	intrinsics.atomic_store(&print_test_sender_read_pixels, false)
@@ -171,6 +173,7 @@ darwin_editor_print_cancel_close_allows_another_generation :: proc(t: ^testing.T
 	if !testing.expect(t, ed.print_work != nil && testkit.await(&print_test_sender_entered, proc(entered: ^bool) -> bool {
 				return intrinsics.atomic_load(entered)
 			}), "hold the simulated printer open on its worker") do return
+	testing.expect_value(t, intrinsics.atomic_load(&source.refs), document_reference + print_reference)
 
 	platform.darwin_request_close(ed.host.win)
 	host.host_frame(&ed.host)
@@ -182,22 +185,41 @@ darwin_editor_print_cancel_close_allows_another_generation :: proc(t: ^testing.T
 	if !testing.expect(t, editor_closing_darwin(ed), "the unsaved-changes question is open") do return
 	ui.view_close(&ed.app.views, EDITOR_DROP_VIEW, ed.name)
 	if !testing.expect(t, !editor_closing_darwin(ed) && ed.visible && edit_changed(&ed.model), "cancel close and keep the markup") do return
-	testing.expect_value(t, intrinsics.atomic_load(&source.refs), references + 1)
+	photo := &ed.metal_photo
+	if !testing.expect(t, photo.source == source && photo.work != nil && photo.work.source == source,
+		"the post-close frame retains the photo and schedules its Metal preparation") do return
+	retained_during_close := document_reference + photo_reference + preparation_reference + print_reference
+	testing.expect_value(t, intrinsics.atomic_load(&source.refs), retained_during_close)
 	ed.print_owner = PRINT_TEST_REOPENED_OWNER
 	editor_print_start_darwin(ed, {}, source, editor_print_test_send)
 	next := ed.print_work
 	if !testing.expect(t, next != nil && next.owner_id == PRINT_TEST_REOPENED_OWNER, "admit a new generation before the old print returns") do return
+	testing.expect_value(t, intrinsics.atomic_load(&source.refs), retained_during_close + print_reference)
 
-	intrinsics.atomic_store(&print_test_sender_release, true)
 	if !testing.expect(t, testkit.await(next, proc(work: ^Editor_Print_Work) -> bool {
 				return intrinsics.atomic_load(&work.state) == .Done
 			}), "the next request completes") do return
 	testing.expect_value(t, next.status, platform.Print_Status.Cancelled)
+	editor_print_follow_darwin(ed)
+	testing.expect_value(t, intrinsics.atomic_load(&source.refs), retained_during_close)
+	if !testing.expect(t, testkit.await(photo, editor_metal_ready), "finish the Metal preparation before collecting the results") do return
 	editor_after_frame(ed)
+	testing.expect(t, photo.work == nil && photo.prepared != nil, "collect the preparation and keep the Metal photo")
+	testing.expect_value(t, intrinsics.atomic_load(&source.refs), retained_during_close - preparation_reference)
+
+	intrinsics.atomic_store(&print_test_sender_release, true)
 	testing.expect(t, testkit.await(source, proc(source: ^Editor_Pixel_Source) -> bool {
-				return intrinsics.atomic_load(&source.refs) == editor_reference
-			}), "the detached worker and the collected request each release their pixels")
-	testing.expect_value(t, intrinsics.atomic_load(&source.refs), references)
+				return intrinsics.atomic_load(&source.refs) == document_reference + photo_reference
+			}), "the detached print releases its pixels after the newer request and preparation")
+	testing.expect_value(t, intrinsics.atomic_load(&source.refs), document_reference + photo_reference)
 	testing.expect(t, intrinsics.atomic_load(&print_test_sender_read_pixels), "late printing keeps its original generation and pixels")
 	testing.expect(t, ed.print_work == nil && ed.visible && ed.has_picture, "late success cannot complete the new request")
+
+	// Keep the source observable while closing its last two consumers.
+	probe_reference :: 1
+	_ = editor_pixels_retain(source)
+	defer editor_pixels_release(source)
+	editor_close(ed)
+	testing.expect(t, ed.source == nil && photo.source == nil, "close releases the document and the Metal photo")
+	testing.expect_value(t, intrinsics.atomic_load(&source.refs), probe_reference)
 }

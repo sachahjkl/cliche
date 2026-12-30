@@ -9,6 +9,7 @@ time :: #import "std:temporal"
 capture :: #import "trame:capture"
 #import "trame:platform"
 tasks :: #import "trame:tasks"
+#import "trame:ui"
 
 @(private = "file")
 record_test_show_controls_darwin :: proc(app: ^App) {
@@ -31,6 +32,7 @@ record_test_menu_item_darwin :: proc(app: ^App, command: string) -> (platform.Me
 
 @(test)
 record_darwin_menu_and_settings_follow_the_recording_phase :: proc(t: ^testing.T) {
+	ui.use(nil) // AppKit can query History before any frame selects a UI state.
 	app: App
 	app.history_window.visible = true
 	generic := SETTINGS_ACTIONS[.Record].id

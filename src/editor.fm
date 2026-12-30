@@ -1901,7 +1901,7 @@ editor_action_enabled :: proc(ed: ^Editor, a: Editor_Action) -> bool {
 		if ed.app != nil && editor_closing_darwin(ed) && a != .Close && a != .Keys do return false
 		if ed.file_panel != nil && a != .Close do return false
 		if a == .Save || a == .Save_As {
-			if ed.png_save.id != 0 || ed.save_path != "" || ed.exporting do return false
+			if ed.png_save.id != 0 || ed.save_path != "" do return false
 		}
 		if ed.app != nil && ed.app.image_only && a == .Done do return false
 	} else {
@@ -1983,6 +1983,7 @@ editor_action_take :: proc(ed: ^Editor) {
 	a, pending := ed.action_due.?
 	if !pending do return
 	ed.action_due = nil
+	if ed.exporting do return
 	#if target.OS == .Darwin {
 		if editor_closing_darwin(ed) do return
 	}

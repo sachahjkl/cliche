@@ -794,7 +794,7 @@ history_views_open_for_test :: history_views_open
 history_views_open :: proc(app: ^App) -> bool {
 	hw := &app.history_window
 	vs := &app.views
-	return hw.about_open || ui.palette_is_open(&hw.palette) || ui.shortcuts_sheet_is_open(&hw.sheet) || ui.palette_is_open(&hw.workflow_mode.add) ||
+	return hw.about_open || ui.palette_is_open(&hw.palette, vs) || ui.shortcuts_sheet_is_open(&hw.sheet, vs) || ui.palette_is_open(&hw.workflow_mode.add, vs) ||
 	ui.view_is_open(vs, HISTORY_DELETE_VIEW) || ui.view_is_open(vs, WORKFLOW_DELETE_VIEW) || prefs_page.install_open_now(&app.install)
 }
 

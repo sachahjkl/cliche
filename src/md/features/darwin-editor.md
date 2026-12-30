@@ -50,6 +50,10 @@ Trame unregisters the panel owner when AppKit requests close. When the host take
 
 After submission, a resident save owns its output pixels. The standalone PNG path used by offscreen fixtures defers close until its matching save releases the borrowed pixels. A failed export keeps the document available for a retry.
 
+A composition readback does not change the toolbar's Save or Save As availability. Refuse a new action at dispatch
+while an export owns the composition. An attached panel, a chosen destination or a pending standalone save still
+blocks a second save.
+
 The native paste task reads the pasteboard and decodes images away from the event pump. A closed document drops a late response. Only test clipboard data can reach an offscreen editor.
 Closing an editor detaches its recent command choices. A task writes the detached choices. If submission fails, the app keeps the detached choices in its final storage batch.
 

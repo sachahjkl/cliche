@@ -19,9 +19,8 @@ docked. cliche keeps that choice per view, and which views were open, in `<state
 
 ## Decisions
 
-- **One `ui.Views` for the program.** Every window's State gets it (`views_window`), the overlays and the pins too,
-  although they open no view: `ui.views()` outside a build is then always the program's, whichever window was built
-  last.
+- **One `ui.Views` for the program.** Every window's State gets it (`views_window`), including overlays and pins.
+  Use the program's registry directly for menu checks before the first frame or between frames.
 - **One backend of the views' windows for every owner window**, set once at the start
   (`host.view_windows(&app.shared)`): a view's window is framed after the window that owns the view. Refused: one
   backend on the history window (an editor's view in a window of its own would be framed only with the history, often

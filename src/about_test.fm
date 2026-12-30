@@ -55,6 +55,8 @@ about_info_and_whats_new_jump :: proc(t: ^testing.T) {
 
 	// About is available in every mode of the main window, and blocks page keys while open.
 	testing.expect(t, .About in history_enabled(app))
+	ui.use(nil)
+	testing.expect(t, !history_views_open_for_test(app), "query History's views before the first frame")
 	app.history_window.about_open = true
 	testing.expect(t, history_views_open_for_test(app))
 }

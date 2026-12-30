@@ -11,11 +11,23 @@ an_export_in_flight_leaves_the_actions_enabled :: proc(t: ^testing.T) {
 	defer memory.free(ed, context.allocator)
 	ed.has_picture = true
 
-	for a in ([5]Editor_Action { .Copy, .Save, .Pin, .Done, .Zoom_In }) {
+	actions := [Editor_Action.Copy, .Save, .Save_As, .Pin, .Done, .Zoom_In]
+	ed.export.purpose = .Copy
+
+	for action in actions {
 		ed.exporting = false
-		before      := editor_action_enabled(ed, a)
+		testing.expectf(t, editor_action_enabled(ed, action), "{} is available before readback", EDITOR_ACTIONS[action].id)
 		ed.exporting = true
-		testing.expectf(t, editor_action_enabled(ed, a) == before, "{} changes while a copy is read back", EDITOR_ACTIONS[a].id)
+		testing.expectf(t, editor_action_enabled(ed, action), "{} changes while a copy is read back", EDITOR_ACTIONS[action].id)
+	}
+
+	for action in [Editor_Action.Save, .Save_As] {
+		editor_action(ed, action)
+		testing.expect(t, ed.action_due == nil, "refuse a save press during readback")
+		ed.action_due = action
+		editor_action_take(ed)
+		testing.expect(t, ed.action_due == nil && ed.exporting && ed.export.purpose == .Copy,
+			"discard a queued save without replacing the active copy")
 	}
 
 	// (a tool chosen meanwhile is refused: the export draws the document as it is)

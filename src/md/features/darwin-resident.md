@@ -36,6 +36,7 @@ Only a capture command starts capture. Capture results return through the shared
 
 The desk's AppKit menu uses the active key map and the same actions as the palette. A menu selection is checked again
 after input, since the current page or dialog can change during the event pump.
+Menu checks use History's view registry. They can run before the first frame or while another window is current.
 
 File panels attach to their owner window. The resident applies their results outside AppKit callbacks. Hiding the
 desk cancels an outstanding panel. Finder requests survive the same close.
