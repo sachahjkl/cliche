@@ -37,7 +37,8 @@ editor_closing_darwin :: proc(ed: ^Editor) -> bool {
 }
 
 editor_open_enabled_darwin :: proc(ed: ^Editor) -> bool {
-	return ed.print_work == nil && !editor_print_export_darwin(ed) && !editor_closing_darwin(ed) && !editor_views_open(ed) &&
+	return ed.file_panel == nil && ed.print_work == nil && !editor_print_export_darwin(ed) &&
+	!editor_closing_darwin(ed) && !editor_views_open(ed) &&
 	!(ed.has_picture && ed.field_shown) && ed.color_target == .None
 }
 

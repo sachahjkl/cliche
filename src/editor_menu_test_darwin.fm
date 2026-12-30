@@ -81,7 +81,17 @@ darwin_editor_menu_discards_work_on_close_and_targets_one_window :: proc(t: ^tes
 	second.visible = true
 	pending: platform.Darwin_Panel_Request
 	second.file_panel = &pending
-	testing.expect(t, !editor_menu_choose_darwin(second, EDITOR_OPEN_ID_DARWIN), "an attached sheet owns file commands")
+
+	with_panel    := editor_menu_model_darwin(second)
+	open_disabled := false
+
+	for item in with_panel.items[:with_panel.count] {
+		if item.command == EDITOR_OPEN_ID_DARWIN { open_disabled = item.disabled; break }
+	}
+
+	testing.expect(t, open_disabled, "keep Open visible and disabled while a sheet is attached")
+	testing.expect(t, !editor_menu_choose_darwin(second, EDITOR_OPEN_ID_DARWIN) && !second.open_due,
+		"an attached sheet owns file commands")
 }
 
 @(test)

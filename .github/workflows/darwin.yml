@@ -47,6 +47,7 @@ jobs:
           program: cliche
           debug: "true"
       - name: Check the resident, editor and project tool without screen access
+        id: native-tests
         timeout-minutes: 20
         env:
           CLICHE_VERSION: ${{ steps.app.outputs.version }}
@@ -82,14 +83,53 @@ jobs:
           # A synthetic LaunchServices process serial number exercises argument handling without opening a window.
           launchservices_process_number="-psn_0_1"
           nice -n 16 ./build/cliche "$launchservices_process_number" --version | cmp - <(printf 'cliche %s\n' "$CLICHE_VERSION")
-          CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" FORMULA_CACHE_DIR="$formula_cache" \
-            ./build/clichetool test 2>&1 | tee "$test_root/cliche-tests.log"
-          test_summaries "$test_root/cliche-tests.log" | diff -u <(printf '%s\n' \
-            'PASS 294 FAIL 0 TOTAL 294' 'PASS 1 FAIL 0 TOTAL 1' 'PASS 2 FAIL 0 TOTAL 2') -
+          test_log="$test_root/cliche-tests.log"
+          if CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" FORMULA_CACHE_DIR="$formula_cache" \
+            ./build/clichetool test 2>&1 | tee "$test_log"; then
+            test_summaries "$test_log" | diff -u <(printf '%s\n' \
+              'PASS 294 FAIL 0 TOTAL 294' 'PASS 1 FAIL 0 TOTAL 1' 'PASS 2 FAIL 0 TOTAL 2') -
+          else
+            statuses=("${PIPESTATUS[@]}")
+            printf 'clichetool test exit: %s; tee exit: %s\n' "${statuses[@]}" >&2
+            if [[ -x build/test_src ]] && grep -Fxq '> build/test_src' "$test_log" &&
+              ! test_summaries "$test_log" >/dev/null; then
+              printf 'source-exited-early=true\n' >> "$GITHUB_OUTPUT"
+            fi
+            if (( statuses[0] != 0 )); then exit "${statuses[0]}"; fi
+            exit "${statuses[1]}"
+          fi
 
           expect_selection darwin_editor_print_ 5
           expect_selection darwin_devtools_ 3
           expect_selection resident_darwin_quit_ 1
+      - name: Diagnose an early exit from the native source suite
+        if: ${{ failure() && steps.native-tests.outputs.source-exited-early == 'true' }}
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          unset FORMULA_TEST_FILTER FORMULA_TEST_TRAP TRAME_DEVTOOLS
+          unset TRAME_WINDOW_TEST TRAME_WINDOW_READY TRAME_WINDOW_PNG
+          test_directory="$(mktemp -d /tmp/cliche-lldb.XXXXXXXX)"
+          trap 'rm -rf -- "$test_directory"' EXIT
+          test_root="$(cd -- "$test_directory" && pwd -P)"
+          export HOME="$test_root/home" CFFIXED_USER_HOME="$test_root/home" TMPDIR="$test_root/tmp"
+          export XDG_CONFIG_HOME="$test_root/config" XDG_DATA_HOME="$test_root/data"
+          export XDG_CACHE_HOME="$test_root/cache" XDG_STATE_HOME="$test_root/state"
+          export XDG_RUNTIME_DIR="$test_root/runtime"
+          mkdir -m 700 -- "$HOME" "$TMPDIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" \
+            "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
+
+          # Formula uses _exit for explicit failures. Let the inferior finish after showing the caller.
+          # Limit each stack so the failed test remains visible in the log.
+          backtrace_frames=30
+          lldb_status=0
+          xcrun lldb --batch --no-lldbinit --file ./build/test_src \
+            --one-line 'settings set target.disable-aslr false' \
+            --one-line "breakpoint set --name _exit --skip-prologue false --auto-continue true --command 'register read x0' --command 'thread backtrace --count $backtrace_frames'" \
+            --one-line run \
+            --one-line-on-crash "thread backtrace --count $backtrace_frames all" </dev/null || lldb_status=$?
+          printf 'LLDB exit: %s\n' "$lldb_status"
+          exit "$lldb_status"
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
         with:

@@ -46,6 +46,9 @@ Save writes to the configured default folder. Save As opens an AppKit sheet with
 
 Each editor allows one asynchronous panel attached to its own window. Trame gives the callback ownership of the result. Open retains only the paths it can queue. Save retains only the destination. The editor processes both after the frame, outside the AppKit callback. Closing the editor discards a pending panel before hiding the window, so a late answer cannot start work or use a freed editor.
 
+While a panel is attached, the menu disables commands such as Open that require an available editor.
+The dispatcher checks the same panel state before it accepts a command for the target editor.
+
 Trame unregisters the panel owner when AppKit requests close. When the host takes back the close request, Trame registers a new owner identity. A reply from the old identity cannot affect the document.
 
 After submission, a resident save owns its output pixels. The standalone PNG path used by offscreen fixtures defers close until its matching save releases the borrowed pixels. A failed export keeps the document available for a retry.

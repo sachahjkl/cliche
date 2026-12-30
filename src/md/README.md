@@ -36,6 +36,10 @@ On a tag push, publication requires the master CI run for the same commit.
 Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
 
 On macOS, injected capture and print fixtures exercise the resident and editor without asking for system access.
+
+If the cumulative source suite exits before its summary, rerun the same executable under LLDB in a fresh private
+profile. Keep the original result. Capture a stack for both an exit call and a fatal signal.
+
 Finder opens two documents in one private debug instance. A secondary launch checks that the resident answers over IPC.
 Capture the second editor while its endpoint is still open.
 The installed release bundle gets a separate History window test. Wait until History has loaded before checking the
