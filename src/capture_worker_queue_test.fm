@@ -1,12 +1,14 @@
 #module cliche
 
 #import "base:intrinsics"
+#import "base:target"
+#import "std:collections"
 #import "std:memory"
 #import "std:slice"
-#import "std:strings"
 #import "std:sync"
 #import "std:testing"
 time :: #import "std:temporal"
+capture :: #import "trame:capture"
 #import "trame:tasks"
 #import "trame:testkit"
 
@@ -189,37 +191,75 @@ capture_worker_delivers_a_cancelled_save :: proc(t: ^testing.T) {
 
 @(test)
 capture_worker_close_frees_skipped_jobs_and_unread_results :: proc(t: ^testing.T) {
+	folder := testkit.temp_folder(t)
 	w: Worker
 	tracker: testkit.Tracking_Allocator
 	testkit.tracking_allocator_init(&tracker, context.allocator)
 	defer testkit.tracking_allocator_destroy(&tracker)
 	allocator := testkit.tracking_allocator(&tracker)
-	if !testing.expect(t, worker_start(&w, nil, nil)) do return
-	stop :: proc(w: ^Worker, allocator: Allocator) {
-		ctx := context
-		ctx.allocator = allocator
-		context       = ctx
-		worker_stop(w)
-	}
-	defer stop(&w, allocator)
-	// The close signal releases the ordinary worker while the read request is still queued.
+	// Both pools inherit this allocator. Copy preparation can free the pixels before shutdown.
+	ctx := context
+	ctx.allocator = allocator
+	context       = ctx
+
+	Gate :: struct { worker: ^Worker, reached: sync.Sema, released: bool, posted: Atomic(int) }
+	state := Gate {worker = &w}
 	gate :: proc(data: rawptr) {
-		w := (^Worker)(data)
-		assert(sync.sema_wait_with_timeout(&w.end_countdown, WORKER_TEST_TIMEOUT), "worker close gate timed out")
+		state := (^Gate)(data)
+		sync.sema_post(&state.reached)
+		state.released = sync.sema_wait_with_timeout(&state.worker.end_countdown, WORKER_TEST_TIMEOUT)
 	}
-	if !testing.expect(t, tasks.submit(&w.work.pool, gate, &w)) do return
-	path   := strings.clone(path_join(testkit.temp_folder(t), "skipped.png"), allocator) or_else ""
-	pixels := memory.make_slice(u8, 1, allocator) or_else nil
-	if !testing.expect(t, path != "" && pixels != nil) do return
-	testing.expect(t, worker_send(&w, Job_Picture_Load {.path}))
-	// An invalid image encodes no PNG. The result still owns the original byte.
-	testing.expect(t, worker_send(&w, Job_Copy_Encode {shot = {rgba = pixels}}))
+
+	wake :: proc(data: rawptr) {
+		_ = (^Gate)(data).posted.add(1, .Relaxed)
+	}
+	// Keep an owned crop result unread on every target, even when copy preparation releases its input.
+	pixel := u8.[17, 91, 23, max(u8)]
+	one_pixel :: 1 // The crop covers the entire synthetic RGBA frame.
+	frame := capture.Frame {pixels = pixel[:], width = one_pixel, height = one_pixel, stride = i32(len(pixel)), scale = 1, order = .RGBA}
+	if !testing.expect(t, worker_start(&w, wake, &state)) do return
+	defer worker_stop(&w)
+	if !testing.expect(t, worker_send(&w, Job_Crop { frame, { 0, 0, one_pixel, one_pixel } })) do return
+	if !testing.expect(t, tasks.submit(&w.work.pool, gate, &state)) do return
+	if !testing.expect(t, sync.sema_wait_with_timeout(&state.reached, WORKER_TEST_TIMEOUT)) do return
+	crop, cropped := w.work_items[0].result.(Result_Shot)
+	if !testing.expect(t, cropped && crop.error == .None && slice.equal(crop.shot.rgba, pixel), "crop result owns the synthetic pixel") do return
+
+	// Shutdown releases the gate after setting the stop flag, so the file job must stay skipped.
+	path := path_join(folder, "skipped.png", allocator)
+	if !testing.expect(t, path != "") do return
+	if !testing.expect(t, worker_send(&w, Job_Picture_Load { .path })) do return
+	invalid_pixel_bytes :: 1 // Give the invalid image owned storage without a complete RGBA pixel.
+	pixels := memory.make_slice(u8, invalid_pixel_bytes, allocator) or_else nil
+	if !testing.expect(t, pixels != nil) do return
+	pixel_storage := rawptr(raw_data(pixels))
+	if !testing.expect(t, worker_send(&w, Job_Copy_Encode { shot = { rgba = pixels } })) do return
 	if !testing.expect(t, tasks.wait_rest(&w.copies.pool, WORKER_TEST_TIMEOUT)) do return
-	testing.expect(t, tracker.current_memory_allocated > 0)
-	stop(&w, allocator)
-	testing.expect(t, tracker.current_memory_allocated == 0 && tracker.bad_free_array.count == 0)
+
+	copy, encoded := w.copy_items[0].result.(Result_Copy_Encoded)
+	testing.expect(t, encoded && len(copy.png) == 0 && copy.write == nil, "invalid image produces no clipboard payload")
+	// If the gate times out, the ordinary worker can still enter the allocator.
+	sync.mutex_lock(&tracker.mu)
+	_, pixels_live := collections.get(&tracker.allocation_map, pixel_storage)
+	_, crop_live   := collections.get(&tracker.allocation_map, rawptr(raw_data(crop.shot.rgba)))
+	memory_left    := tracker.current_memory_allocated
+	sync.mutex_unlock(&tracker.mu)
+	#if target.OS == .Darwin {
+		testing.expect(t, copy.shot.rgba == nil && !pixels_live, "copy preparation releases the invalid image")
+	} else {
+		testing.expect(t, rawptr(raw_data(copy.shot.rgba)) == pixel_storage && pixels_live, "the unread result owns the invalid image")
+	}
+	completed_jobs :: 2 // The crop and copy each post one result. The queued file job must post none.
+	testing.expect_value(t, state.posted.load(.Relaxed), completed_jobs)
+	testing.expect(t, crop_live && memory_left > 0)
+	worker_stop(&w)
+	testing.expect(t, state.released)
+	testing.expect_value(t, state.posted.load(.Relaxed), completed_jobs)
+	testing.expect_value(t, tracker.current_memory_allocated, i64(0))
+	testing.expect_value(t, tracker.bad_free_array.count, 0)
 	testing.expect(t, len(worker_take(&w)) == 0 && !w.more_results)
 	if !testing.expect(t, worker_start(&w, nil, nil)) do return
 	worker_stop(&w)
-	testing.expect(t, tracker.bad_free_array.count == 0)
+	testing.expect_value(t, tracker.current_memory_allocated, i64(0))
+	testing.expect_value(t, tracker.bad_free_array.count, 0)
 }

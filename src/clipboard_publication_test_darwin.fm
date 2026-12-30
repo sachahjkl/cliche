@@ -134,10 +134,11 @@ darwin_clipboard_publication_workflow_waits_and_handles_refusal :: proc(t: ^test
 	app := clipboard_test_app(t)
 	if app == nil do return
 	WORKFLOW_ID :: u64(1)
-	COPY_INDEX :: 1 // Capture precedes Copy text in this graph.
-	COPY_ID :: u64(COPY_INDEX + 1)
+	COPY\ _INDEX :: 1 // Capture precedes Copy text in this graph.
 	NOTIFY_INDEX :: COPY_INDEX + 1
-	COPY_DONE_PORT :: 1 // Copy text outputs its text first, then its completion.
+	COPY_TEXT\  _PORT :: 0 // Copy text forwards the published text.
+	COPY_DONE\  _PORT :: 1 // Copy text outputs its text first, then its completion.
+	NOTIFY_VALUE_PORT :: 0 // Notify requires a value even when its action is linked.
 	TEXT :: "OCR fixture: café"
 	workflow := flowgraph.Graph_Entry {id = WORKFLOW_ID}
 	defer flowgraph.graph_destroy(&workflow.graph)
@@ -145,8 +146,9 @@ darwin_clipboard_publication_workflow_waits_and_handles_refusal :: proc(t: ^test
 	copy      := flowgraph.node_add(&workflow.graph, &CATALOG, int(Node_Kind.Copy_Text), {})
 	notify    := flowgraph.node_add(&workflow.graph, &CATALOG, int(Node_Kind.Notify), {})
 	_, linked := flowgraph.link(&workflow.graph, &CATALOG, {capture, CAPTURE_PORT_TEXT, copy, 0})
-	_, after_copy := flowgraph.link(&workflow.graph, &CATALOG, {copy, COPY_DONE_PORT, notify, EFFECT_PORT_WHEN})
-	if !testing.expect(t, linked && copy == COPY_ID && after_copy) do return
+	_, data_linked   := flowgraph.link(&workflow.graph, &CATALOG, {copy, COPY_TEXT_PORT, notify, NOTIFY_VALUE_PORT})
+	_, action_linked := flowgraph.link(&workflow.graph, &CATALOG, {copy, COPY_DONE_PORT, notify, EFFECT_PORT_WHEN})
+	if !testing.expect(t, linked && data_linked && action_linked) do return
 	mode      := &app.history_window.workflow_mode
 	mode.shown = WORKFLOW_ID
 	Test_Path :: enum { Confirmed, Empty, Refused, Failed_Reply, Retired }
@@ -161,8 +163,11 @@ darwin_clipboard_publication_workflow_waits_and_handles_refusal :: proc(t: ^test
 		app.anchor.closed = false
 		if path == .Refused {
 			testing.expect_value(t, app.runs.count, 0)
-			step := collections.get(&mode.last, COPY_ID) or_else {}
+			step       := collections.get(&mode.last, copy) or_else {}
+			downstream := collections.get(&mode.last, notify) or_else {}
 			testing.expect_value(t, step.state, flowgraph.Node_State.Failed)
+			testing.expect_value(t, downstream.state, flowgraph.Node_State.Skipped)
+			testing.expect(t, clipboard_head(app) == nil, "a refused submission releases the receipt")
 			continue
 		}
 		if !testing.expect_value(t, app.runs.count, 1) do return
@@ -178,19 +183,23 @@ darwin_clipboard_publication_workflow_waits_and_handles_refusal :: proc(t: ^test
 		reply := clipboard_test_read(t, app, .Text)
 		defer platform.clipboard_reply_free(&reply)
 		if path == .Retired {
-			testing.expect_value(t, app.runs.count, 1)
-			return // Shutdown ends the run without delivering the late native reply.
+			if !testing.expect_value(t, app.runs.count, 1) do return
+			testing.expect_value(t, app.runs.data[0].flow.nodes[COPY_INDEX].state, flowgraph.Node_State.Running)
+			testing.expect_value(t, app.runs.data[0].flow.nodes[NOTIFY_INDEX].state, flowgraph.Node_State.Waiting)
+			testing.expect(t, clipboard_head(app) == nil, "shutdown retires the receipt without resuming the run")
+			continue
 		}
 		confirmed := path == .Confirmed || path == .Empty
 		if confirmed {
 			testing.expect(t, reply.ok && reply.text == source, "publish the full value, including explicit empty text")
 		}
 		testing.expect_value(t, app.runs.count, 0)
-		step     := collections.get(&mode.last, COPY_ID) or_else {}
+		step     := collections.get(&mode.last, copy) or_else {}
 		expected := confirmed ?flowgraph.Node_State.Done: .Failed
 		testing.expect_value(t, step.state, expected)
 		downstream := collections.get(&mode.last, notify) or_else {}
 		testing.expect_value(t, downstream.state, confirmed ?flowgraph.Node_State.Done: .Skipped)
+		testing.expect(t, clipboard_head(app) == nil, "the terminal reply releases the receipt")
 	}
 }
 
@@ -567,10 +576,10 @@ clipboard_test_read_editor_close :: proc(app: ^App, ed: ^Editor) {
 
 @(private = "file")
 clipboard_test_read_picture :: proc(t: ^testing.T, ed: ^Editor) -> bool {
-	SIZE :: [2]int {1, 1} // The canvas only needs a document to receive the clipboard.
-	pixel := u8.[0, 0, 0, 255]
+	PICTURE_SIZE :: [2]int {1, 1} // The canvas only needs a document to receive the clipboard.
+	pixel := u8.[17, 91, 23, 255] // Distinct opaque channels detect a missing or altered clipboard image.
 	rgba  := slice.clone(pixel, context.allocator) or { testing.expect(t, false); return false }
-	return testing.expect(t, editor_open_shot(ed, {.rgba, size = SIZE}))
+	return testing.expect(t, editor_open_shot(ed, {.rgba, size = PICTURE_SIZE}))
 }
 
 @(private = "file")
@@ -579,8 +588,9 @@ clipboard_test_read_workflow :: proc(t: ^testing.T, app: ^App, resize: bool = fa
 	capture := flowgraph.node_add(&entry.graph, &CATALOG, int(Node_Kind.Capture), {})
 	if resize {
 		// A local transform keeps the inspected run alive without a capture, file write or upload.
-		node      := flowgraph.node_add(&entry.graph, &CATALOG, int(Node_Kind.Resize), {})
-		_, linked := flowgraph.link(&entry.graph, &CATALOG, {capture, 0, node, 0})
+		node := flowgraph.node_add(&entry.graph, &CATALOG, int(Node_Kind.Resize), {})
+		RESIZE_PICTURE_PORT :: 0 // Resize has one input for the original picture.
+		_, linked := flowgraph.link(&entry.graph, &CATALOG, {capture, CAPTURE_PORT_PICTURE, node, RESIZE_PICTURE_PORT})
 		if !testing.expect(t, linked) { flowgraph.graph_destroy(&entry.graph); return 0 }
 	}
 	id := workflows_add(&app.workflows, entry)
@@ -595,7 +605,10 @@ darwin_clipboard_read_canvas_and_workflow_wait_before_the_next_copy :: proc(t: ^
 	editor: Editor
 	defer clipboard_test_read_editor_close(app, &editor)
 	if !clipboard_test_read_editor(t, app, &editor) || !clipboard_test_read_picture(t, &editor) do return
-	if clipboard_test_read_workflow(t, app, resize = true) == 0 do return
+	workflow := clipboard_test_read_workflow(t, app, resize = true)
+	if workflow == 0 do return
+	mode      := &app.history_window.workflow_mode
+	mode.shown = workflow
 	if !testing.expect(t, platform.clipboard_set_later(app.anchor, { text = "stale clipboard" })) do return
 	app_anchor_events(app)
 
@@ -610,17 +623,23 @@ darwin_clipboard_read_canvas_and_workflow_wait_before_the_next_copy :: proc(t: ^
 	during_export, accepted := editor.paste.(Editor_Paste_Ordered)
 	if !testing.expect(t, accepted && during_export.ticket > paste.ticket, "Copy still accepts a paste while preparing") do return
 	workflow_from_clipboard(app)
-	latest :: "the next copy"
-	clipboard_text_send(app, {notice = .Settings, command = latest})
+	SECOND_COPY_TEXT :: "the next copy"
+	clipboard_text_send(app, {notice = .Settings, command = SECOND_COPY_TEXT})
+	second_copy_ticket := app.resident.clipboard_ticket
 	if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
 	app_results(app)
 	app_anchor_events(app)
 	earliest := clipboard_head(app)
 	if !testing.expect(t, earliest != nil && earliest.ticket == copy_ticket && earliest.id == 0) do return
+	second_copy: ^Clipboard_Receipt
 
 	for &slot in app.resident.clipboard_receipts {
 		testing.expect(t, slot.read.id == 0, "reads cannot request a format during preparation")
+		if slot.ticket == second_copy_ticket { second_copy = &slot }
 	}
+
+	if !testing.expect(t, second_copy != nil && second_copy.notice == .Settings && second_copy.ready && second_copy.id == 0,
+		"the queued text is ready but cannot overtake the first copy") do return
 
 	testing.expect_value(t, app.run_next_id, u64(0))
 	testing.expect_value(t, editor.model.doc.shapes.count, 0)
@@ -658,17 +677,45 @@ darwin_clipboard_read_canvas_and_workflow_wait_before_the_next_copy :: proc(t: ^
 
 	app_results(app)
 	upload := clipboard_head(app)
-	if !testing.expect(t, upload != nil && upload.read.workflow != 0 && upload.read.id != 0) do return
+	if !testing.expect(t, upload != nil && upload.read.workflow == workflow && upload.read.id != 0 && upload.read.tried == { .Image }) do return
+	testing.expect_value(t, app.run_next_id, u64(0))
+	testing.expect(t, second_copy.id == 0, "the second copy waits for the workflow read")
 	app_anchor_events(app)
-	if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+	if !testing.expect(t, upload.read.processing, "the workflow hands the first image to the worker") do return
 	app_results(app)
+	// A completed read can arrive in this turn or in the next worker batch.
+	if app.run_next_id == 0 {
+		if !testing.expect(t, clipboard_head(app) == upload && second_copy.id == 0, "the second copy waits for image preparation") do return
+		if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+		app_results(app)
+	}
 	if !testing.expect_value(t, app.runs.count, 1) do return
-	input := run_data(app.runs.data[0].input)
-	testing.expect(t, input != nil && slice.equal(input.shot.rgba, editor.shot.rgba), "upload reads the first copy's pixels")
-	app_results(app)
+	run := app.runs.data[0]
+	CAPTURE\ _INDEX :: 0 // The fixture adds Capture before the worker transform.
+	RESIZE\  _INDEX :: CAPTURE_INDEX + 1
+	testing.expect_value(t, run.workflow, workflow)
+	testing.expect_value(t, run.origin, Run_Origin.Clipboard)
+	testing.expect_value(t, run.given, PORT_IMAGE)
+	testing.expect_value(t, run.flow.nodes[RESIZE_INDEX].state, flowgraph.Node_State.Running)
+	picture := run.flow.nodes[CAPTURE_INDEX].outputs[CAPTURE_PORT_PICTURE]
+	input   := run_data(picture.value)
+	testing.expect(t, picture.made && input != nil && input.shot.size == editor.shot.size &&
+		slice.equal(input.shot.rgba, editor.shot.rgba), "the workflow receives the first copy's pixels")
+	resize := run.flow.graph.nodes.data[RESIZE_INDEX].id
+
+	if !testing.expect(t, clipboard_head(app) == second_copy, "starting the workflow releases the read") do return
+	if second_copy.id == 0 { app_results(app) }
+	if !testing.expect(t, clipboard_head(app) == second_copy && second_copy.id != 0, "submit the second copy after the read") do return
 	reply := clipboard_test_read(t, app, .Text)
 	defer platform.clipboard_reply_free(&reply)
-	testing.expect(t, reply.ok && reply.text == latest && clipboard_head(app) == nil)
+	testing.expect(t, reply.ok && reply.text == SECOND_COPY_TEXT, "the second copy publishes after the image read")
+	testing.expect(t, clipboard_head(app) == nil, "the second copy receives its write confirmation")
+
+	if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+	app_results(app)
+	testing.expect_value(t, app.runs.count, 0)
+	step := collections.get(&mode.last, resize) or_else {}
+	testing.expect_value(t, step.state, flowgraph.Node_State.Done)
 }
 
 @(test)

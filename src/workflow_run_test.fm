@@ -509,26 +509,58 @@ a_node_moves_only_as_its_table_says :: proc(t: ^testing.T) {
 
 @(test)
 the_summary_says_what_the_run_did :: proc(t: ^testing.T) {
-	g := graph({.Capture, .Read_Qr, .Copy_Text, .Notify}, {{0, 1}, {1, 2}, {2, 3}})
+	g := graph({.Capture, .Read_Qr, .Copy_Text, .Notify}, {{0, 1}, {1, 2}})
 	defer flowgraph.graph_destroy(&g)
-	run: Run
-	run_start(&run, g, picture(2, 2), {id = 1})
-	defer run_free(&run)
-	_ = run_tasks(&run)
-	testing.expect(t, done_with_text(&run, 1, PORT_TEXT, "https://example.org", .Read_Qr))
-	tasks := run_tasks(&run)
-	testing.expect(t, slice.equal(ids(tasks), []u64 {3}))
-	c: flowgraph.Result
-	v, _        := flowgraph.task_input(tasks[0], 0)
-	c.outputs[0] = flowgraph.value_hold(v)
-	testing.expect(t, flowgraph.run_finish(&run.flow, 2, c))
-	testing.expect(t, slice.equal(ids(run_tasks(&run)), []u64 {4}))
-	testing.expect(t, flowgraph.run_finish(&run.flow, 3, {}))
-	testing.expect(t, flowgraph.run_over(&run.flow))
-	s := run_summary(&run)
-	testing.expect(t, s.notify)
-	testing.expect_value(t, s.title, "QR code copied")
-	testing.expect_value(t, s.body, "https://example.org")
+	READ\ _INDEX :: 1 // Read QR code follows Capture and supplies the text fixture.
+	COPY\ _INDEX :: READ_INDEX + 1
+	NOTIFY_INDEX :: COPY_INDEX + 1
+	COPY_TEXT\  _PORT :: 0 // Copy text forwards its value on the first output.
+	COPY_DONE\  _PORT :: 1 // Copy text's completion follows its text output.
+	NOTIFY_VALUE_PORT :: 0 // Notify requires a value even when its action is linked.
+	TEXT :: "https://example.org"
+	copy      := g.nodes.data[COPY_INDEX].id
+	notify    := g.nodes.data[NOTIFY_INDEX].id
+	_, linked := flowgraph.link(&g, &CATALOG, {copy, COPY_DONE_PORT, notify, EFFECT_PORT_WHEN})
+	if !testing.expect(t, linked) do return
+	Path :: enum { Action_Only, Refused, Confirmed }
+
+	for path in Path {
+		if path == .Refused {
+			_, linked = flowgraph.link(&g, &CATALOG, {copy, COPY_TEXT_PORT, notify, NOTIFY_VALUE_PORT})
+			if !testing.expect(t, linked) do return
+		}
+		run: Run
+		run_start(&run, g, picture(2, 2), {})
+		defer run_free(&run)
+		_ = run_tasks(&run)
+		if !testing.expect(t, done_with_text(&run, READ_INDEX, PORT_TEXT, TEXT, .Read_Qr)) do return
+		tasks := run_tasks(&run)
+		if !testing.expect(t, slice.equal(ids(tasks), []u64 { copy })) do return
+		testing.expect_value(t, len(run_tasks(&run)), 0)
+		testing.expect_value(t, state(&run, NOTIFY_INDEX), flowgraph.Node_State.Waiting)
+		result: flowgraph.Result
+		if path == .Refused {
+			result.outcome = .Failed
+		} else {
+			value, _ := flowgraph.task_input(tasks[0], 0)
+			result.outputs[COPY_TEXT_PORT] = flowgraph.value_hold(value)
+		}
+		if !testing.expect(t, flowgraph.run_finish(&run.flow, COPY_INDEX, result)) do return
+		ready := run_tasks(&run)
+		if path != .Confirmed {
+			testing.expect_value(t, len(ready), 0)
+			testing.expect_value(t, state(&run, NOTIFY_INDEX), flowgraph.Node_State.Skipped)
+			testing.expect(t, flowgraph.run_over(&run.flow))
+			continue
+		}
+		testing.expect(t, slice.equal(ids(ready), []u64 {notify}))
+		testing.expect(t, flowgraph.run_finish(&run.flow, NOTIFY_INDEX, {}))
+		testing.expect(t, flowgraph.run_over(&run.flow))
+		summary := run_summary(&run)
+		testing.expect(t, summary.notify)
+		testing.expect_value(t, summary.title, "QR code copied")
+		testing.expect_value(t, summary.body, TEXT)
+	}
 }
 
 // What is no capture's starts a run too: the Capture node gives it on the output of its kind, and what hangs on the
@@ -560,6 +592,13 @@ a_run_starts_from_a_file_or_a_text :: proc(t: ^testing.T) {
 			testing.expect_value(t, tasks[0].node, upload)
 			in_, _ := flowgraph.task_input(tasks[0], 0)
 			testing.expect_value(t, in_.kind, v.kind)
+			if v.kind == PORT_IMAGE {
+				CAPTURE_INDEX :: 0 // The default Upload workflow starts with Capture.
+				output := run.flow.nodes[CAPTURE_INDEX].outputs[CAPTURE_PORT_PICTURE]
+				testing.expect(t, run_data(run.input) == nil, "Capture has transferred ownership")
+				testing.expect(t, output.made && output.value.payload == v.payload &&
+					in_.payload == output.value.payload, "the running Upload task reads Capture's original image")
+			}
 		}
 		// (one output made, the one of its kind)
 		made := 0
