@@ -158,7 +158,7 @@ prefs_register :: proc(p: ^config.Prefs, allocator: Allocator = context.allocato
 	d.finish = "flat"
 	#if target.OS == .Darwin { d.file_dialogs = .System }
 	prefs_page.standard_register(p, STANDARD_SETS, d, allocator)
-	#if target.OS == .Darwin { darwin_prefs_register(p) } else { config.register(p, PREF_DEFS) }
+	#if target.OS == .Darwin { resident_prefs_register(p) } else { config.register(p, PREF_DEFS) }
 	prefs_page.changelog_register(p) // (the version last started: What's new after an update)
 }
 

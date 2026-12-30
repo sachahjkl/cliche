@@ -128,10 +128,28 @@ editor_menu_resident_take_darwin :: proc(ed: ^Editor) {
 	}
 }
 
-editor_menu_input_darwin :: proc(ed: ^Editor) {
-	for {
-		command := platform.take_menu_command(ed.host.win, context.temp_allocator)
-		if command == "" do break
-		if editor_menu_choose_darwin(ed, command) { host.host_settle(&ed.host) }
+editor_open_take_darwin :: proc(ed: ^Editor) {
+	if !ed.open_due do return
+	ed.open_due = false
+	if editor_open_enabled_darwin(ed) { editor_pick_image_darwin(ed) }
+}
+
+@(private)
+editor_host_menu_command :: proc(h: ^host.Host, command: string) -> bool {
+	ed := (^Editor)(h.user)
+	if !ed.visible || ed.close_due || ed.close_after_export || ed.done_due || ed.app.quit do return false
+	if ed.app.resident.quit_requested do return true
+
+	// A request from the prefix owns the editor before the native command can act.
+	if ed.export_cancel_due { editor_export_cancel_darwin(ed) }
+	editor_action_take(ed)
+	editor_open_take_darwin(ed)
+	if !ed.done_due && !ui.menu_any_open() && editor_menu_choose_darwin(ed, command) {
+		editor_action_take(ed)
+		editor_open_take_darwin(ed)
+		if ed.screen_capture.action == .List { editor_capture_follow_darwin(ed) }
+		editor_menu_resident_take_darwin(ed)
+		host.host_settle(h)
 	}
+	return !ed.close_due && !ed.close_after_export && !ed.done_due
 }

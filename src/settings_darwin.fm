@@ -13,7 +13,7 @@ DARWIN_SHORTCUT_DEFAULTS := [Shortcut_Action]string {
 	.Qr = "Ctrl+Shift+7", .Last_Region = "Ctrl+Shift+8", .Color = "Ctrl+Shift+9",
 }
 
-darwin_prefs_register :: proc(prefs: ^config.Prefs) {
+resident_prefs_register :: proc(prefs: ^config.Prefs) {
 	for name in [prefs_page.MENU_PREF, prefs_page.AUTOSTART_PREF, "update.auto", "update.channel", "update.base_url"] {
 		ref := config.ref_of(prefs, name)
 		if ref != config.NO_REF { config.entry(prefs, ref).def.hidden = true }
@@ -37,7 +37,7 @@ darwin_prefs_register :: proc(prefs: ^config.Prefs) {
 	}
 }
 
-darwin_shortcut_problem :: proc(keys: string) -> string {
+resident_shortcut_problem :: proc(keys: string) -> string {
 	key, valid := platform.hotkey_parse(keys)
 	if keys == "" do return ""
 	if !valid || key.key == .Print {

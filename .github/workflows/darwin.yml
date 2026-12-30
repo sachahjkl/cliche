@@ -87,7 +87,7 @@ jobs:
           if CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" FORMULA_CACHE_DIR="$formula_cache" \
             ./build/clichetool test 2>&1 | tee "$test_log"; then
             test_summaries "$test_log" | diff -u <(printf '%s\n' \
-              'PASS 294 FAIL 0 TOTAL 294' 'PASS 1 FAIL 0 TOTAL 1' 'PASS 2 FAIL 0 TOTAL 2') -
+              'PASS 311 FAIL 0 TOTAL 311' 'PASS 1 FAIL 0 TOTAL 1' 'PASS 2 FAIL 0 TOTAL 2') -
           else
             statuses=("${PIPESTATUS[@]}")
             printf 'clichetool test exit: %s; tee exit: %s\n' "${statuses[@]}" >&2
@@ -100,7 +100,11 @@ jobs:
           fi
 
           expect_selection darwin_editor_print_ 5
+          expect_selection darwin_menu_order_ 3
           expect_selection darwin_devtools_ 3
+          expect_selection darwin_clipboard_publication_ 6
+          expect_selection darwin_clipboard_order_ 4
+          expect_selection darwin_clipboard_read_ 4
           expect_selection resident_darwin_quit_ 1
       - name: Diagnose an early exit from the native source suite
         if: ${{ failure() && steps.native-tests.outputs.source-exited-early == 'true' }}

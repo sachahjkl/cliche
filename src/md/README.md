@@ -54,6 +54,7 @@ A separate deployment job can retry with the same archive.
 - [features/darwin-resident.md](features/darwin-resident.md): the capture desk, application menus, Finder and instance ownership on macOS
 - [features/darwin-capture.md](features/darwin-capture.md): capture permissions, recording controls and partial recordings on macOS
 - [features/darwin-editor.md](features/darwin-editor.md): image editing, export and display selection on macOS
+- [features/clipboard-publication.md](features/clipboard-publication.md): worker preparation, confirmation and window ownership on macOS
 - [features/editor-print.md](features/editor-print.md): edited pixels, native print dialog and window lifetime
 - [features/worker-results.md](features/worker-results.md): bounded jobs, result ownership and shutdown
 - [features/workflow-admission.md](features/workflow-admission.md): workflow writes, retries and uploader mutations

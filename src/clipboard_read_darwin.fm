@@ -1,0 +1,344 @@
+#module cliche
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/darwin"
+time :: #import "std:temporal"
+#import "trame:base"
+#import "trame:host"
+#import "trame:i18n"
+#import "trame:platform"
+
+editor_paste_reserve :: proc(ed: ^Editor, at: Edit_Vec) {
+	if !editor_clipboard_available(ed) do return
+	owner := platform.wake_target_acquire(ed.host.win)
+	if owner == nil do return
+	ticket  := clipboard_reserve(ed.app, {editor = ed.id, read = {.owner}})
+	ed.paste = Editor_Paste_Ordered {.ticket, .at}
+	if ticket == 0 {
+		platform.wake_target_release(owner)
+		return
+	}
+	ed.app.resident.clipboard_due = true
+}
+
+// An export cannot wait for a paste that in turn waits for this copy to publish.
+editor_paste_after_copy :: proc(ed: ^Editor) -> bool {
+	paste, pending := ed.paste.(Editor_Paste_Ordered)
+	return pending && ed.copy_ticket != 0 && paste.ticket > ed.copy_ticket
+}
+
+workflow_clipboard_reserve :: proc(app: ^App, workflow: u64) {
+	for &slot in app.resident.clipboard_receipts {
+		if slot.read.owner != nil && slot.read.workflow != 0 do return
+	}
+
+	if !clipboard_window_available(app.anchor) do return
+	owner := platform.wake_target_acquire(app.anchor)
+	if owner == nil do return
+	if clipboard_reserve(app, { read = { .owner, .workflow } }) == 0 {
+		platform.wake_target_release(owner)
+		app_announce(app, .Bad, i18n.tr("Nothing to upload"), i18n.tr(WORKER_BUSY_TEXT))
+		return
+	}
+	app.resident.clipboard_due = true
+}
+
+@(private = "file")
+clipboard_window_available :: proc(window: ^platform.Window) -> bool {
+	return window != nil && !platform.is_closed(window) && !platform.is_minimized(window)
+}
+
+@(private)
+editor_clipboard_available :: proc(ed: ^Editor) -> bool {
+	return ed.app != nil && ed.id != 0 && ed.has_picture && !ed.done_due &&
+	!editor_closing_darwin(ed) && clipboard_window_available(ed.host.win)
+}
+
+@(private = "file")
+clipboard_read_owner_matches :: proc(window: ^platform.Window, owner: platform.Wake_Target) -> bool {
+	target := platform.wake_target_acquire(window)
+	defer platform.wake_target_release(target)
+	return target != nil && target == owner
+}
+
+@(private = "file")
+clipboard_read_editor :: proc(app: ^App, slot: ^Clipboard_Receipt) -> ^Editor {
+	ed := editor_find(app, slot.editor)
+	if ed == nil || !clipboard_read_owner_matches(ed.host.win, slot.read.owner) do return nil
+	paste, pending := ed.paste.(Editor_Paste_Ordered)
+	return pending && paste.ticket == slot.ticket ?ed: nil
+}
+
+@(private = "file")
+clipboard_read_valid :: proc(app: ^App, slot: ^Clipboard_Receipt) -> bool {
+	if app.quit || app.resident.clipboard_closed || !clipboard_window_available(app.anchor) do return false
+	if slot.read.workflow != 0 {
+		return clipboard_read_owner_matches(app.anchor, slot.read.owner) && workflows_find(&app.workflows, slot.read.workflow) != nil
+	}
+	ed := clipboard_read_editor(app, slot)
+	return ed != nil && editor_clipboard_available(ed)
+}
+
+@(private = "file")
+Clipboard_Read_End :: enum { Empty, Refused, Busy }
+
+@(private = "file")
+clipboard_read_retire :: proc(app: ^App, slot: ^Clipboard_Receipt) -> (ed: ^Editor) {
+	if slot.read.workflow == 0 { ed = clipboard_read_editor(app, slot) }
+	if ed != nil { ed.paste = Editor_Paste_Idle {} }
+	was_head := slot == clipboard_head(app)
+	clipboard_receipt_free(slot)
+	if was_head { clipboard_head_changed(app) }
+	return
+}
+
+@(private = "file")
+clipboard_read_end :: proc(app: ^App, slot: ^Clipboard_Receipt, outcome: Clipboard_Read_End) {
+	workflow := slot.read.workflow != 0
+	ed       := clipboard_read_retire(app, slot)
+	if ed != nil {
+		if outcome == .Empty { editor_paste_nothing(ed) } else { editor_decode_problem(ed) }
+	} else if workflow {
+		if outcome == .Empty {
+			app_announce(app, .Warn, i18n.tr("Nothing to upload"), i18n.tr("The clipboard holds no picture, no file and no text."))
+		} else {
+			app_announce(app, .Bad, i18n.tr("Nothing to upload"), i18n.tr(WORKER_BUSY_TEXT))
+		}
+	}
+}
+
+clipboard_reads_expire :: proc(app: ^App, now: time.Monotonic_Instant) {
+	for &slot in app.resident.clipboard_receipts {
+		if slot.read.owner == nil do continue
+		if !clipboard_read_valid(app, &slot) {
+			_ = clipboard_read_retire(app, &slot)
+		} else if time.monotonic_diff(now, slot.deadline) <= 0 {
+			clipboard_read_end(app, &slot, .Refused)
+		}
+	}
+}
+
+editor_paste_ordered_stop :: proc(ed: ^Editor, paste: Editor_Paste_Ordered) {
+	ed.paste = Editor_Paste_Idle {}
+	if paste.work != nil {
+		clipboard_read_discard(paste.work)
+		return
+	}
+
+	for &slot in ed.app.resident.clipboard_receipts {
+		if slot.ticket != paste.ticket || slot.read.owner == nil do continue
+		_ = clipboard_read_retire(ed.app, &slot)
+		return
+	}
+}
+
+editor_paste_ordered_take :: proc(ed: ^Editor, paste: Editor_Paste_Ordered) {
+	if paste.work == nil {
+		if paste.ticket == 0 {
+			ed.paste = Editor_Paste_Idle {}
+			editor_decode_problem(ed)
+		}
+		return
+	}
+	work := paste.work
+	defer editor_paste_ordered_stop(ed, paste)
+	if !editor_clipboard_available(ed) do return
+	if work.image.rgba != nil {
+		if editor_image_add(ed, work.image.rgba, work.image.size, paste.at) { work.image.rgba = nil }
+	} else if work.text != "" {
+		editor_paste_text(ed, work.text, paste.at)
+	} else {
+		editor_decode_problem(ed)
+	}
+}
+
+// Use the anchor even when the recipient has no frame. Its poll cannot consume the editor's field events.
+clipboard_read_step :: proc(app: ^App, slot: ^Clipboard_Receipt) {
+	read := &slot.read
+	if read.work != nil {
+		clipboard_read_deliver(app, slot)
+		return
+	}
+	if read.id != 0 || read.processing do return
+	formats: platform.Clipboard_Formats = {.Image, .Text}
+	if read.workflow != 0 { formats += { .Files } }
+	format, found := clipboard_next(formats, read.tried)
+	if !found {
+		clipboard_read_end(app, slot, .Empty)
+		return
+	}
+
+	for &pending in app.resident.clipboard_reads {
+		if pending != nil do continue
+		work := memory.new(Clipboard_Read_Work, os.heap_allocator()) or { break }
+		id   := platform.clipboard_request(app.anchor, format)
+		if id == 0 {
+			memory.free(work, os.heap_allocator())
+			break
+		}
+		// Keep an empty owner for replies to canceled reads so the interface can still move their storage.
+		work^       = {ticket = slot.ticket, workflow = read.workflow, request = id, .format}
+		pending     = work
+		read.id     = id
+		read.tried += {format}
+		return
+	}
+
+	clipboard_read_end(app, slot, .Refused)
+}
+
+clipboard_read_reply :: proc(app: ^App, reply: platform.Clipboard_Reply) {
+	if app.anchor == nil || reply.event_owner != app.anchor || reply.write || reply.id == 0 do return
+
+	for &pending in app.resident.clipboard_reads {
+		work := pending
+		if work == nil || work.request != reply.id || work.format != reply.format do continue
+		has_data := reply.ok && (reply.format != .Image || len(reply.data) != 0) && (reply.format != .Files || len(reply.files) != 0)
+		if has_data {
+			owned, ok := platform.clipboard_reply_take(app.anchor, reply)
+			if !ok do return
+			work.reply = owned
+		}
+		pending = nil
+		slot   := clipboard_head(app)
+		if slot == nil || slot.ticket != work.ticket || slot.read.id != reply.id {
+			clipboard_read_discard(work)
+			return
+		}
+		slot.read.id = 0
+		if !clipboard_read_valid(app, slot) {
+			clipboard_read_discard(work)
+			_ = clipboard_read_retire(app, slot)
+			return
+		}
+		if time.monotonic_diff(time.monotonic_now(), slot.deadline) <= 0 {
+			clipboard_read_discard(work)
+			clipboard_read_end(app, slot, .Refused)
+			return
+		}
+		app.resident.clipboard_due = true
+		if !has_data {
+			memory.free(work, os.heap_allocator())
+			return
+		}
+		slot.read.processing = true
+		// Refusal consumes the job on this thread. Its destructor hands the reply to a disposal worker.
+		if !worker_send(&app.worker, Job_Clipboard_Read { .work }) { clipboard_read_end(app, slot, .Busy) }
+		return
+	}
+}
+
+clipboard_read_work :: proc(work: ^Clipboard_Read_Work) -> Result_Clipboard_Read {
+	reply := &work.reply
+	defer {
+		platform.clipboard_reply_free(reply)
+		reply^ = {}
+	}
+	if reply.format == .Text && strings.trim_space(reply.text) == "" {
+		work.retry = true
+	} else if work.workflow != 0 {
+		input     := Job_Run_Input {workflow = work.workflow, origin = .Clipboard, image = reply.data, mime = reply.mime, paths = reply.files, text = reply.text}
+		work.input = run_input_values(&input, clipboard_run_data_free)
+	} else if reply.format == .Image {
+		image, ok := platform.clipboard_image_decode(reply.mime, reply.data)
+		memory.free(image.png, context.allocator)
+		image.png = nil
+		work.image, work.retry = image, !ok || image.rgba == nil
+	} else if len(reply.text) <= EDIT_PASTE_TEXT_BYTES {
+		work.text, reply.text = reply.text, ""
+	}
+	return {.work}
+}
+
+@(private = "file")
+clipboard_run_data_free :: proc(data: rawptr) {
+	if darwin.pthread_main_np() == 0 && !base.on_interface_thread() {
+		run_data_free(data)
+		return
+	}
+	// A run can finish on the interface thread, including a run with only a trigger.
+	dispose :: proc "c" (data: rawptr) {
+		context = Context {allocator = os.heap_allocator()}
+		run_data_free(data)
+	}
+	queue := darwin.dispatch_get_global_queue(darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT, 0)
+	darwin.dispatch_async_f(queue, data, dispose)
+}
+
+clipboard_read_prepared :: proc(app: ^App, work: ^Clipboard_Read_Work) {
+	slot := clipboard_head(app)
+	if app.quit || app.resident.clipboard_closed || slot == nil || slot.ticket != work.ticket || !slot.read.processing {
+		clipboard_read_discard(work)
+		return
+	}
+	slot.read.processing       = false
+	app.resident.clipboard_due = true
+	if work.retry { clipboard_read_discard(work) } else { slot.read.work = work }
+}
+
+@(private = "file")
+clipboard_read_deliver :: proc(app: ^App, slot: ^Clipboard_Receipt) {
+	read := &slot.read
+	work := read.work
+	if read.workflow == 0 {
+		ed := clipboard_read_editor(app, slot)
+		if ed == nil {
+			_ = clipboard_read_retire(app, slot)
+			return
+		}
+		paste, _ := ed.paste.(Editor_Paste_Ordered)
+		read.work = nil
+		_         = clipboard_read_retire(app, slot)
+		paste.ticket, paste.work = 0, work
+		ed.paste = paste
+		host.host_settle(&ed.host)
+		return
+	}
+	workflow := workflows_find(&app.workflows, read.workflow)
+	if workflow == nil {
+		_ = clipboard_read_retire(app, slot)
+		return
+	}
+	if work.input.problem != "" {
+		app_announce(app, .Bad, i18n.tr("Nothing to upload"), work.input.problem)
+	} else {
+		// Starting each workflow takes interface time. Yield between small groups of files.
+		values_per_turn :: 4
+		end := min(read.delivered + values_per_turn, len(work.input.values))
+
+		for &value in work.input.values[read.delivered:end] {
+			workflow_run_start_value(app, workflow, value, {origin = .Clipboard})
+			value = {}
+		}
+
+		read.delivered = end
+		if end < len(work.input.values) {
+			app.resident.clipboard_due = true
+			return
+		}
+	}
+	_ = clipboard_read_retire(app, slot)
+}
+
+clipboard_read_free :: proc(read: ^Clipboard_Read) {
+	platform.wake_target_release(read.owner)
+	clipboard_read_discard(read.work)
+}
+
+clipboard_read_discard :: proc(work: ^Clipboard_Read_Work) {
+	if work == nil do return
+	dispose :: proc "c" (data: rawptr) {
+		heap   := os.heap_allocator()
+		context = Context {allocator = heap}
+		work   := (^Clipboard_Read_Work)(data)
+		if work.reply.ok { platform.clipboard_reply_free(&work.reply) }
+		result_run_input_free(&work.input)
+		platform.clipboard_image_destroy(&work.image)
+		memory.free(work.text, heap)
+		memory.free(work, heap)
+	}
+	queue := darwin.dispatch_get_global_queue(darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT, 0)
+	darwin.dispatch_async_f(queue, work, dispose)
+}

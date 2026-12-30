@@ -98,6 +98,8 @@ History_Palette_Can :: struct {
 }
 
 History_Window :: struct {
+	copy_capture:      History_Copy_Capture,
+	copy_rows_version: u64,
 	host:    host.Host,
 	opened:  bool,
 	visible: bool,
@@ -444,10 +446,11 @@ history_window_open :: proc(app: ^App, headless: bool) -> bool {
 	hw.table.vl.no_typeahead = true
 	// (the palette remembers the choices of the commands, the settings, the captures and the workflows: its Recent)
 	#if target.OS == .Darwin {
-		hw.host.open_batch = darwin_history_documents
+		hw.host.open_batch   = history_documents
+		hw.host.menu_command = history_host_menu_command
 		ui.palette_memory_open(&hw.palette, &hw.host.state, headless ?"": app.resident.palette_path)
 		history_menu_publish_darwin(app)
-		if !headless && app.anchor != nil { darwin_resident_menu_publish(app) }
+		if !headless && app.anchor != nil { resident_menu_publish(app) }
 	} else {
 		ui.palette_memory_open(&hw.palette, &hw.host.state, palette_choices_path(PALETTE_CHOICES_FILE, headless))
 	}
@@ -522,13 +525,31 @@ history_result :: proc(app: ^App, r: Result_History) {
 		render.update_texture_rgba(&app.shared.r, t.tex, 0, 0, v.size.x, v.size.y, v.rgba)
 		t.size, t.state = v.size, .Ready
 	case History_Pixels:
+		#if target.OS == .Darwin {
+			if v.purpose == .Copy {
+				write  := v.write
+				v.write = nil
+				clipboard_prepared(app, v.ticket, write)
+				return
+			}
+		}
 		history_pixels(app, v)
+	case History_Text_Prepared:
+		#if target.OS == .Darwin {
+			write  := v.write
+			v.write = nil
+			clipboard_prepared(app, v.ticket, write, v.success)
+		}
 	case History_Uploaded:
 		if v.url != "" {
-			history_set_url(&hw.history, v.id, v.url)
-			platform.clipboard_set(app.anchor, {text = v.url})
+			history_set_url(&hw.history, v.id, v.url, v.url_owner)
 			history_status(hw, "")
-			app_announce(app, .Good, i18n.tr("Uploaded: the address is on the clipboard"), v.url, history_window_of(app))
+			#if target.OS == .Darwin {
+				clipboard_text_send(app, {notice = .History_Upload, text = history_text_hold(v.url_owner)})
+			} else {
+				platform.clipboard_set(app.anchor, {text = v.url})
+				app_announce(app, .Good, i18n.tr("Uploaded: the address is on the clipboard"), v.url, history_window_of(app))
+			}
 		} else {
 			history_status(hw, "")
 			app_announce(app, .Bad, i18n.tr("Not uploaded"), v.problem, history_window_of(app))
@@ -542,10 +563,12 @@ history_pixels :: proc(app: ^App, v: History_Pixels) {
 	switch v.purpose {
 	case .Copy:
 		if !v.ok { app_announce(app, .Bad, i18n.tr("The picture cannot be read"), "", history_window_of(app)); return }
-		if platform.clipboard_set_image(app.anchor, { rgba = v.rgba, size = v.size, png = v.png }) {
-			app_announce(app, .Good, i18n.tr("Copied to the clipboard"), "", history_window_of(app))
-		} else {
-			app_announce(app, .Bad, i18n.tr("The picture cannot go to the clipboard"), "", history_window_of(app))
+		#if target.OS != .Darwin {
+			if platform.clipboard_set_image(app.anchor, { rgba = v.rgba, size = v.size, png = v.png }) {
+				app_announce(app, .Good, i18n.tr("Copied to the clipboard"), "", history_window_of(app))
+			} else {
+				app_announce(app, .Bad, i18n.tr("The picture cannot go to the clipboard"), "", history_window_of(app))
+			}
 		}
 	case .Preview:
 		if v.id != hw.preview_asked do return
@@ -574,33 +597,14 @@ history_after_frame :: proc(app: ^App) {
 		about_whats_new(app)
 		host.host_settle(&hw.host)
 	}
-	if hw.prefs_due {
-		hw.prefs_due = false
-		app_prefs_changed(app)
-	}
+	history_take_prefs(app)
 	if hw.delete_due {
 		hw.delete_due = false
 		if !history_ids_submit(app, collections.to_slice(&hw.delete_ids), delete = true) { history_command_refused(app) }
 		collections.clear(&hw.delete_ids)
 	}
 	#if target.OS == .Darwin { app.resident.capture_from_history = hw.visible }
-	if action, ok := hw.action_due.?; ok {
-		hw.action_due = nil
-		#partial switch action {
-		case .Capture_Region:
-			hw.hide_due = app_trigger(app, .Region)
-		case .Edit, .Pin:
-			if entry := history_find(&hw.history, history_cursor(app)); entry != nil {
-				if action == .Edit {
-					#if target.OS == .Darwin { darwin_open_image(app, entry.path) } else { editor_open_file(app, entry.path) }
-				} else {
-					pin_picture(app, entry.path)
-				}
-			}
-		case .Open, .Upload, .Combine_Side, .Combine_Stack, .Delete_File, .Remove:
-			history_batch_action(app, action)
-		}
-	}
+	history_take_action(app)
 	history_prefs_changed(app)
 	settings_after_frame(app)
 	workflows_after_frame(app)
@@ -618,7 +622,7 @@ history_after_frame :: proc(app: ^App) {
 	}
 
 	if !hw.hide_due {
-		#if target.OS == .Darwin { darwin_desk_grab_submit(app) }
+		#if target.OS == .Darwin { desk_grab_submit(app) }
 		return
 	}
 	hw.hide_due = false
@@ -632,19 +636,53 @@ history_after_frame :: proc(app: ^App) {
 	ui.view_close(vs, WORKFLOW_DELETE_VIEW)
 	hw.about_open = false
 	ui.menu_close()
+	#if target.OS == .Darwin { platform.discard_menu_commands(hw.host.win) }
 	app_host_hide(&hw.host, &hw.surface_state)
 	hw.visible = false
 	history_textures_drop(app)
 	workflow_textures_drop(app)
 	workflows_save(app)
-	#if target.OS == .Darwin { darwin_desk_grab_submit(app) }
+	#if target.OS == .Darwin { desk_grab_submit(app) }
+}
+
+@(private)
+history_take_prefs :: proc(app: ^App) {
+	hw := &app.history_window
+	if !hw.prefs_due do return
+	hw.prefs_due = false
+	app_prefs_changed(app)
+}
+
+@(private)
+history_take_action :: proc(app: ^App) {
+	hw := &app.history_window
+	if action, ok := hw.action_due.?; ok {
+		hw.action_due = nil
+		#partial switch action {
+		case .Capture_Region:
+			hw.hide_due = app_trigger(app, .Region) || hw.hide_due
+		case .Edit, .Pin:
+			if entry := history_find(&hw.history, history_cursor(app)); entry != nil {
+				if action == .Edit {
+					#if target.OS == .Darwin { open_image(app, entry.path) } else { editor_open_file(app, entry.path) }
+				} else {
+					pin_picture(app, entry.path)
+				}
+			}
+		case .Open, .Upload, .Combine_Side, .Combine_Stack, .Delete_File, .Remove:
+			history_batch_action(app, action)
+		}
+	}
 }
 
 // Before the windows close (the textures are the renderer's): app_windows_close calls it first. The host stays for
 // host_close.
 history_window_free :: proc(app: ^App) {
 	hw := &app.history_window
-	#if target.OS == .Darwin { history_panel_discard_darwin(app) }
+	#if target.OS == .Darwin {
+		ui.clipboard_cancel(&hw.host.state)
+		history_panel_discard_darwin(app)
+	}
 	history_textures_drop(app)
 	collections.destroy(&hw.thumbs)
 	#if target.OS == .Darwin {
@@ -683,6 +721,10 @@ history_window_free :: proc(app: ^App) {
 
 @(private = "file")
 history_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
+	#if target.OS == .Darwin {
+		if platform.is_minimized(h.win) { ui.clipboard_cancel(&h.state) }
+		bp.clipboard_order, bp.clipboard_write = clipboard_history_order, clipboard_history_write
+	}
 	app    := (^App)(h.user)
 	hw     := &app.history_window
 	a      := app.settings.appearance
@@ -744,7 +786,6 @@ history_build :: proc(h: ^host.Host, _: host.Vec2) {
 			// it, are its own until it closes)
 			// (the palette's sources given what they list now, then its keys: Ctrl+K and Ctrl+Shift+P are the toolkit's)
 			history_palette_feed(app)
-			#if target.OS == .Darwin { history_menu_input_darwin(app) }
 			if !ui.menu_any_open() {
 				ui.palette_keys(&hw.palette)
 				history_window_keys(app)
@@ -996,6 +1037,7 @@ history_refresh :: proc(app: ^App) {
 
 	for p, i in collections.to_slice(&hw.shown) { hw.shown_ids.data[i] = hw.history.entries.data[p].id }
 
+	#if target.OS == .Darwin { hw.copy_rows_version += 1 }
 	hw.shown_version = hw.history.version
 	hw.table_due     = true
 	hw.grid_columns  = 0 // (the grid's lines are made again)
@@ -1429,6 +1471,7 @@ history_list :: proc(app: ^App, _: f32) {
 
 		// (filtered already: the table's own filter is given nothing, its highlight is the search)
 		ui.table_apply(t, &hw.table_data, "")
+		#if target.OS == .Darwin { hw.copy_rows_version += 1 }
 		t.highlight = hw.query
 	}
 	// (the table's ids are fresh: the list's rows; its selection is the window's, the grid's too)
@@ -1823,6 +1866,12 @@ history_is_picture :: proc(e: History_Entry) -> bool {
 history_action :: proc(app: ^App, a: History_Action) {
 	#if target.OS == .Darwin { if app.resident.quit_requested do return }
 	hw := &app.history_window
+	#if target.OS == .Darwin {
+		if a == .Copy_Path || a == .Copy_Url || a == .Copy_Text {
+			if !hw.settings_mode.open && !hw.workflow_mode.open { history_copy_capture_start(app, a) }
+			return
+		}
+	}
 	if a not_in history_enabled(app) do return
 	switch a {
 	case .Open, .Upload, .Combine_Side, .Combine_Stack, .Delete_File, .Remove, .Edit, .Pin, .Capture_Region:
@@ -1839,11 +1888,11 @@ history_action :: proc(app: ^App, a: History_Action) {
 			if !history_picture_submit(app, focus^, .Copy) { history_command_refused(app) }
 		}
 	case .Copy_Path:
-		history_copy_text(app, history_selected(app), proc(e: ^History_Entry) -> string { return e.path }, "\n", i18n.tr("The path is on the clipboard"), i18n.tr("The paths are on the clipboard"))
+		history_copy_text(app, history_selected(app), proc(e: ^History_Entry) -> ^History_Text_Owner { return e.path_owner }, "\n", i18n.later("The path is on the clipboard"), i18n.later("The paths are on the clipboard"))
 	case .Copy_Url:
-		history_copy_text(app, history_selected(app), proc(e: ^History_Entry) -> string { return e.url }, "\n", i18n.tr("The URL is on the clipboard"), i18n.tr("The URLs are on the clipboard"))
+		history_copy_text(app, history_selected(app), proc(e: ^History_Entry) -> ^History_Text_Owner { return e.url_owner }, "\n", i18n.later("The URL is on the clipboard"), i18n.later("The URLs are on the clipboard"))
 	case .Copy_Text:
-		history_copy_text(app, history_selected(app), proc(e: ^History_Entry) -> string { return e.text }, "\n\n", i18n.tr("The text is on the clipboard"), i18n.tr("The texts are on the clipboard"))
+		history_copy_text(app, history_selected(app), proc(e: ^History_Entry) -> ^History_Text_Owner { return e.text_owner }, "\n\n", i18n.later("The text is on the clipboard"), i18n.later("The texts are on the clipboard"))
 	case .Open_Url:
 		opened := 0
 
@@ -1943,18 +1992,19 @@ history_batch_action :: proc(app: ^App, action: History_Action) {
 }
 
 // The texts of the entries selected, joined, on the clipboard.
-@(private = "file")
-history_copy_text :: proc(app: ^App, ids: []u64, field: proc(e: ^History_Entry) -> string, separator, one, several: string) {
+history_copy_text :: proc(app: ^App, ids: []u64, field: proc(e: ^History_Entry) -> ^History_Text_Owner, separator, one, several: string) {
 	hw    := &app.history_window
 	parts := collections.array_make(string, 0, context.temp_allocator)
 
 	for id in ids {
-		if e := history_find(&hw.history, id); e != nil && field(e) != "" { _ = collections.append(&parts, field(e)) }
+		if e := history_find(&hw.history, id); e != nil {
+			if owner := field(e); owner != nil { _ = collections.append(&parts, owner.text) }
+		}
 	}
 
 	if parts.count == 0 do return
 	ui.window_clipboard_set(strings.join(collections.to_slice(&parts), separator, context.temp_allocator) or_else "")
-	ui.announce(&app.announcer, .Good, parts.count == 1 ?one: several)
+	ui.announce(&app.announcer, .Good, i18n.tr(parts.count == 1 ?one: several))
 }
 
 // A preference of the history set from the window (written by the worker, applied by app_prefs_changed).
@@ -1963,7 +2013,6 @@ history_pref :: proc(app: ^App, name, value: string) {
 	if config.set_from_string(&app.prefs, name, value, .User) == .None { app.history_window.prefs_due = true }
 }
 
-@(private = "file")
 history_status :: proc(hw: ^History_Window, text: string) {
 	memory.free(hw.status, context.allocator)
 	hw.status = (strings.clone(text, context.allocator) or_else "")
@@ -1977,13 +2026,24 @@ history_ids_submit :: proc(app: ^App, ids: []u64, delete: bool) -> bool {
 	return worker_send(&app.worker, job)
 }
 
-@(private = "file")
 history_command_refused :: proc(app: ^App) {
 	ui.announce(&app.announcer, .Bad, i18n.tr("Could not queue the history action"), i18n.tr("Try again."))
 }
 
 history_picture_submit :: proc(app: ^App, entry: History_Entry, purpose: History_Picture_Purpose) -> bool {
 	if entry.path == "" do return false
+	#if target.OS == .Darwin {
+		if purpose == .Copy {
+			if entry.path_owner == nil do return false
+			ticket := clipboard_reserve(app, {notice = .History_Picture})
+			if ticket == 0 do return false
+			if worker_send(&app.worker, Job_History(History_Picture_Ask {
+						id = entry.id, .ticket, path = entry.path, .purpose, path_owner = history_text_hold(entry.path_owner),
+					})) do return true
+			clipboard_cancel(app, ticket)
+			return false
+		}
+	}
 	path := strings.clone(entry.path, context.allocator) or { return false }
 	return worker_send(&app.worker, Job_History(History_Picture_Ask {id = entry.id, .path, .purpose}))
 }
@@ -2044,7 +2104,6 @@ history_size_text :: proc(e: History_Entry) -> string {
 }
 
 // The main window, for a toast where the system shows no notification: while it is shown.
-@(private = "file")
 history_window_of :: proc(app: ^App) -> ^host.Host {
 	return app.history_window.visible ? & app.history_window.host: nil
 }

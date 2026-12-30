@@ -1,0 +1,146 @@
+#module cliche
+
+#import "std:memory"
+#import "std:testing"
+#import "trame:config"
+#import "trame:host"
+#import "trame:platform"
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	@(private = "file") BEFORE_INPUT :: 0 // This command precedes the first event.
+	@(private = "file") ACTUAL_ZOOM :: f32(1) // One picture pixel per logical pixel at actual size.
+
+	@(private = "file")
+	menu_test_key :: proc(w: ^platform.Window, key: platform.Key) -> int {
+		events := [platform.Event {kind = .Key_Press, .key, mods = {.Ctrl}},
+			platform.Event {kind = .Key_Release, .key, mods = {.Ctrl}}]
+
+		for event in events { platform.inject_event(w, event) }
+
+		return len(events)
+	}
+
+	@(private = "file")
+	menu_test_picture :: proc(ed: ^Editor) -> bool {
+		ONE_PIXEL :: [2]int {1, 1} // Zoom needs a valid document; it does not depend on the picture content.
+		pixel := memory.make_slice(u8, size_of([4]u8)) or { return false } // One RGBA pixel.
+		return editor_open_shot(ed, {rgba = pixel, size = ONE_PIXEL})
+	}
+
+	@(test)
+	darwin_menu_order_editor_targets_the_live_document :: proc(t: ^testing.T) {
+		first := darwin_photo_test_editor(t)
+		if first == nil || !testing.expect(t, menu_test_picture(first), "open the first editor's fixture") do return
+		second := editor_open(first.app, headless = true)
+		if !testing.expect(t, second != nil && menu_test_picture(second), "open the second editor's fixture") do return
+		edit_view_zoom_to(&first.model, ACTUAL_ZOOM)
+		edit_view_zoom_to(&second.model, ACTUAL_ZOOM)
+		zoom_in := EDITOR_ACTIONS[.Zoom_In].id
+
+		// If Zoom In runs before the prefix, the key resets its result. Refused tokens must not stop delivery.
+		first_end := menu_test_key(first.host.win, .N1)
+		if !testing.expect(t, platform.inject_menu_command(first.host.win, "unknown", first_end) &&
+			platform.inject_menu_command(first.host.win, EDITOR_ACTIONS[.Duplicate].id, first_end) &&
+			platform.inject_menu_command(first.host.win, zoom_in, first_end), "queue commands after Actual Size") do return
+		host.host_frame(&first.host)
+		testing.expect_value(t, first.model.view.zoom, ACTUAL_ZOOM * EDIT_ZOOM_STEP)
+
+		if !testing.expect(t, platform.inject_menu_command(first.host.win, EDITOR_ACTIONS[.Zoom_Fit].id, BEFORE_INPUT)) do return
+		_ = menu_test_key(first.host.win, .N1)
+		host.host_frame(&first.host)
+		testing.expect(t, !first.model.view.fit && first.model.view.zoom == ACTUAL_ZOOM,
+			"Actual Size in the suffix leaves Fit mode")
+
+		close_end := menu_test_key(first.host.win, .W)
+		if !testing.expect(t, platform.inject_menu_command(first.host.win, zoom_in, close_end) &&
+			platform.inject_menu_command(second.host.win, zoom_in, BEFORE_INPUT), "queue choices for both editors") do return
+		host.host_frame(&first.host)
+		testing.expect(t, first.close_due && first.visible, "defer the clean document's close until delivery ends")
+		testing.expect_value(t, first.model.view.zoom, ACTUAL_ZOOM)
+		testing.expect_value(t, second.model.view.zoom, ACTUAL_ZOOM)
+		editor_after_frame(first)
+		testing.expect(t, !first.visible, "hide the first editor after its frame")
+		host.host_frame(&second.host)
+		testing.expect(t, second.visible && second.has_picture, "keep the second editor open")
+		testing.expect_value(t, second.model.view.zoom, ACTUAL_ZOOM * EDIT_ZOOM_STEP)
+	}
+
+	@(private = "file")
+	menu_test_history :: proc(t: ^testing.T) -> ^App {
+		editor := darwin_photo_test_editor(t)
+		if editor == nil do return nil
+		app := editor.app
+		if !testing.expect(t, history_window_open(app, headless = true), "open the shared History and Preferences host") do return nil
+		testing.cleanup(t, proc(data: rawptr) {
+				app := (^App)(data)
+				history_window_free(app)
+				app_host_close(app, &app.history_window.host)
+			}, app)
+		history_window_show(app)
+		return app
+	}
+
+	@(test)
+	darwin_menu_order_history_observes_preferences_and_close :: proc(t: ^testing.T) {
+		app := menu_test_history(t)
+		if app == nil do return
+		hw := &app.history_window
+		w  := hw.host.win
+		if !testing.expect(t, config.set_from_string(&app.prefs, "history.view", HISTORY_VIEW_NAMES[.Grid], .User) == .None) do return
+		hw.prefs_due = true
+		history_after_frame(app)
+
+		settings_end := menu_test_key(w, .Comma)
+		if !testing.expect(t, platform.inject_menu_command(w, HISTORY_ACTIONS[.List].id, settings_end),
+			"queue List after the Preferences shortcut") do return
+		host.host_frame(&hw.host)
+		history_after_frame(app)
+		testing.expect(t, hw.settings_mode.open && app.settings.history_view == .Grid,
+			"refuse List after the window has switched to Preferences")
+
+		if !testing.expect(t, platform.inject_menu_command(w, HISTORY_SHOW_COMMAND, BEFORE_INPUT),
+			"queue Capture desk before the List shortcut") do return
+		_ = menu_test_key(w, .N2)
+		host.host_frame(&hw.host)
+		history_after_frame(app)
+		testing.expect(t, !hw.settings_mode.open && app.settings.history_view == .List,
+			"the suffix reaches History after the menu leaves Preferences")
+
+		close_end := menu_test_key(w, .W)
+		if !testing.expect(t, platform.inject_menu_command(w, HISTORY_ACTIONS[.Grid].id, close_end) &&
+			platform.inject_menu_command(w, HISTORY_ACTIONS[.Settings].id, close_end), "queue choices after Close") do return
+		host.host_frame(&hw.host)
+		testing.expect(t, hw.hide_due && hw.visible, "defer hiding the desk until delivery ends")
+		history_after_frame(app)
+		testing.expect(t, !hw.visible && !hw.settings_mode.open && app.settings.history_view == .List,
+			"the closed desk drops both menu choices")
+	}
+
+	@(test)
+	darwin_menu_order_resident_merges_commands_with_anchor_events :: proc(t: ^testing.T) {
+		app := menu_test_history(t)
+		if app == nil do return
+		ANCHOR_SIZE :: [2]int {1, 1} // The anchor only needs an event queue, with no native surface.
+		app.anchor = platform.open_window_offscreen("Cliche menu anchor fixture", ANCHOR_SIZE)
+		if !testing.expect(t, app.anchor != nil) do return
+		defer { platform.destroy_window(app.anchor); app.anchor = nil }
+		settings     := HISTORY_ACTIONS[.Settings].id
+		notification := [platform.Event {kind = .Notification_Click}]
+
+		if !testing.expect(t, platform.inject_menu_command(app.anchor, EDITOR_OPEN_ID_DARWIN, BEFORE_INPUT) &&
+			platform.inject_menu_command(app.anchor, settings, BEFORE_INPUT), "queue both commands before the notification") do return
+
+		for event in notification { platform.inject_event(app.anchor, event) }
+
+		app_anchor_events(app)
+		testing.expect(t, app.resident.open_due && !app.history_window.settings_mode.open,
+			"Open remains queued and the notification returns to History after Settings")
+
+		for event in notification { platform.inject_event(app.anchor, event) }
+
+		if !testing.expect(t, platform.inject_menu_command(app.anchor, "unknown", len(notification)) &&
+			platform.inject_menu_command(app.anchor, settings, len(notification)), "queue both commands at the end of the anchor poll") do return
+		app_anchor_events(app)
+		testing.expect(t, app.history_window.settings_mode.open, "the anchor delivers both commands after the notification")
+	}
+}

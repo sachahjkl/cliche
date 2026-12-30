@@ -21,19 +21,19 @@ prefs_page :: #import "trame:prefs_page"
 
 @(test)
 resident31_darwin_launch_routes_explicit_commands :: proc(t: ^testing.T) {
-	first, status := darwin_launch_command(nil)
+	first, status := launch_command(nil)
 	testing.expect(t, status == .Done && first.verb == .History, "ordinary launch opens the capture desk")
 
 	for verb in [Verb.History, .Workflows, .Settings, .Region, .Screen, .Edit, .Record, .Record_Gif, .Quit] {
-		command, exit := darwin_launch_command({fmt.temp("--{}", VERB_NAMES[verb])})
+		command, exit := launch_command({fmt.temp("--{}", VERB_NAMES[verb])})
 		testing.expect(t, exit == .Done && command.verb == verb, "keep the CLI action in the shared command registry")
 	}
 
 	PATH :: "/fixtures/Photo A.png"
-	image, open_exit := darwin_launch_command({"--open", PATH})
+	image, open_exit := launch_command({"--open", PATH})
 	testing.expect(t, open_exit == .Done && image.verb == .Open_Image && image.path == PATH)
-	_, incomplete := darwin_launch_command({"--open"})
-	_, extra      := darwin_launch_command({"--status", "--region"})
+	_, incomplete := launch_command({"--open"})
+	_, extra      := launch_command({"--status", "--region"})
 	testing.expect(t, incomplete == .Usage && extra == .Usage, "refuse malformed arguments")
 }
 
@@ -45,13 +45,13 @@ resident31_darwin_defaults_and_reserved_keys :: proc(t: ^testing.T) {
 
 	for name in SHORTCUT_PREFS {
 		keys := config.string_of(&prefs, name)
-		testing.expect_value(t, darwin_shortcut_problem(keys), "")
+		testing.expect_value(t, resident_shortcut_problem(keys), "")
 	}
 
 	testing.expect_value(t, config.string_of(&prefs, SHORTCUT_PREFS[.Region]), "Ctrl+Shift+2")
-	testing.expect(t, darwin_shortcut_problem("Print") != "")
-	testing.expect(t, darwin_shortcut_problem("Command+Shift+4") != "")
-	testing.expect(t, darwin_shortcut_problem("Ctrl+Shift+4") == "")
+	testing.expect(t, resident_shortcut_problem("Print") != "")
+	testing.expect(t, resident_shortcut_problem("Command+Shift+4") != "")
+	testing.expect(t, resident_shortcut_problem("Ctrl+Shift+4") == "")
 	testing.expect(t, config.entry(&prefs, config.ref_of(&prefs, prefs_page.AUTOSTART_PREF)).def.hidden)
 }
 
@@ -92,10 +92,10 @@ resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
 	attempt := control.attempt
 	testing.expect(t, save_commit(control), "the file write has started")
 	app_request_quit(app)
-	darwin_quit_follow(app)
+	quit_follow(app)
 	testing.expect(t, app.resident.quit_requested && !app.quit, "keep pumping until the accepted save replies")
 	testing.expect(t, save_end(&app.saves, attempt, {}))
-	darwin_quit_follow(app)
+	quit_follow(app)
 	testing.expect(t, app.quit, "allow the resident to finish after the save reply")
 }
 
@@ -138,7 +138,7 @@ resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
 		defer {
 			if !ended {
 				app.quit = true
-				darwin_resident_end(app, &program)
+				resident_end(app, &program)
 			}
 			app_free(app)
 		}
@@ -146,7 +146,7 @@ resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
 			// A diagnostic launch can quit before the first real editor appears.
 			session := &app.resident.devtools
 			if !testkit.run_worker(t, proc(data: rawptr) {
-					session   := (^Darwin_Editor_Devtools)(data)
+					session   := (^Editor_Devtools)(data)
 					server, _ := devtools.start_prepare(APP_NAME)
 					session.first.server.store(server, .Release)
 				}, session) do return
@@ -195,8 +195,8 @@ resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
 		}
 		if !testing.expect(t, recorder_start(&app.recorder, { format = .Gif }, nil, &probe, work)) do return
 		app.record = Record_Starting {.Gif}
-		darwin_quit_request(app)
-		darwin_quit_follow(app)
+		quit_request(app)
+		quit_follow(app)
 		_, stopping := app.record.(Record_Stopping)
 		testing.expect(t, stopping && app.quit, "confirmed quit hands the recorder to final shutdown")
 		sync.sema_post(&probe.release_recording)
@@ -209,7 +209,7 @@ resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
 			notice_context       := context
 			notice_context.logger = log.logger_make(report, &probe)
 			context = notice_context
-			darwin_resident_end(app, &program)
+			resident_end(app, &program)
 			ended = true
 		}
 		testing.expect(t, probe.stopped && probe.partial_notice, "publish the interruption notice after joining the recorder")
@@ -239,7 +239,7 @@ resident31_darwin_capture_submission_waits_for_the_desk :: proc(t: ^testing.T) {
 	job, pending := app.resident.desk_grab.?
 	testing.expect(t, pending && job.source == .Screen)
 	app.resident.capture_from_history = false
-	darwin_desk_grab_submit(app)
+	desk_grab_submit(app)
 	testing.expect(t, app.resident.desk_grab == nil && !flow_busy(app.flow), "a rejected submission leaves no stale capture")
 }
 
@@ -351,7 +351,7 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 		defer platform.destroy_window(app.anchor)
 		PATH :: "/fixtures/Carre\u0301 bleu.png"
 		if !testing.expect(t, platform.inject_open_batch(app.anchor, { PATH })) do return
-		darwin_resident_input(app)
+		resident_input(app)
 		if !testing.expect_value(t, collections.queue_len(&app.resident.documents), 1) do return
 		batch := collections.queue_front_ptr(&app.resident.documents)
 		testing.expect_value(t, batch.batch.paths[0], PATH)
@@ -380,22 +380,22 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 		WARM :: "/fixtures/Carre\u0301 bleu.png"
 		HISTORY :: "/fixtures/History.png"
 		if !testing.expect(t, platform.inject_open_batch(app.anchor, { COLD })) do return
-		darwin_resident_input(app)
-		darwin_quit_request(app)
+		resident_input(app)
+		quit_request(app)
 		app.resident.quit_editor = EDITOR_ID
 		ed.close_due = true
 		if !testing.expect(t, platform.inject_open_batch(app.anchor, { WARM })) do return
-		darwin_editor_documents(&ed.host, platform.take_open_batch(app.anchor))
+		editor_documents(&ed.host, platform.take_open_batch(app.anchor))
 		if !testing.expect(t, platform.inject_open_batch(app.anchor, { HISTORY })) do return
-		darwin_history_documents(&app.history_window.host, platform.take_open_batch(app.anchor))
+		history_documents(&app.history_window.host, platform.take_open_batch(app.anchor))
 
-		darwin_documents_take(app)
-		darwin_quit_follow(app)
+		documents_take(app)
+		quit_follow(app)
 		testing.expect(t, app.resident.quit_requested, "wait for the editor's decision")
 		testing.expect_value(t, app.resident.document_index, 0)
 		_ = platform.poll_events(app.anchor, false)
 		ed.close_due = false
-		darwin_quit_follow(app)
+		quit_follow(app)
 		testing.expect(t, !app.resident.quit_requested && !app.quit && platform.events_waiting(app.anchor),
 			"cancelled Quit wakes delivery")
 
@@ -416,9 +416,9 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 	resident_darwin_devtools_shutdown_without_an_editor :: proc(t: ^testing.T) {
 		STOP_BOUND :: 5 * time.Second // An unsubmitted server has no transport to join.
 		testing.set_fail_timeout(t, STOP_BOUND)
-		session: Darwin_Editor_Devtools
+		session: Editor_Devtools
 		if !testkit.run_worker(t, proc(data: rawptr) {
-				session   := (^Darwin_Editor_Devtools)(data)
+				session   := (^Editor_Devtools)(data)
 				server, _ := devtools.start_prepare(APP_NAME)
 				session.first.server.store(server, .Release)
 			}, &session) do return
@@ -428,7 +428,7 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 		editor_devtools_stop_begin_darwin(&session)
 		testing.expect(t, devtools.start_status(server) == .Stopped, "detach even when no editor opened")
 		if !testkit.run_worker(t, proc(data: rawptr) {
-				editor_devtools_stop_finish_darwin((^Darwin_Editor_Devtools)(data))
+				editor_devtools_stop_finish_darwin((^Editor_Devtools)(data))
 			}, &session) do return
 		testing.expect(t, session.first.server.load(.Acquire) == nil, "consume the unsubmitted server")
 	}
@@ -447,7 +447,7 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 		session := &app.resident.devtools
 		app.editor_devtools_darwin = session
 		if !testkit.run_worker(t, proc(data: rawptr) {
-				session   := (^Darwin_Editor_Devtools)(data)
+				session   := (^Editor_Devtools)(data)
 				server, _ := devtools.start_prepare(APP_NAME)
 				session.first.server.store(server, .Release)
 			}, session) do return
@@ -465,7 +465,7 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 		editor_devtools_stop_begin_darwin(session)
 		testing.expect(t, ed.host.before_input == nil && devtools.start_status(server) == .Stopped)
 		if !testkit.run_worker(t, proc(data: rawptr) {
-				editor_devtools_stop_finish_darwin((^Darwin_Editor_Devtools)(data))
+				editor_devtools_stop_finish_darwin((^Editor_Devtools)(data))
 			}, session) do return
 		testing.expect(t, session.first.server.load(.Acquire) == nil, "consume the refused server")
 	}
@@ -503,7 +503,7 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 		}
 
 		if !testkit.run_worker(t, proc(data: rawptr) {
-				editor_devtools_stop_finish_darwin((^Darwin_Editor_Devtools)(data))
+				editor_devtools_stop_finish_darwin((^Editor_Devtools)(data))
 			}, session) do return
 		testing.expect(t, session.first.server.load(.Acquire) == nil && session.second.server.load(.Acquire) == nil,
 			"consume both detached servers")

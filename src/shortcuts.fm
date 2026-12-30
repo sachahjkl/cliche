@@ -219,7 +219,7 @@ shortcut_keys_shown :: proc(st: shortcuts.Status, asked: string) -> string {
 shortcut_problem :: proc(keys: string, status: shortcuts.Status) -> string {
 	#if target.OS == .Darwin {
 		if status.state != .Bound {
-			if problem := darwin_shortcut_problem(keys); problem != "" do return problem
+			if problem := resident_shortcut_problem(keys); problem != "" do return problem
 		}
 	}
 	return shortcuts.problem_text(keys, status)

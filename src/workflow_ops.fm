@@ -1,5 +1,7 @@
 #module cliche
 
+#import "base:target"
+
 // The worker's part of a run: a node's work on the picture, the disk or the network (Job_Node), done on the worker's
 // thread. The input picture is read only (other branches read it too): an operation makes a new picture, and one that
 // works in place works on a copy. Every call into trame:image is here.
@@ -25,6 +27,7 @@ THUMBNAIL_SIDE :: 192
 // Node `node` of run `run`, for the worker. All owned: `n` a copy of the node, `input` a reference of its own on the value
 // that comes in (given back in the result: Copy image hands its picture to the clipboard on the interface's thread).
 Job_Node :: struct {
+	ticket:    u64,
 	run:       u64,
 	node:      int,
 	n:         flowgraph.Node,
@@ -40,13 +43,15 @@ Node_Defaults :: struct {
 }
 
 Result_Node :: struct {
+	ticket:    u64,
 	run:       u64,
 	node:      int,
 	input:     flowgraph.Value, // the job's reference: the interface lets it go
 	result:    flowgraph.Result, // its message owned
 	thumbnail: []u8, // RGBA (owned; nil: none)
-	clipboard_png:  []u8, // Copy image: the picture as a PNG file, for the clipboard (owned): encoded here, not on the interface's thread
-	thumbnail_size: [2]int,
+	clipboard_png:   []u8, // Copy image: the picture as a PNG file, for the clipboard (owned): encoded here, not on the interface's thread
+	clipboard_write: ^platform.Clipboard_Write,
+	thumbnail_size:  [2]int,
 }
 
 // A node's thumbnail alone, for one the worker does not run (Capture): its input picture made small.
@@ -82,14 +87,15 @@ result_node_free :: proc(r: ^Result_Node) {
 	memory.free(r.result.message, context.allocator)
 	memory.free(r.thumbnail, context.allocator)
 	memory.free(r.clipboard_png, context.allocator)
+	platform.clipboard_write_destroy(r.clipboard_write)
 	r^ = {}
 }
 
 // Runs the job (on the worker). Its strings and its copy of the node go; the input's reference goes back in the result.
 node_work :: proc(j: ^Job_Node, fonts: ^host.Worker_Fonts) -> (out: Result_Node) {
-	out.run, out.node = j.run, j.node
-	out.input         = j.input
-	j.input = {}
+	out.run, out.node, out.ticket = j.run, j.node, j.ticket
+	out.input = j.input
+	j.input   = {}
 	defer job_node_free(j)
 	n := &j.n
 	shot: Shot
@@ -98,9 +104,17 @@ node_work :: proc(j: ^Job_Node, fonts: ^host.Worker_Fonts) -> (out: Result_Node)
 
 	#partial switch Node_Kind(n.kind) {
 	case .Copy_Image:
-		// (only the file: the picture's references are the interface's, which sets the clipboard and passes it on)
-		out.clipboard_png = png.encode(shot.rgba, shot.size.x, shot.size.y, .Fast)
-		if len(out.clipboard_png) == 0 { return node_failed(out, i18n.tr("the picture cannot go to the clipboard")) }
+		#if target.OS == .Darwin {
+			out.clipboard_write = platform.clipboard_write_prepare({image = platform.Clipboard_Image {rgba = shot.rgba, size = shot.size}})
+			if out.clipboard_write == nil do return node_failed(out, i18n.tr("the picture cannot go to the clipboard"))
+		} else {
+			out.clipboard_png = png.encode(shot.rgba, shot.size.x, shot.size.y, .Fast)
+			if len(out.clipboard_png) == 0 { return node_failed(out, i18n.tr("the picture cannot go to the clipboard")) }
+		}
+	case .Copy_Text:
+		if run_data(out.input) == nil do return node_failed(out, i18n.tr("the text cannot go to the clipboard"))
+		out.clipboard_write = platform.clipboard_write_prepare({text = in_text}, text_present = true)
+		if out.clipboard_write == nil do return node_failed(out, i18n.tr("the text cannot go to the clipboard"))
 	case .Save_File:
 		path, size, bytes, err := node_save(n, shot, j.defaults)
 		if err != "" do return node_failed(out, err)
@@ -464,6 +478,11 @@ result_run_input_free :: proc(r: ^Result_Run_Input) {
 // The picture decoded, each file looked at (its size and bytes, for the history), the text as it is. On the worker.
 run_input_work :: proc(j: ^Job_Run_Input) -> (out: Result_Run_Input) {
 	defer job_run_input_free(j)
+	return run_input_values(j)
+}
+
+@(private)
+run_input_values :: proc(j: ^Job_Run_Input, dispose: proc(rawptr) = run_data_free) -> (out: Result_Run_Input) {
 	out     = {workflow = j.workflow, origin = j.origin}
 	values := collections.array_make(flowgraph.Value, max(len(j.paths), 1), context.temp_allocator)
 	switch {
@@ -474,17 +493,17 @@ run_input_work :: proc(j: ^Job_Run_Input) -> (out: Result_Run_Input) {
 			break
 		}
 		memory.free(img.png, context.allocator)
-		_ = collections.append(&values, run_value(PORT_IMAGE, {shot = {rgba = img.rgba, size = img.size, source = .Region, scale = 1}, origin = .Capture}))
+		_ = collections.append(&values, run_value(PORT_IMAGE, {shot = {rgba = img.rgba, size = img.size, source = .Region, scale = 1}, origin = .Capture}, dispose))
 	case len(j.paths) > 0:
 		for p in j.paths {
 			kind, size := fsx.stat_follow(p)
 			if kind == .Absent || kind == .Directory do continue // (a folder is no file to upload)
-			_ = collections.append(&values, run_value(PORT_FILE, {text = (strings.clone(p, context.allocator) or_else ""), bytes = size, origin = .Capture}))
+			_ = collections.append(&values, run_value(PORT_FILE, {text = (strings.clone(p, context.allocator) or_else ""), bytes = size, origin = .Capture}, dispose))
 		}
 
 		if values.count == 0 { out.problem = (strings.clone(i18n.tr("no file can be read"), context.allocator) or_else "") }
 	case j.text != "":
-		_ = collections.append(&values, run_value(PORT_TEXT, {text = (strings.clone(j.text, context.allocator) or_else ""), origin = .Capture}))
+		_ = collections.append(&values, run_value(PORT_TEXT, {text = (strings.clone(j.text, context.allocator) or_else ""), origin = .Capture}, dispose))
 	case:
 		out.problem = (strings.clone(i18n.tr("the clipboard holds nothing to use"), context.allocator) or_else "")
 	}

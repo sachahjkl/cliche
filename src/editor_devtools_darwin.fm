@@ -11,7 +11,7 @@ tasks :: #import "trame:tasks"
 #import "trame:ui"
 
 // Toolbox supplies the first port. The Finder check requests a separate port for the next editor.
-Darwin_Editor_Devtools :: struct {
+Editor_Devtools :: struct {
 	pool:   tasks.Pool,
 	active: bool,
 	first, second:  Darwin_Editor_Endpoint,
@@ -29,7 +29,7 @@ Darwin_Editor_Endpoint :: struct {
 // Only the Finder check needs a worker for one explicit-port submission.
 @(private = "file") FINDER_LISTENER_SUBMISSIONS :: 1
 
-editor_devtools_prepare_darwin :: proc(app: ^App, session: ^Darwin_Editor_Devtools) {
+editor_devtools_prepare_darwin :: proc(app: ^App, session: ^Editor_Devtools) {
 	if !devtools.TRAME_DEVTOOLS || os.get_env("TRAME_DEVTOOLS", context.temp_allocator) == "" do return
 	base.restrict_if_elevated()
 	if base.restricted() do return
@@ -41,14 +41,14 @@ editor_devtools_prepare_darwin :: proc(app: ^App, session: ^Darwin_Editor_Devtoo
 	app.editor_devtools_darwin = session
 }
 
-editor_devtools_stop_startup_darwin :: proc(session: ^Darwin_Editor_Devtools) {
+editor_devtools_stop_startup_darwin :: proc(session: ^Editor_Devtools) {
 	if !session.active do return
 	_ = tasks.stop(&session.pool)
 	session.active = false
 }
 
 // The explicit-port worker can no longer publish. Trame owns cancellation of the first startup.
-editor_devtools_stop_begin_darwin :: proc(session: ^Darwin_Editor_Devtools) {
+editor_devtools_stop_begin_darwin :: proc(session: ^Editor_Devtools) {
 	for endpoint in [&session.first, &session.second] {
 		state: ^ui.State
 		if ed := endpoint.editor; ed != nil {
@@ -59,7 +59,7 @@ editor_devtools_stop_begin_darwin :: proc(session: ^Darwin_Editor_Devtools) {
 	}
 }
 
-editor_devtools_stop_finish_darwin :: proc(session: ^Darwin_Editor_Devtools) {
+editor_devtools_stop_finish_darwin :: proc(session: ^Editor_Devtools) {
 	// If there was no second submission, its pool is still idle.
 	editor_devtools_stop_startup_darwin(session)
 	devtools.stop_finish(session.second.server.exchange(nil, .Acq_Rel))
@@ -67,7 +67,7 @@ editor_devtools_stop_finish_darwin :: proc(session: ^Darwin_Editor_Devtools) {
 }
 
 editor_devtools_attach_darwin :: proc(ed: ^Editor) {
-	session := (^Darwin_Editor_Devtools)(ed.app.editor_devtools_darwin)
+	session := (^Editor_Devtools)(ed.app.editor_devtools_darwin)
 	if session == nil || ed.app.image_only || editor_devtools_keeps_darwin(ed) do return
 	if session.first.editor == nil {
 		session.first.editor = ed
@@ -82,12 +82,12 @@ editor_devtools_attach_darwin :: proc(ed: ^Editor) {
 
 // Keep the window alive until its listener has stopped, even if the user closes it.
 editor_devtools_keeps_darwin :: proc(ed: ^Editor) -> bool {
-	session := (^Darwin_Editor_Devtools)(ed.app.editor_devtools_darwin)
+	session := (^Editor_Devtools)(ed.app.editor_devtools_darwin)
 	return session != nil && (session.first.editor == ed || session.second.editor == ed)
 }
 
 @(private = "file")
-editor_devtools_listen_finder_darwin :: proc(session: ^Darwin_Editor_Devtools) {
+editor_devtools_listen_finder_darwin :: proc(session: ^Editor_Devtools) {
 	_ = tasks.submit(&session.pool, proc(data: rawptr) {
 			endpoint := (^Darwin_Editor_Endpoint)(data)
 			win      := endpoint.editor.host.win
@@ -100,7 +100,7 @@ editor_devtools_listen_finder_darwin :: proc(session: ^Darwin_Editor_Devtools) {
 @(private = "file")
 editor_devtools_service_darwin :: proc(h: ^host.Host) {
 	ed       := (^Editor)(h.user)
-	session  := (^Darwin_Editor_Devtools)(ed.app.editor_devtools_darwin)
+	session  := (^Editor_Devtools)(ed.app.editor_devtools_darwin)
 	endpoint := &session.first if ed == session.first.editor else &session.second
 	if session.second.editor != nil && session.second.port == 0 && session.requested_port != 0 {
 		session.second.port = session.requested_port
@@ -128,7 +128,7 @@ editor_debug_darwin :: proc(ed: ^Editor) {
 		debug.watch("annotations", ed.model.doc.shapes.count)
 		debug.watch("edited", edit_changed(&ed.model))
 	}
-	session := (^Darwin_Editor_Devtools)(ed.app.editor_devtools_darwin)
+	session := (^Editor_Devtools)(ed.app.editor_devtools_darwin)
 	if ed != session.first.editor do return
 	_ = debug.number("second port", &session.requested_port)
 	// The first endpoint vouches for the second endpoint's frame ID.

@@ -113,7 +113,7 @@ inbox_due :: proc(app: ^App) -> bool {
 		resident := &app.resident
 		resident.finish_ready = app_scroll_can_finish(&app.scroll)
 		if !resident.finish_ready { resident.finish_pending = false }
-		if resident.finish_pending || darwin_capture_command_ready(app) do return true
+		if resident.finish_pending || capture_command_ready(app) do return true
 	}
 	return inbox.queue.items.count > 0 || inbox.admission.load(.Acquire) == .Quit_Pending
 }
@@ -130,7 +130,7 @@ inbox_take :: proc(app: ^App) -> (item: Inbox_Item, ok: bool) {
 			resident.finish_pending, resident.finish_ready = false, false
 			if app_scroll_can_finish(&app.scroll) do return { verb = .Finish_Scrolling }, true
 		}
-		if darwin_capture_command_ready(app) { return collections.ring_pop(&resident.capture_commands.items) }
+		if capture_command_ready(app) { return collections.ring_pop(&resident.capture_commands.items) }
 	}
 	item, ok = collections.ring_pop(&inbox.queue.items)
 	if !ok {
@@ -139,7 +139,7 @@ inbox_take :: proc(app: ^App) -> (item: Inbox_Item, ok: bool) {
 		return
 	}
 	#if target.OS == .Darwin {
-		if darwin_capture_command_hold(app, item) do return {}, false
+		if capture_command_hold(app, item) do return {}, false
 	}
 	return
 }

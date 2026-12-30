@@ -37,10 +37,10 @@ Run_Data :: struct {
 }
 
 // A value of `kind` holding `d` (taken): one reference, the caller's.
-run_value :: proc(kind: flowgraph.Port_Kind, d: Run_Data) -> flowgraph.Value {
+run_value :: proc(kind: flowgraph.Port_Kind, d: Run_Data, dispose: proc(rawptr) = run_data_free) -> flowgraph.Value {
 	data := (memory.new(Run_Data, context.allocator) or_else nil)
 	data^ = d
-	return flowgraph.value_make(kind, data, run_data_free)
+	return flowgraph.value_make(kind, data, dispose)
 }
 
 // What `v` holds (nil: nothing, as a picture let go).
@@ -49,7 +49,7 @@ run_data :: proc(v: flowgraph.Value) -> ^Run_Data {
 }
 
 // (the last release frees it, on whichever thread: the worker's too)
-@(private = "file")
+@(private)
 run_data_free :: proc(data: rawptr) {
 	d := (^Run_Data)(data)
 	shot_free(&d.shot)

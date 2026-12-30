@@ -24,7 +24,7 @@ grab_missing_source :: proc() -> Flow_Error {
 }
 
 // ScreenCaptureKit rejects overlapping displays. With disjoint displays the sum proves full coverage.
-darwin_grab_displays :: proc(outputs: []capture.Output, region: Maybe(Rect), allocator: Allocator) -> ([]u64, capture.Error) {
+grab_displays :: proc(outputs: []capture.Output, region: Maybe(Rect), allocator: Allocator) -> ([]u64, capture.Error) {
 	if len(outputs) == 0 do return nil, .Gone
 	ids   := memory.make_slice(u64, len(outputs), allocator) or { return nil, .Failed }
 	count := 0
@@ -49,7 +49,7 @@ darwin_grab_displays :: proc(outputs: []capture.Output, region: Maybe(Rect), all
 grab_display_frame :: proc(s: ^capture.Session, outputs: []capture.Output = nil, region: Maybe(Rect) = nil) -> (capture.Frame, capture.Error) {
 	current := outputs
 	if current == nil { current = capture.outputs(s) }
-	ids, error := darwin_grab_displays(current, region, context.temp_allocator)
+	ids, error := grab_displays(current, region, context.temp_allocator)
 	if error != .None {
 		if status := capture.access_status(); status != .None do return {}, status
 		return {}, error

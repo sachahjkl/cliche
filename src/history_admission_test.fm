@@ -19,7 +19,9 @@ History_Test_Allocator :: struct {
 	fail_size:   int,
 	fail_all:    bool,
 	fail_resize: bool,
-	failures:    int,
+	remaining_allocations: int,
+	limit\   _allocations: bool,
+	failures: int,
 }
 
 @(private = "file")
@@ -28,10 +30,12 @@ history_test_allocate :: proc(data: rawptr, mode: memory.Allocator_Mode, size, a
 	state     := (^History_Test_Allocator)(data)
 	resizes   := mode == .Resize || mode == .Resize_Non_Zeroed
 	allocates := mode == .Allocate || mode == .Allocate_Non_Zeroed || resizes
-	if allocates && (state.fail_all || size == state.fail_size || resizes && state.fail_resize) {
+	if allocates && (state.fail_all || size == state.fail_size || resizes && state.fail_resize ||
+		state.limit_allocations && state.remaining_allocations == 0) {
 		state.failures += 1
 		return nil, .Out_Of_Memory
 	}
+	if allocates && state.limit_allocations { state.remaining_allocations -= 1 }
 	backing := transmute(memory.Allocator_Proc) state.backing.procedure
 	return backing(state.backing.data, mode, size, alignment, old, old_size, location)
 }
@@ -136,19 +140,20 @@ history_selection_allocation_failure_does_not_substitute_the_cursor :: proc(t: ^
 history_load_allocation_failure_replies_and_frees_a_partial_snapshot :: proc(t: ^testing.T) {
 	disk := History_Disk {loaded = true}
 	defer history_disk_free(&disk)
-	CAP :: 2 // A later clone can fail after the first entry is owned by the snapshot.
-	FIRST\ _TEXT :: "first"
-	LAST\  _TEXT :: "the next entry fails here"
-	if !testing.expect(t, history_add(&disk.history, { id = 1, kind = .Text, text = FIRST_TEXT }, CAP)) do return
-	if !testing.expect(t, history_add(&disk.history, { id = 2, kind = .Text, text = LAST_TEXT }, CAP)) do return
+	CAP :: 2
+	FIRST\ _ID :: u64(1)
+	LAST\  _ID :: u64(2)
+	if !testing.expect(t, history_add(&disk.history, { id = FIRST_ID, kind = .Text, text = "first" }, CAP)) do return
+	if !testing.expect(t, history_add(&disk.history, { id = LAST_ID, kind = .Text, text = "last" }, CAP)) do return
 	tracker := memory.tracking_allocator_make(context.allocator, context.allocator)
 	defer memory.tracking_allocator_destroy(&tracker)
-	probe := History_Test_Allocator {backing = memory.tracking_allocator(&tracker)}
-	// Refuse snapshot storage first, then refuse just the second entry's string.
-	failures := [true, false]
+	probe := History_Test_Allocator {backing = memory.tracking_allocator(&tracker), limit_allocations = true}
+	// The snapshot owns its entry array and index, but shares immutable fields.
+	REFUSE_ENTRY_ARRAY :: 0
+	REFUSE_INDEX :: 1
 
-	for fail_all in failures {
-		probe.fail_all, probe.fail_size, probe.failures = fail_all, len(LAST_TEXT), 0
+	for budget in [REFUSE_ENTRY_ARRAY, REFUSE_INDEX] {
+		probe.remaining_allocations, probe.failures = budget, 0
 		{
 			ctx := context
 			ctx.allocator = {procedure = transmute(rawptr) history_test_allocate, data = &probe}

@@ -1,5 +1,7 @@
 #module cliche
 
+#import "base:target"
+
 // The app's part of the workflows: a capture's picture starts a run of the workflow its trigger runs; the run's tasks
 // go where each must be done (workflow run module says which are ready): the worker for pixels, files and the network
 // (Job_Node), this thread for the clipboard and the history, an editor of its own for each Annotate.
@@ -292,10 +294,23 @@ workflow_pump :: proc(app: ^App, run: ^Run) {
 			case .Worker:
 				n        := &run.flow.graph.nodes.data[task.node]
 				input, _ := flowgraph.task_input(task, 0)
+				ticket: u64
+				#if target.OS == .Darwin {
+					if n.kind == int(Node_Kind.Copy_Image) || n.kind == int(Node_Kind.Copy_Text) {
+						receipt := Clipboard_Receipt {notice = .Workflow, run = run.flow.id, node = task.node, input = flowgraph.value_hold(input)}
+						ticket   = clipboard_reserve(app, receipt)
+						if ticket == 0 {
+							clipboard_receipt_free(&receipt)
+							flowgraph.run_finish(&run.flow, task.node, {outcome = .Failed, message = i18n.tr(WORKER_BUSY_TEXT)})
+							continue
+						}
+					}
+				}
 				if !worker_send(&app.worker, Job_Node {
-						run = run.flow.id, node = task.node, n = flowgraph.node_clone(n^), input = flowgraph.value_hold(input),
+						.ticket, run = run.flow.id, node = task.node, n = flowgraph.node_clone(n^), input = flowgraph.value_hold(input),
 						source = run.source, defaults = workflow_defaults(app, n), thumbnail = workflow_view_wants(app, run),
 					}) {
+					#if target.OS == .Darwin { clipboard_cancel(app, ticket) }
 					flowgraph.run_finish(&run.flow, task.node, {outcome = .Failed, message = i18n.tr(WORKER_BUSY_TEXT)})
 				} else if notice := workflow_task_notice(Node_Kind(n.kind), run.preview); notice != "" {
 					app_announce(app, .Info, i18n.tr(notice))
@@ -348,6 +363,7 @@ workflow_defaults :: proc(app: ^App, n: ^flowgraph.Node) -> Node_Defaults {
 workflow_interface_task :: proc(app: ^App, run: ^Run, task: flowgraph.Task) -> (r: flowgraph.Result) {
 	#partial switch Node_Kind(task.kind) {
 	case .Copy_Text:
+		#if target.OS == .Darwin { return { outcome = .Failed, message = i18n.tr("the text cannot go to the clipboard") } }
 		v, _ := flowgraph.task_input(task, 0)
 		d    := run_data(v)
 		if d == nil || !platform.clipboard_set(app.anchor, { text = d.text }) { return { outcome = .Failed, message = i18n.tr("the text cannot go to the clipboard") } }
@@ -415,12 +431,25 @@ workflow_node_result :: proc(app: ^App, r: Result_Node) {
 	r   := r
 	run := workflow_run_find(app, r.run)
 	if run == nil {
+		#if target.OS == .Darwin {
+			clipboard_cancel(app, r.ticket)
+			clipboard_write_discard(r.clipboard_write)
+			r.clipboard_write = nil
+		}
 		result_node_free(&r)
 		return
 	}
 	workflow_view_thumbnail(app, run, r.node, r.thumbnail, r.thumbnail_size)
 	memory.free(r.thumbnail, context.allocator)
 	r.thumbnail = nil
+	#if target.OS == .Darwin {
+		if r.ticket != 0 {
+			clipboard_prepared(app, r.ticket, r.clipboard_write)
+			r.clipboard_write = nil
+			result_node_free(&r)
+			return
+		}
+	}
 	if r.clipboard_png != nil {
 		// Copy image: its PNG made on the worker; the clipboard is the anchor's (it outlives every window)
 		d := run_data(r.input)
@@ -437,6 +466,21 @@ workflow_node_result :: proc(app: ^App, r: Result_Node) {
 	memory.free(r.result.message, context.allocator)
 	flowgraph.value_release(&r.input)
 	workflow_pump(app, run)
+}
+
+workflow_clipboard_written :: proc(app: ^App, run_id: u64, node: int, input: flowgraph.Value, ok: bool) {
+	run := workflow_run_find(app, run_id)
+	if run == nil do return
+	kind := Node_Kind(run.flow.graph.nodes.data[node].kind)
+	result: flowgraph.Result
+	if ok {
+		result.outputs[0] = flowgraph.value_hold(input)
+		if kind == .Copy_Text { result.outputs[0].kind = PORT_TEXT }
+	} else {
+		result.outcome = .Failed
+		result.message = kind == .Copy_Text ?i18n.tr("the text cannot go to the clipboard"): i18n.tr("the picture cannot go to the clipboard")
+	}
+	if flowgraph.run_finish(&run.flow, node, result) { workflow_pump(app, run) }
 }
 
 // The run is over: told in one notification (not for a preview), then let go.
@@ -619,9 +663,11 @@ workflow_anchor_event :: proc(app: ^App, e: platform.Event) -> bool {
 	d := &app.desk
 	#partial switch e.kind {
 	case .Clipboard_Data:
-		if d.clip_id == 0 || e.clipboard.id != d.clip_id do return false
-		workflow_clipboard_answer(app, e.clipboard)
-		return true
+		#if target.OS != .Darwin {
+			if e.clipboard.write || d.clip_id == 0 || e.clipboard.id != d.clip_id do return false
+			workflow_clipboard_answer(app, e.clipboard)
+			return true
+		}
 	case .Notification_Click, .Notification_Action, .Notification_Closed:
 		asked, answer := questions_event(&d.questions, e.kind, e.notification)
 		if answer != .None {
@@ -659,9 +705,14 @@ workflow_from_clipboard :: proc(app: ^App) {
 	if d.clip_id != 0 do return // (one read at a time: a second press while the first is read means the same)
 	wf := workflows_for(&app.workflows, .Clipboard)
 	if wf == nil { workflow_no_workflow(app); return }
-	d.clip_workflow = wf.id
-	d.clip_formats, d.clip_tried = platform.clipboard_formats(), {}
-	workflow_clipboard_ask(app)
+	#if target.OS == .Darwin {
+		workflow_clipboard_reserve(app, wf.id)
+	} else {
+		d.clip_workflow = wf.id
+		d.clip_formats  = platform.clipboard_formats()
+		d.clip_tried    = {}
+		workflow_clipboard_ask(app)
+	}
 }
 
 // The next format the clipboard may hold asked for; none left: said.

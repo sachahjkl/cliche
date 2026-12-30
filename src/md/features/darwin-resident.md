@@ -34,9 +34,13 @@ windows. Secondary launches use the instance server without reading preferences 
 resident worker. Startup does not create a capture session or request permission.
 Only a capture command starts capture. Capture results return through the shared flow and workflow engine.
 
-The desk's AppKit menu uses the active key map and the same actions as the palette. A menu selection is checked again
-after input, since the current page or dialog can change during the event pump.
-Menu checks use History's view registry. They can run before the first frame or while another window is current.
+The desk's AppKit menu uses the active key map and the same actions as the palette. History, Preferences and Workflows
+share a single Host. Trame delivers its menu commands between complete builds. Check the current page, selection and
+view registry after the input prefix. Apply requests that depend on that state before later input can change it.
+An accepted hide retires the remaining commands. Actual window teardown stays outside delivery.
+
+The resident anchor has no Host. It dispatches only app-wide menu commands at their input positions in its own poll.
+It still admits Finder batches, Dock reopen and Quit even when no document window is open.
 
 File panels attach to their owner window. The resident applies their results outside AppKit callbacks. Hiding the
 desk cancels an outstanding panel. Finder requests survive the same close.

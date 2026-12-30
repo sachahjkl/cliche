@@ -114,7 +114,7 @@ history_menu_publish_darwin :: proc(app: ^App) {
 	}
 }
 
-darwin_resident_menu_publish :: proc(app: ^App) {
+resident_menu_publish :: proc(app: ^App) {
 	// The resident's model has only app-wide actions. A key window supplies its own model.
 	items := [HISTORY_IDLE_MENU_ITEMS]platform.Menu_Command {
 		history_menu_item_darwin(app, .File, EDITOR_OPEN_DARWIN, true),
@@ -125,30 +125,41 @@ darwin_resident_menu_publish :: proc(app: ^App) {
 	_ = platform.set_menu_commands(app.anchor, items)
 }
 
-darwin_resident_menu_input :: proc(app: ^App) {
-	for {
-		command := platform.take_menu_command(app.anchor, context.temp_allocator)
-		if command == "" do break
-		if app.resident.quit_requested || app.quit do continue
-		switch command {
-		case EDITOR_OPEN_ID_DARWIN: history_window_show(app); app.resident.open_due = true
-		case HISTORY_ACTIONS[.Settings].id: settings_show(app)
-		case HISTORY_ACTIONS[.Workflows].id: workflows_show(app)
-		case HISTORY_SHOW_COMMAND: history_window_show(app)
-		}
+resident_menu_command :: proc(app: ^App, command: string) {
+	if app.resident.quit_requested || app.quit do return
+	switch command {
+	case EDITOR_OPEN_ID_DARWIN: history_window_show(app); app.resident.open_due = true
+	case HISTORY_ACTIONS[.Settings].id: settings_show(app)
+	case HISTORY_ACTIONS[.Workflows].id: workflows_show(app)
+	case HISTORY_SHOW_COMMAND: history_window_show(app)
 	}
 }
 
-// Called in the target history build, after Trame has handled close and text input.
-@(active, nonblocking)
-history_menu_input_darwin :: proc(app: ^App) {
-	hw := &app.history_window
+@(private = "file")
+history_menu_apply_requests :: proc(app: ^App) {
+	history_take_prefs(app)
+	history_take_action(app)
+	settings_after_frame(app)
+	if !app.history_window.hide_due { history_panel_take_darwin(app) }
+}
 
-	for {
-		command := platform.take_menu_command(hw.host.win, context.temp_allocator)
-		if command == "" do break
+@(private)
+history_host_menu_command :: proc(h: ^host.Host, command: string) -> bool {
+	app := (^App)(h.user)
+	hw  := &app.history_window
+	if !hw.visible || hw.hide_due || app.quit do return false
+	if app.resident.quit_requested do return true
+
+	// Capture must wait for History to hide. Selection and page requests must use this build's state.
+	app.resident.capture_from_history = true
+	defer app.resident.capture_from_history = false
+	history_menu_apply_requests(app)
+	ui.use(&h.state)
+	if !hw.hide_due && !ui.menu_any_open() {
 		history_menu_command_darwin(app, command)
+		history_menu_apply_requests(app)
 	}
+	return hw.visible && !hw.hide_due && !app.quit
 }
 
 history_menu_command_darwin :: proc(app: ^App, command: string) {
@@ -156,6 +167,7 @@ history_menu_command_darwin :: proc(app: ^App, command: string) {
 	if !hw.visible || history_menu_blocked_darwin(app) do return
 	switch command {
 	case EDITOR_OPEN_ID_DARWIN: app.resident.open_due = true; return
+	case HISTORY_SHOW_COMMAND: settings_leave(app); workflow_mode_leave(app); return
 	case HISTORY_RECORD_START_COMMAND:
 		if app_record_can_start(app) { hw.settings_mode.request = Record_Overlay_Decision.Start }
 		return
@@ -220,18 +232,18 @@ history_panel_take_darwin :: proc(app: ^App) {
 		})
 }
 
-Darwin_Folder_Request :: struct { start: string, workflow, node: u64 }
+Folder_Request :: struct { start: string, workflow, node: u64 }
 
 history_folder_request_darwin :: proc(app: ^App, start: string, workflow, node: u64) {
 	if app.resident.folder_request != nil do return
-	app.resident.folder_request = Darwin_Folder_Request {
+	app.resident.folder_request = Folder_Request {
 		start = strings.clone(start, context.allocator) or_else "", .workflow, .node,
 	}
 }
 
-Darwin_History_Panel :: enum { Image, Save_Folder, Uploader, Upload_Files }
+History_Panel :: enum { Image, Save_Folder, Uploader, Upload_Files }
 
-history_panel_open_darwin :: proc(app: ^App, purpose: Darwin_History_Panel, kind: platform.File_Dialog_Kind,
+history_panel_open_darwin :: proc(app: ^App, purpose: History_Panel, kind: platform.File_Dialog_Kind,
 	options: platform.File_Dialog, workflow, node: u64 = 0) {
 	hw := &app.history_window
 	if !hw.visible || hw.hide_due || app.resident.quit_requested || app.quit || platform.is_offscreen(hw.host.win) do return
@@ -270,7 +282,7 @@ history_panel_result_darwin :: proc(data: rawptr, result: platform.Dialog_Result
 history_panel_files_darwin :: proc(app: ^App, paths: []string) {
 	if len(paths) == 0 do return
 	switch app.resident.panel_purpose {
-	case .Image: darwin_open_image(app, paths[0])
+	case .Image: open_image(app, paths[0])
 	case .Save_Folder:
 		if node := app.resident.panel_node; node != 0 {
 			workflow_folder_chosen(app, app.resident.panel_workflow, node, paths[0])
@@ -293,7 +305,7 @@ history_upload_selected_darwin :: proc(app: ^App) {
 	workflow_submit_input(app, Job_Run_Input {workflow = wf.id, origin = .File, .paths})
 }
 
-darwin_upload_files :: proc(app: ^App) {
+upload_files :: proc(app: ^App) {
 	if workflows_for(&app.workflows, .Upload_File) == nil { workflow_no_workflow(app); return }
 	history_window_show(app)
 	history_panel_open_darwin(app, .Upload_Files, .Open, {title = i18n.tr("Files to upload"), multiple = true})

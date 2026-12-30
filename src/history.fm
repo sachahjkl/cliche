@@ -1,5 +1,7 @@
 #module cliche
 
+#import "base:target"
+
 // The history: one entry per outcome (a screenshot, a recording, a QR code or a text read), the newest last. The model
 // is pure (adding with the cap, the search, the filter, the sort; the selection is the toolkit's Item_Selection, history view module): the tests drive it without a window.
 //
@@ -91,12 +93,13 @@ HISTORY_FILTER_TEXT := [History_Filter]string {
 History_Column :: enum u8 { Name, Kind, Size, Date, Url }
 
 History_Entry :: struct {
-	id:        u64,
-	time_ms:   i64, // since 1970, UTC
-	kind:      History_Kind,
-	path:      string, // the file ("" none: copied or uploaded only, or a text); owned
-	url:       string, // the upload's address ("" none); owned
-	text:      string, // a QR code's or a text's (cut at HISTORY_TEXT_MAX); owned
+	id:      u64,
+	time_ms: i64, // since 1970, UTC
+	kind:    History_Kind,
+	path:    string, // the file ("" none: copied or uploaded only, or a text); owned
+	url:     string, // the upload's address ("" none); owned
+	text:    string, // a QR code's or a text's (cut at HISTORY_TEXT_MAX); owned
+	path_owner, url_owner, text_owner: ^History_Text_Owner,
 	size:      [2]int, // in pixels (0: unknown)
 	bytes:     i64, // the file's (0: unknown)
 	length_ms: i64, // a recording's
@@ -118,10 +121,10 @@ history_destroy :: proc(h: ^History) {
 	h^ = {}
 }
 
-history_entry_free :: proc(e: ^History_Entry, allocator: Allocator = context.allocator) {
-	memory.free(e.path, allocator)
-	memory.free(e.url, allocator)
-	memory.free(e.text, allocator)
+history_entry_free :: proc(e: ^History_Entry) {
+	history_text_release(e.path_owner)
+	history_text_release(e.url_owner)
+	history_text_release(e.text_owner)
 	e^ = {}
 }
 
@@ -129,10 +132,14 @@ history_entry_free :: proc(e: ^History_Entry, allocator: Allocator = context.all
 history_entry_clone :: proc(e: History_Entry, allocator: Allocator = context.allocator) -> (entry: History_Entry, ok: bool) {
 	out := e
 	out.path, out.url, out.text = "", "", ""
-	defer { if !ok { history_entry_free(&out, allocator) } }
-	out.path = strings.clone(e.path, allocator) or { return }
-	out.url  = strings.clone(e.url, allocator) or { return }
-	out.text = strings.clone(history_text_cut(e.text), allocator) or { return }
+	out.path_owner, out.url_owner, out.text_owner = nil, nil, nil
+	defer { if !ok { history_entry_free(&out) } }
+	out.path, out.path_owner = history_text_store(e.path, e.path_owner, allocator) or { return }
+	out.url, out.url_owner   = history_text_store(e.url, e.url_owner, allocator) or { return }
+	text  := history_text_cut(e.text)
+	owner := e.text_owner
+	if len(text) != len(e.text) { owner = nil }
+	out.text, out.text_owner = history_text_store(text, owner, allocator) or { return }
 	return out, true
 }
 
@@ -234,13 +241,13 @@ history_set_missing :: proc(h: ^History, missing: []u64) {
 }
 
 // The address an upload gave, kept on its entry.
-history_set_url :: proc(h: ^History, id: u64, url: string) {
+history_set_url :: proc(h: ^History, id: u64, url: string, owner: ^History_Text_Owner = nil) {
 	e := history_find(h, id)
-	if e == nil || e.url == url do return
-	owned := strings.clone(url, context.allocator) or { return }
-	memory.free(e.url, context.allocator)
-	e.url      = owned
-	h.version += 1
+	if e == nil || (owner != nil ?e.url_owner == owner: e.url == url) do return
+	owned, reference := history_text_store(url, owner, context.allocator) or { return }
+	history_text_release(e.url_owner)
+	e.url, e.url_owner = owned, reference
+	h.version         += 1
 }
 
 @(private = "file")
@@ -409,7 +416,7 @@ history_parse :: proc(text: string, allocator: Allocator = context.allocator) ->
 	defer collections.destroy(&seen)
 	defer {
 		if !ok {
-			for &e in collections.to_slice(&out) { history_entry_free(&e, allocator) }
+			for &e in collections.to_slice(&out) { history_entry_free(&e) }
 
 			collections.destroy(&out)
 		}
@@ -426,11 +433,11 @@ history_parse :: proc(text: string, allocator: Allocator = context.allocator) ->
 		if err != .None do return
 		if !valid do continue
 		if collections.has(&seen, e.id) {
-			history_entry_free(&e, allocator)
+			history_entry_free(&e)
 			continue
 		}
 		if collections.set(&seen, e.id, struct {} {}) != .None || collections.append(&out, e) != .None {
-			history_entry_free(&e, allocator)
+			history_entry_free(&e)
 			return
 		}
 	}
@@ -457,13 +464,17 @@ history_parse_line :: proc(line: string, allocator: Allocator) -> (entry: Histor
 	e.size.y    = strconv.parse_int(fields[4]) or { return }
 	e.bytes     = strconv.parse_i64(fields[5]) or { return }
 	e.length_ms = strconv.parse_i64(fields[6]) or { return }
-	defer { if !valid { history_entry_free(&e, allocator) } }
+	defer { if !valid { history_entry_free(&e) } }
 	// (a file written before the paths had the system's separator holds "C:\Users\x\Pictures/cliche/..." on Windows)
-	path  := history_unescape(fields[7], context.temp_allocator) or_return
-	e.path = path_native(path, allocator)
-	if path != "" && e.path == "" do return {}, false, .Out_Of_Memory
-	e.url  = history_unescape(fields[8], allocator) or_return
-	e.text = history_unescape(fields[9], allocator) or_return
+	path        := history_unescape(fields[7], context.temp_allocator) or_return
+	native_path := path_native(path, allocator)
+	if path != "" && native_path == "" do return {}, false, .Out_Of_Memory
+	e.path_owner = history_text_take(native_path, allocator) or_return
+	if e.path_owner != nil { e.path = e.path_owner.text }
+	e.url_owner = history_text_take(history_unescape(fields[8], allocator) or_return, allocator) or_return
+	if e.url_owner != nil { e.url = e.url_owner.text }
+	e.text_owner = history_text_take(history_unescape(fields[9], allocator) or_return, allocator) or_return
+	if e.text_owner != nil { e.text = e.text_owner.text }
 	return e, true
 }
 
@@ -514,11 +525,12 @@ History_Trim :: struct { cap: int } // history.size changed
 History_Check :: struct {} // which files are gone: History_Checked comes back
 History_Delete :: struct { ids: []u64 } // their files deleted (the entries stay, missing)
 History_Thumb\ _Ask :: struct { id: u64, path: string, size: int, picture: bool } // a thumbnail: History_Thumb comes back
-History_Picture_Ask :: struct { id: u64, path: string, purpose: History_Picture_Purpose } // the PNG decoded
+History_Picture_Ask :: struct { id, ticket: u64, path: string, purpose: History_Picture_Purpose, path_owner: ^History_Text_Owner }
+History_Copy_Text :: struct { ticket: u64, parts: ^History_Copy_Parts, count: int, separator, one, several: string }
 History_Upload :: struct { id: u64, path, uploader: string } // the file uploaded again: History_Uploaded comes back
 History_Open :: struct { path: string } // the file opened with the system's program
 
-Job_History :: union { History_Load, History_Add, History_Remove, History_Trim, History_Check, History_Delete, History_Thumb_Ask, History_Picture_Ask, History_Upload, History_Open }
+Job_History :: union { History_Load, History_Add, History_Remove, History_Trim, History_Check, History_Delete, History_Thumb_Ask, History_Picture_Ask, History_Copy_Text, History_Upload, History_Open }
 
 // What a picture is decoded for.
 History_Picture_Purpose :: enum u8 { Preview, Copy }
@@ -532,10 +544,11 @@ History_Removed :: struct { ids: []u64 } // (owned)
 History_Deleted :: struct { check: History_Checked, requested, deleted: int }
 // A thumbnail (owned; ok false: none, an icon stands for it), at most `asked` pixels on its longer side.
 History_Thumb :: struct { id: u64, asked: int, rgba: []u8, size: [2]int, ok: bool }
-History_Pixels :: struct { id: u64, purpose: History_Picture_Purpose, rgba: []u8, size: [2]int, ok: bool, png: []u8 } // (owned; png: the file, for Copy: the clipboard takes it as it is)
-History_Uploaded :: struct { id: u64, url, problem: string } // (owned)
+History_Pixels :: struct { id, ticket: u64, purpose: History_Picture_Purpose, rgba: []u8, size: [2]int, ok: bool, png: []u8, write: ^platform.Clipboard_Write }
+History_Text_Prepared :: struct { ticket: u64, write: ^platform.Clipboard_Write, success: string }
+History_Uploaded :: struct { id: u64, url, problem: string, url_owner: ^History_Text_Owner }
 
-Result_History :: union { History_Loaded, History_Added, History_Trimmed, History_Checked, History_Removed, History_Deleted, History_Thumb, History_Pixels, History_Uploaded }
+Result_History :: union { History_Loaded, History_Added, History_Trimmed, History_Checked, History_Removed, History_Deleted, History_Thumb, History_Pixels, History_Text_Prepared, History_Uploaded }
 
 // The worker's copy of the history and where its file is.
 History_Disk :: struct {
@@ -589,13 +602,28 @@ history_job_run :: proc(d: ^History_Disk, j: Job_History) -> (r: Result_History,
 	case History_Thumb_Ask:
 		return history_thumbnail(v), true
 	case History_Picture_Ask:
-		out := History_Pixels {id = v.id, purpose = v.purpose}
+		out := History_Pixels {id = v.id, ticket = v.ticket, purpose = v.purpose}
 		if data, ok := fsx.read_all(v.path, context.temp_allocator); ok {
 			out.rgba, out.size.x, out.size.y, out.ok = png.decode(data)
 			// (the file is the clipboard's PNG already: the interface's thread encodes nothing)
-			if out.ok && v.purpose == .Copy { out.png = (slice.clone(data, context.allocator) or_else nil) }
+			if out.ok && v.purpose == .Copy {
+				#if target.OS == .Darwin {
+					out.write = platform.clipboard_write_prepare({image = platform.Clipboard_Image {png = data, size = out.size}})
+					memory.free(out.rgba, context.allocator)
+					out.rgba = nil
+				} else {
+					out.png = slice.clone(data, context.allocator) or_else nil
+				}
+			}
 		}
 		return out, true
+	case History_Copy_Text:
+		#if target.OS == .Darwin {
+			out := history_copy_prepare(v)
+			history_copy_parts_free(v.parts)
+			v.parts = nil
+			return out, true
+		}
 	case History_Upload:
 		out      := History_Uploaded {id = v.id}
 		data, ok := fsx.read_all(v.path, context.temp_allocator)
@@ -609,9 +637,16 @@ history_job_run :: proc(d: ^History_Disk, j: Job_History) -> (r: Result_History,
 			out.problem = (strings.clone(i18n.tr("no uploader is set up"), context.allocator) or_else "")
 			return out, true
 		}
+		#if target.OS == .Darwin {
+			out.url_owner = history_text_allocate(context.allocator) or {
+				out.problem = strings.clone(i18n.tr(WORKER_BUSY_TEXT), context.allocator) or_else ""
+				return out, true
+			}
+		}
 		out.url, out.problem = upload_shot(u^, data, v.path[strings.last_index_any(v.path, "/\\") + 1:])
+		if out.url_owner != nil { out.url_owner.text = out.url }
 		if out.url != "" {
-			history_set_url(&d.history, v.id, out.url)
+			history_set_url(&d.history, v.id, out.url, out.url_owner)
 			history_disk_write(d)
 		}
 		return out, true
@@ -684,7 +719,10 @@ history_job_free :: proc(j: ^Job_History) {
 	case History_Remove: memory.free(v.ids, context.allocator)
 	case History_Delete: memory.free(v.ids, context.allocator)
 	case History_Thumb_Ask: memory.free(v.path, context.allocator)
-	case History_Picture_Ask: memory.free(v.path, context.allocator)
+	case History_Picture_Ask:
+		if v.path_owner == nil { memory.free(v.path, context.allocator) } else { history_text_release(v.path_owner) }
+	case History_Copy_Text:
+		#if target.OS == .Darwin { history_copy_parts_discard(v.parts) }
 	case History_Upload: memory.free(v.path, context.allocator); memory.free(v.uploader, context.allocator)
 	case History_Open: memory.free(v.path, context.allocator)
 	}
@@ -700,8 +738,14 @@ history_result_free :: proc(r: ^Result_History) {
 	case History_Removed: memory.free(v.ids, context.allocator)
 	case History_Deleted: memory.free(v.check.missing, context.allocator)
 	case History_Thumb: memory.free(v.rgba, context.allocator)
-	case History_Pixels: memory.free(v.rgba, context.allocator); memory.free(v.png, context.allocator)
-	case History_Uploaded: memory.free(v.url, context.allocator); memory.free(v.problem, context.allocator)
+	case History_Pixels:
+		memory.free(v.rgba, context.allocator)
+		memory.free(v.png, context.allocator)
+		platform.clipboard_write_destroy(v.write)
+	case History_Text_Prepared: platform.clipboard_write_destroy(v.write)
+	case History_Uploaded:
+		if v.url_owner == nil { memory.free(v.url, context.allocator) } else { history_text_release(v.url_owner) }
+		memory.free(v.problem, context.allocator)
 	}
 	r^ = nil
 }

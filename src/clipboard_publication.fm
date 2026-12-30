@@ -1,0 +1,65 @@
+#module cliche
+
+#import "base:target"
+time :: #import "std:temporal"
+flowgraph :: #import "trame:flowgraph"
+#import "trame:platform"
+
+Clipboard_Notice :: enum u8 { Picture, History_Picture, History_Text, Settings, Colour, Editor_Upload, History_Upload, Workflow }
+
+Clipboard_Receipt :: struct {
+	ticket, id: u64,
+	deadline:   time.Monotonic_Instant, // Trame times field tickets and submitted writes separately.
+	field:      platform.Wake_Target,
+	read:       Clipboard_Read,
+	ready:      bool,
+	write:      ^platform.Clipboard_Write,
+	notice:     Clipboard_Notice,
+	editor, entry, run, settings_generation: u64,
+	node:  int,
+	input: flowgraph.Value,
+	text:  ^History_Text_Owner,
+	command, success: string, // static
+	colour: [4]u8,
+	rgb:    bool,
+}
+
+Job_Clipboard_Text :: struct {
+	ticket:  u64,
+	text:    ^History_Text_Owner,
+	command: string, // static
+	colour:  [4]u8,
+	pick_colour, rgb: bool,
+}
+Result_Clipboard_Text :: struct { ticket: u64, write: ^platform.Clipboard_Write }
+
+Clipboard_Read :: struct {
+	owner:      platform.Wake_Target,
+	workflow:   u64,
+	id:         u64,
+	tried:      platform.Clipboard_Formats,
+	processing: bool,
+	work:       ^Clipboard_Read_Work,
+	delivered:  int,
+}
+
+Clipboard_Read_Work :: struct {
+	ticket, workflow: u64,
+	request: u64,
+	format:  platform.Clipboard_Format,
+	reply:   platform.Clipboard_Reply,
+	input:   Result_Run_Input,
+	image:   platform.Clipboard_Image,
+	text:    string,
+	retry:   bool,
+}
+
+Job_Clipboard\  _Read :: struct { work: ^Clipboard_Read_Work }
+Result_Clipboard_Read :: struct { work: ^Clipboard_Read_Work }
+
+clipboard_receipt_free :: proc(receipt: ^Clipboard_Receipt) {
+	#if target.OS == .Darwin { clipboard_read_free(&receipt.read) }
+	flowgraph.value_release(&receipt.input)
+	history_text_release(receipt.text)
+	receipt^ = {}
+}

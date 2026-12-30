@@ -1,0 +1,805 @@
+#module cliche
+
+#import "std:collections"
+#import "std:memory"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+flowgraph :: #import "trame:flowgraph"
+#import "trame:config"
+#import "trame:host"
+#import "trame:platform"
+#import "trame:tasks"
+#import "trame:testkit"
+#import "trame:ui"
+
+@(private = "file") CLIPBOARD_TEST_BOUND :: 5 * time.Second // Allow loaded CI workers to prepare the fixtures.
+
+@(private = "file")
+clipboard_test_app :: proc(t: ^testing.T) -> ^App {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the clipboard fixture"); return nil }
+	testing.cleanup(t, proc(data: rawptr) {
+			app := (^App)(data)
+			worker_stop(&app.worker)
+			clipboard_owner_stop(app)
+			clipboard_receipts_retire(app)
+			workflows_stop(app)
+			workflow_mode_free(app)
+			history_status(&app.history_window, "")
+			history_destroy(&app.history_window.history)
+			if app.anchor != nil { platform.destroy_window(app.anchor) }
+			memory.free(app, context.allocator)
+		}, app)
+	app.image_only, app.announcer.mode = true, .Off
+	ANCHOR_SIZE :: [2]int {1, 1} // Only the private event queue and clipboard are needed.
+	app.anchor = platform.open_window_offscreen("Cliche clipboard fixture", ANCHOR_SIZE)
+	if !testing.expect(t, app.anchor != nil && worker_start(&app.worker, nil, nil)) do return nil
+	return app
+}
+
+@(private = "file")
+clipboard_test_read :: proc(t: ^testing.T, app: ^App, format: platform.Clipboard_Format) -> (data: platform.Clipboard_Reply) {
+	id := platform.clipboard_request(app.anchor, format)
+	if !testing.expect(t, id != 0, "queue a read on the offscreen anchor") do return
+	publication: u64
+
+	for event in platform.poll_events(app.anchor, false) {
+		if event.kind != .Clipboard_Data do continue
+		reply := event.clipboard
+		if reply.write {
+			_ = clipboard_reply_take(app, reply)
+			publication = reply.change_count
+		} else if reply.id == id {
+			data, _ = platform.clipboard_reply_take(app.anchor, reply)
+		}
+	}
+
+	if publication != 0 {
+		_ = platform.clipboard_clear_if_unchanged(app.anchor, publication)
+		_ = platform.poll_events(app.anchor, false)
+	}
+	return
+}
+
+@(test)
+darwin_clipboard_publication_editor_accepts_only_its_write_reply :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil do return
+	PICTURE_SIZE :: [2]int {1, 1}
+	EDITOR_ID :: u64(1)
+	pixel  := u8.[17, 91, 23, 255] // One opaque pixel with distinct channels.
+	owned  := slice.clone(pixel, context.allocator) or { testing.expect(t, false, "copy the fixture pixel"); return }
+	editor := Editor {.app, id = EDITOR_ID}
+	editor_export_finish(&editor, .Copy, {rgba = owned, size = PICTURE_SIZE})
+	if !testing.expect(t, tasks.wait_rest(&app.worker.copies.pool, CLIPBOARD_TEST_BOUND)) do return
+	app_results(app)
+	pending := app.resident.clipboard_receipts[0]
+	if !testing.expect(t, pending.id != 0 && pending.editor == EDITOR_ID, "retain the closed editor's receipt") do return
+	testing.expect(t, !clipboard_reply_take(app, {id = pending.id, write = true, ok = true}), "ignore another owner")
+	testing.expect(t, !clipboard_reply_take(app, {id = pending.id, event_owner = app.anchor, ok = true}), "ignore a read")
+	testing.expect_value(t, app.resident.clipboard_receipts[0].id, pending.id)
+	reply := clipboard_test_read(t, app, .Image)
+	defer platform.clipboard_reply_free(&reply)
+	if !testing.expect(t, reply.ok, "the anchor published the picture after the editor closed") do return
+	image, decoded := platform.clipboard_image_decode(reply.mime, reply.data)
+	defer platform.clipboard_image_destroy(&image)
+	testing.expect(t, decoded && image.size == PICTURE_SIZE && slice.equal(image.rgba, pixel))
+	testing.expect_value(t, app.resident.clipboard_receipts[0].id, u64(0))
+	testing.expect(t, !clipboard_reply_take(app, {id = pending.id, event_owner = app.anchor, write = true, ok = true}), "ignore a duplicate write")
+}
+
+@(test)
+darwin_clipboard_publication_history_keeps_selected_text_in_order :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil do return
+	window := &app.history_window
+	defer collections.destroy(&window.shown_ids)
+	defer ui.item_selection_destroy(history_selection(window))
+	ROW_COUNT :: HISTORY_COPY_PARTS_CAPACITY + 1
+	OLDEST_ID :: u64(1)
+	LATEST_ID :: u64(ROW_COUNT)
+	expected: [ROW_COUNT]string
+
+	for identifier in OLDEST_ID..=LATEST_ID {
+		field := switch identifier {
+		case OLDEST_ID: "oldest"
+		case LATEST_ID: "latest"
+		case: "middle"
+		}
+		if !testing.expect(t, history_add(&window.history, { id = identifier, text = field }, ROW_COUNT)) do return
+		row := LATEST_ID - identifier
+		if !testing.expect(t, collections.append(&window.shown_ids, LATEST_ID - (identifier - OLDEST_ID)) == .None) do return
+		expected[row] = field
+	}
+
+	history_selection(window).multi = true
+	ui.item_selection_all(history_selection(window), history_rows(app))
+	history_copy_capture_start(app, .Copy_Text)
+	history_copy_capture_step(app)
+	if !testing.expect_value(t, window.copy_capture.next_row, HISTORY_COPY_PARTS_CAPACITY) do return
+	history_copy_capture_step(app)
+	history_destroy(&window.history)
+	if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+	app_results(app)
+	testing.expect(t, app.resident.clipboard_receipts[0].id != 0, "await a publication reply")
+	reply := clipboard_test_read(t, app, .Text)
+	defer platform.clipboard_reply_free(&reply)
+	joined := strings.join(expected, "\n\n", context.temp_allocator) or { testing.expect(t, false); return }
+	testing.expect(t, reply.ok && reply.text == joined, "copy the retained fields in display order across chunks")
+}
+
+@(test)
+darwin_clipboard_publication_workflow_waits_and_handles_refusal :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil do return
+	WORKFLOW_ID :: u64(1)
+	COPY_INDEX :: 1 // Capture precedes Copy text in this graph.
+	COPY_ID :: u64(COPY_INDEX + 1)
+	NOTIFY_INDEX :: COPY_INDEX + 1
+	COPY_DONE_PORT :: 1 // Copy text outputs its text first, then its completion.
+	TEXT :: "OCR fixture: café"
+	workflow := flowgraph.Graph_Entry {id = WORKFLOW_ID}
+	defer flowgraph.graph_destroy(&workflow.graph)
+	capture   := flowgraph.node_add(&workflow.graph, &CATALOG, int(Node_Kind.Capture), {})
+	copy      := flowgraph.node_add(&workflow.graph, &CATALOG, int(Node_Kind.Copy_Text), {})
+	notify    := flowgraph.node_add(&workflow.graph, &CATALOG, int(Node_Kind.Notify), {})
+	_, linked := flowgraph.link(&workflow.graph, &CATALOG, {capture, CAPTURE_PORT_TEXT, copy, 0})
+	_, after_copy := flowgraph.link(&workflow.graph, &CATALOG, {copy, COPY_DONE_PORT, notify, EFFECT_PORT_WHEN})
+	if !testing.expect(t, linked && copy == COPY_ID && after_copy) do return
+	mode      := &app.history_window.workflow_mode
+	mode.shown = WORKFLOW_ID
+	Test_Path :: enum { Confirmed, Empty, Refused, Failed_Reply, Retired }
+
+	for path in Test_Path {
+		source := path == .Empty ?"": TEXT
+		text   := strings.clone(source, context.allocator) or { testing.expect(t, false, "allocate the OCR fixture"); return }
+		workflow_run_start_value(app, &workflow, run_value(PORT_TEXT, {.text, origin = .Read_Text}), {origin = .Capture})
+		if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+		app.anchor.closed = path == .Refused
+		app_results(app)
+		app.anchor.closed = false
+		if path == .Refused {
+			testing.expect_value(t, app.runs.count, 0)
+			step := collections.get(&mode.last, COPY_ID) or_else {}
+			testing.expect_value(t, step.state, flowgraph.Node_State.Failed)
+			continue
+		}
+		if !testing.expect_value(t, app.runs.count, 1) do return
+		testing.expect_value(t, app.runs.data[0].flow.nodes[COPY_INDEX].state, flowgraph.Node_State.Running)
+		testing.expect_value(t, app.runs.data[0].flow.nodes[NOTIFY_INDEX].state, flowgraph.Node_State.Waiting)
+		pending := app.resident.clipboard_receipts[0].id
+		if !testing.expect(t, pending != 0) do return
+		if path == .Failed_Reply {
+			testing.expect(t, clipboard_reply_take(app, {id = pending, event_owner = app.anchor, write = true}), "accept a failed publication reply")
+		} else if path == .Retired {
+			clipboard_receipts_retire(app)
+		}
+		reply := clipboard_test_read(t, app, .Text)
+		defer platform.clipboard_reply_free(&reply)
+		if path == .Retired {
+			testing.expect_value(t, app.runs.count, 1)
+			return // Shutdown ends the run without delivering the late native reply.
+		}
+		confirmed := path == .Confirmed || path == .Empty
+		if confirmed {
+			testing.expect(t, reply.ok && reply.text == source, "publish the full value, including explicit empty text")
+		}
+		testing.expect_value(t, app.runs.count, 0)
+		step     := collections.get(&mode.last, COPY_ID) or_else {}
+		expected := confirmed ?flowgraph.Node_State.Done: .Failed
+		testing.expect_value(t, step.state, expected)
+		downstream := collections.get(&mode.last, notify) or_else {}
+		testing.expect_value(t, downstream.state, confirmed ?flowgraph.Node_State.Done: .Skipped)
+	}
+}
+
+@(test)
+darwin_clipboard_publication_confirms_commands_in_order :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil do return
+	PICTURE_SIZE :: [2]int {1, 1}
+	EDITOR_ID :: u64(1)
+	pixel := u8.[17, 91, 23, 255] // One opaque pixel with distinct channels.
+	Completion_Order :: enum { Text_First, Picture_First }
+
+	for order in Completion_Order {
+		editor := Editor {.app, id = EDITOR_ID, has_picture = true}
+		editor_action(&editor, .Copy)
+		if !testing.expect(t, editor.copy_ticket != 0, "Copy reserves its place before readback") do return
+		owned := slice.clone(pixel, context.allocator) or { testing.expect(t, false, "allocate fixture pixels"); return }
+		if order == .Text_First {
+			// The editor has accepted Copy but has not finished its readback.
+			clipboard_text_send(app, {notice = .Colour, colour = pixel})
+			if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+			app_results(app)
+			earlier, later := app.resident.clipboard_receipts[0], app.resident.clipboard_receipts[1]
+			testing.expect(t, !earlier.ready && later.ready && later.id == 0, "a ready text waits for the earlier image")
+		}
+		editor_export_finish(&editor, .Copy, {rgba = owned, size = PICTURE_SIZE})
+		if !testing.expect(t, tasks.wait_rest(&app.worker.copies.pool, CLIPBOARD_TEST_BOUND)) do return
+		app_results(app)
+		if order == .Picture_First {
+			clipboard_text_send(app, {notice = .Colour, colour = pixel})
+			if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+			app_results(app)
+		}
+		testing.expect(t, app.resident.clipboard_receipts[0].id != 0 && app.resident.clipboard_receipts[1].id == 0,
+			"the anchor waits for the image write reply before submitting the text")
+		image := clipboard_test_read(t, app, .Image)
+		testing.expect(t, image.ok)
+		platform.clipboard_reply_free(&image)
+		app_results(app)
+		text := clipboard_test_read(t, app, .Text)
+		testing.expect(t, text.ok && text.text == color_pick_text(pixel, false), "the latest command wins")
+		platform.clipboard_reply_free(&text)
+	}
+}
+
+@(test)
+darwin_clipboard_publication_failed_ticket_and_late_result_allow_progress :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil do return
+	abandoned := clipboard_reserve(app, {notice = .History_Text})
+	clipboard_cancel(app, abandoned)
+	failing := clipboard_reserve(app, {notice = .History_Text})
+	if !testing.expect(t, failing != 0 && failing != abandoned) do return
+	clipboard_prepared(app, abandoned, nil)
+	testing.expect(t, !app.resident.clipboard_receipts[0].ready, "a stale result cannot complete a reused slot")
+	clipboard_text_send(app, {notice = .Settings, command = "Next copy"})
+	if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+	app_results(app)
+	testing.expect_value(t, app.resident.clipboard_receipts[1].id, u64(0))
+	clipboard_prepared(app, failing, nil)
+	app_results(app)
+	reply := clipboard_test_read(t, app, .Text)
+	defer platform.clipboard_reply_free(&reply)
+	testing.expect(t, reply.ok && reply.text == "Next copy", "a failed preparation does not strand a ready copy")
+
+	worker_close_admission(&app.worker)
+	bytes := strings.clone("Upload address", context.allocator) or { testing.expect(t, false); return }
+	owner := history_text_take(bytes, context.allocator) or { testing.expect(t, false); return }
+	defer history_text_release(owner)
+	clipboard_text_send(app, {notice = .History_Upload, text = history_text_hold(owner)})
+	testing.expect_value(t, owner.references, 2)
+	app_results(app)
+	testing.expect_value(t, owner.references, 1)
+	testing.expect_value(t, app.resident.clipboard_receipts[0].ticket, u64(0))
+}
+
+@(test)
+darwin_clipboard_publication_history_capture_refuses_changed_generation :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil do return
+	window := &app.history_window
+	defer collections.destroy(&window.shown_ids)
+	defer ui.item_selection_destroy(history_selection(window))
+	ROW_COUNT :: HISTORY_COPY_PARTS_CAPACITY + 1
+
+	for row in 0..<ROW_COUNT {
+		id := u64(row + 1)
+		if !testing.expect(t, history_add(&window.history, { .id, url = "Original" }, ROW_COUNT)) do return
+		if !testing.expect(t, collections.append(&window.shown_ids, id) == .None) do return
+	}
+
+	selection      := history_selection(window)
+	selection.multi = true
+	Change :: enum { Selection, Row_Order, Field_Value }
+
+	for change in Change {
+		ui.item_selection_all(selection, history_rows(app))
+		history_copy_capture_start(app, .Copy_Url)
+		testing.expect_value(t, window.copy_capture.next_row, 0)
+		history_copy_capture_step(app)
+		if !testing.expect_value(t, window.copy_capture.next_row, HISTORY_COPY_PARTS_CAPACITY) do return
+		switch change {
+		case .Selection: ui.item_selection_clear(selection)
+		case .Row_Order:
+			ids := collections.to_slice(&window.shown_ids)
+			ids[0], ids[len(ids) - 1] = ids[len(ids) - 1], ids[0]
+			window.copy_rows_version += 1
+		case .Field_Value: history_set_url(&window.history, window.shown_ids.data[0], "New address")
+		}
+		history_copy_capture_step(app)
+		testing.expect(t, window.status != "", "explain the refusal in history")
+		testing.expect_value(t, window.copy_capture.ticket, u64(0))
+		testing.expect_value(t, app.resident.clipboard_receipts[0].ticket, u64(0))
+	}
+}
+
+// Leave space for the fixture text without wrapping or showing a native window.
+@(private = "file") CLIPBOARD_FIELD_SIZE :: [320, 120]
+
+@(private = "file")
+clipboard_test_history_field :: proc(app: ^App) -> bool {
+	h := &app.history_window.host
+	if !host.host_open(h, &app.shared, { title = "Clipboard field fixture", size = CLIPBOARD_FIELD_SIZE, headless = true },
+		proc(h: ^host.Host, _: host.Vec2) {
+			field := &(^App)(h.user).history_window.search
+			box   := ui.line_edit("###clipboard_line", field, {}).box
+			if ui.focus_key() == 0 { ui.set_focus(box.key) }
+		}, app) do return false
+	h.params = proc(_: ^host.Host, params: ^ui.Build_Params) {
+		params.clipboard_order, params.clipboard_write = clipboard_history_order, clipboard_history_write
+	}
+	return true
+}
+
+@(private = "file")
+clipboard_test_editor_field :: proc(ed: ^Editor) -> bool {
+	h := &ed.host
+	if !host.host_open(h, &ed.app.shared, { title = "Clipboard annotation fixture", size = CLIPBOARD_FIELD_SIZE, headless = true },
+		proc(h: ^host.Host, _: host.Vec2) {
+			box := ui.text_edit("###clipboard_annotation", &(^Editor)(h.user).field).box
+			if ui.focus_key() == 0 { ui.set_focus(box.key) }
+		}, ed) do return false
+	h.params = proc(_: ^host.Host, params: ^ui.Build_Params) {
+		params.clipboard_order, params.clipboard_write = clipboard_editor_order, clipboard_editor_write
+	}
+	return true
+}
+
+@(private = "file")
+clipboard_test_field_frame :: proc(h: ^host.Host) {
+	events := platform.poll_events(h.win, false)
+	host.host_build(h, {f32(CLIPBOARD_FIELD_SIZE.x), f32(CLIPBOARD_FIELD_SIZE.y)}, events, 0)
+}
+
+@(private = "file")
+clipboard_test_field_key :: proc(h: ^host.Host, key: platform.Key) {
+	platform.inject_event(h.win, {kind = .Key_Press, .key, mods = {.Ctrl}})
+	platform.inject_event(h.win, {kind = .Key_Release, .key, mods = {.Ctrl}})
+	clipboard_test_field_frame(h)
+}
+
+@(test)
+darwin_clipboard_order_slow_picture_precedes_cut_and_cross_window_paste :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil || !testing.expect(t, clipboard_test_history_field(app)) do return
+	history := &app.history_window
+	defer { host.host_close(&history.host); ui.line_edit_destroy(&history.search) }
+	editor := Editor {.app}
+	if !testing.expect(t, clipboard_test_editor_field(&editor)) do return
+	defer { host.host_close(&editor.host); ui.text_edit_destroy(&editor.field) }
+
+	CUT_TEXT :: "text after the image"
+	ui.line_edit_set(&history.search, CUT_TEXT)
+	ui.line_edit_select_all(&history.search)
+	clipboard_test_field_frame(&history.host)
+	clipboard_test_field_frame(&editor.host)
+	if !testing.expect(t, platform.clipboard_set_later(app.anchor, { text = "old clipboard text" })) do return
+	_ = platform.poll_events(app.anchor, false)
+
+	ticket := clipboard_reserve(app, {notice = .Picture})
+	if !testing.expect(t, ticket != 0) do return
+	clipboard_test_field_key(&history.host, .X)
+	clipboard_test_field_key(&editor.host, .V)
+	if !testing.expect(t, tasks.wait_rest(ui.chores(), CLIPBOARD_TEST_BOUND)) do return
+	clipboard_test_field_frame(&history.host)
+	clipboard_test_field_frame(&editor.host)
+	clipboard_test_field_frame(&editor.host)
+	// A read that skipped the queue has now had a poll and build in which to insert the old clipboard.
+	testing.expect_value(t, ui.text_edit_string(&editor.field), "")
+	testing.expect_value(t, ui.line_edit_string(&history.search), CUT_TEXT)
+	testing.expect(t, app.resident.clipboard_flush == nil, "the later cut must not submit first")
+
+	ONE_PIXEL :: [2]int {1, 1} // Only the image format and command order matter here.
+	opaque_black := u8.[0, 0, 0, 255]
+	pixels       := slice.clone(opaque_black, context.allocator) or { testing.expect(t, false); return }
+	editor.copy_ticket = ticket
+	editor_export_finish(&editor, .Copy, {rgba = pixels, size = ONE_PIXEL})
+	if !testing.expect(t, tasks.wait_rest(&app.worker.copies.pool, CLIPBOARD_TEST_BOUND)) do return
+	app_results(app)
+	image := clipboard_test_read(t, app, .Image)
+	testing.expect(t, image.ok)
+	platform.clipboard_reply_free(&image)
+
+	clipboard_test_field_frame(&history.host)
+	if !testing.expect(t, app.resident.clipboard_flush != nil, "the ready cut submits after the anchor reply") do return
+	clipboard_before_wait(app)
+	events := platform.poll_events(history.host.win, false)
+	publication: u64
+
+	for event in events {
+		if event.kind == .Clipboard_Data && event.clipboard.write {
+			testing.expect(t, !clipboard_reply_take(app, event.clipboard), "the anchor must leave the field reply for Trame")
+			publication = event.clipboard.change_count
+		}
+	}
+
+	host.host_build(&history.host, {f32(CLIPBOARD_FIELD_SIZE.x), f32(CLIPBOARD_FIELD_SIZE.y)}, events, 0)
+	testing.expect_value(t, ui.line_edit_string(&history.search), "")
+	clipboard_test_field_frame(&editor.host) // Start the newly unblocked read.
+	clipboard_test_field_frame(&editor.host) // Deliver its reply through the editor build.
+	testing.expect_value(t, ui.text_edit_string(&editor.field), CUT_TEXT)
+	if publication != 0 {
+		_ = platform.clipboard_clear_if_unchanged(history.host.win, publication)
+		_ = platform.poll_events(history.host.win, false)
+	}
+	testing.expect(t, clipboard_head(app) == nil)
+	clipboard_before_wait(app)
+}
+
+@(test)
+darwin_clipboard_order_expired_preparation_wakes_only_the_next_window :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil || !testing.expect(t, clipboard_test_history_field(app)) do return
+	history := &app.history_window.host
+	defer host.host_close(history)
+	editor := Editor {.app}
+	if !testing.expect(t, clipboard_test_editor_field(&editor)) do return
+	defer host.host_close(&editor.host)
+	blocker := clipboard_reserve(app, {notice = .Picture})
+	first   := clipboard_history_order(history.win, .Reserve, 0)
+	second  := clipboard_editor_order(editor.host.win, .Reserve, 0)
+	defer {
+		// A failed assertion must not leave the synthetic tickets alive past their windows.
+		if first != 0 { _ = clipboard_history_order(history.win, .Release, first) }
+		if second != 0 { _ = clipboard_editor_order(editor.host.win, .Release, second) }
+	}
+	if !testing.expect(t, blocker != 0 && first != 0 && second != 0) do return
+	_ = platform.poll_events(history.win, false)
+	_ = platform.poll_events(editor.host.win, false)
+	clipboard_before_wait(app)
+	testing.expect(t, platform.wait_deadline_pending(), "a stalled preparation bounds the owner loop's wait")
+	defer platform.wait_deadline_clear(&app.resident.clipboard_due)
+	clipboard_drain(app, app.resident.clipboard_receipts[0].deadline)
+	testing.expect(t, platform.events_waiting(history.win) && !platform.events_waiting(editor.host.win))
+	testing.expect_value(t, clipboard_history_order(history.win, .Ready, first), first)
+	testing.expect_value(t, clipboard_editor_order(editor.host.win, .Ready, second), u64(0))
+	_     = clipboard_history_order(history.win, .Release, first)
+	first = 0
+	testing.expect(t, platform.events_waiting(editor.host.win))
+	testing.expect_value(t, clipboard_editor_order(editor.host.win, .Ready, second), second)
+	_      = clipboard_editor_order(editor.host.win, .Release, second)
+	second = 0
+	testing.expect(t, clipboard_head(app) == nil)
+}
+
+@(test)
+darwin_clipboard_order_cancellation_keeps_native_order_and_leaves_the_field_intact :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil || !testing.expect(t, clipboard_test_history_field(app)) do return
+	history := &app.history_window
+	defer {
+		if history.host.win != nil { host.host_close(&history.host) }
+		ui.line_edit_destroy(&history.search)
+	}
+	Change :: enum { Minimize, Hide, Destroy }
+
+	for change in Change {
+		CUT\  _TEXT :: "abandoned cut"
+		NEXT\ _TEXT :: "the next command"
+		ui.line_edit_set(&history.search, CUT_TEXT)
+		ui.line_edit_select_all(&history.search)
+		clipboard_test_field_frame(&history.host)
+		clipboard_test_field_key(&history.host, .X)
+		if !testing.expect(t, tasks.wait_rest(ui.chores(), CLIPBOARD_TEST_BOUND)) do return
+		clipboard_test_field_frame(&history.host)
+		if !testing.expect(t, app.resident.clipboard_flush != nil, "the cut has submitted without a reply") do return
+		clipboard_text_send(app, {notice = .Settings, command = NEXT_TEXT})
+		if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+		switch change {
+		case .Minimize: platform.minimize(history.host.win)
+		case .Hide: app_host_hide(&history.host, &history.surface_state)
+		case .Destroy: host.host_close(&history.host)
+		}
+		app_results(app)
+		clipboard_before_wait(app)
+		app_results(app)
+		latest := clipboard_test_read(t, app, .Text)
+		testing.expect(t, latest.ok && latest.text == NEXT_TEXT)
+		platform.clipboard_reply_free(&latest)
+		if change == .Destroy {
+			testing.expect(t, clipboard_head(app) == nil)
+			return
+		}
+		_ = platform.set_offscreen_state(history.host.win, .Normal)
+		app_host_show(&history.host, &history.surface_state)
+		clipboard_test_field_frame(&history.host)
+		testing.expect_value(t, ui.line_edit_string(&history.search), CUT_TEXT)
+		testing.expect(t, clipboard_head(app) == nil)
+	}
+}
+
+@(test)
+darwin_clipboard_order_disappearing_annotation_and_document_reuse_release_the_ticket :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil do return
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs, context.temp_allocator)
+	defer config.prefs_destroy(&app.prefs)
+	editor := Editor {.app}
+	if !testing.expect(t, clipboard_test_editor_field(&editor)) do return
+	defer { editor_destroy(&editor); host.host_close(&editor.host); ui.text_edit_destroy(&editor.field) }
+
+	ONE_PIXEL :: [2]int {1, 1} // Only editor document identity matters.
+	opaque_black := u8.[0, 0, 0, 255]
+	first        := slice.clone(opaque_black, context.allocator) or { testing.expect(t, false); return }
+	if !testing.expect(t, editor_open_shot(&editor, { rgba = first, size = ONE_PIXEL })) do return
+	build := editor.host.build
+	Change :: enum { Disappear, Replace }
+
+	for change in Change {
+		CUT_TEXT :: "annotation from the old document"
+		ui.text_edit_set(&editor.field, CUT_TEXT)
+		ui.text_edit_select_all(&editor.field)
+		clipboard_test_field_frame(&editor.host)
+		blocker := clipboard_reserve(app, {notice = .Picture})
+		if !testing.expect(t, blocker != 0) do return
+		clipboard_test_field_key(&editor.host, .X)
+		if !testing.expect(t, ui.clipboard_tick(&editor.host.state) > 0) do return
+		if change == .Disappear {
+			editor.host.build = proc(_: ^host.Host, _: host.Vec2) {}
+			clipboard_test_field_frame(&editor.host)
+			editor.host.build = build
+		} else {
+			replacement := slice.clone(opaque_black, context.allocator) or { testing.expect(t, false); return }
+			if !testing.expect(t, editor_open_shot(&editor, { rgba = replacement, size = ONE_PIXEL })) do return
+		}
+		clipboard_cancel(app, blocker)
+		testing.expect(t, clipboard_head(app) == nil, "the old annotation releases before the field is reused")
+		if !testing.expect(t, tasks.wait_rest(ui.chores(), CLIPBOARD_TEST_BOUND)) do return
+		clipboard_test_field_frame(&editor.host)
+		testing.expect_value(t, ui.text_edit_string(&editor.field), CUT_TEXT)
+	}
+}
+
+@(private = "file")
+clipboard_test_read_editor :: proc(t: ^testing.T, app: ^App, ed: ^Editor) -> bool {
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs, context.temp_allocator)
+	ed.app = app
+	// A kept window's next document gets a distinct ID from the resident.
+	app.editor_next_id += 1
+	ed.id = app.editor_next_id
+	return testing.expect(t, clipboard_test_editor_field(ed)) &&
+	testing.expect(t, collections.append(&app.editors, ed) == .None)
+}
+
+@(private = "file")
+clipboard_test_read_editor_close :: proc(app: ^App, ed: ^Editor) {
+	editor_free(ed)
+	if ed.host.win != nil { host.host_close(&ed.host) }
+	collections.destroy(&app.editors)
+	config.prefs_destroy(&app.prefs)
+}
+
+@(private = "file")
+clipboard_test_read_picture :: proc(t: ^testing.T, ed: ^Editor) -> bool {
+	SIZE :: [2]int {1, 1} // The canvas only needs a document to receive the clipboard.
+	pixel := u8.[0, 0, 0, 255]
+	rgba  := slice.clone(pixel, context.allocator) or { testing.expect(t, false); return false }
+	return testing.expect(t, editor_open_shot(ed, {.rgba, size = SIZE}))
+}
+
+@(private = "file")
+clipboard_test_read_workflow :: proc(t: ^testing.T, app: ^App, resize: bool = false) -> u64 {
+	entry: flowgraph.Graph_Entry
+	capture := flowgraph.node_add(&entry.graph, &CATALOG, int(Node_Kind.Capture), {})
+	if resize {
+		// A local transform keeps the inspected run alive without a capture, file write or upload.
+		node      := flowgraph.node_add(&entry.graph, &CATALOG, int(Node_Kind.Resize), {})
+		_, linked := flowgraph.link(&entry.graph, &CATALOG, {capture, 0, node, 0})
+		if !testing.expect(t, linked) { flowgraph.graph_destroy(&entry.graph); return 0 }
+	}
+	id := workflows_add(&app.workflows, entry)
+	if testing.expect(t, id != 0) { workflows_bind(&app.workflows, id, .Clipboard, true) }
+	return id
+}
+
+@(test)
+darwin_clipboard_read_canvas_and_workflow_wait_before_the_next_copy :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil do return
+	editor: Editor
+	defer clipboard_test_read_editor_close(app, &editor)
+	if !clipboard_test_read_editor(t, app, &editor) || !clipboard_test_read_picture(t, &editor) do return
+	if clipboard_test_read_workflow(t, app, resize = true) == 0 do return
+	if !testing.expect(t, platform.clipboard_set_later(app.anchor, { text = "stale clipboard" })) do return
+	app_anchor_events(app)
+
+	editor_action(&editor, .Copy)
+	copy_ticket := editor.copy_ticket
+	editor_action(&editor, .Paste) // These gestures can share an input batch.
+	paste, pending := editor.paste.(Editor_Paste_Ordered)
+	if !testing.expect(t, pending && copy_ticket != 0 && paste.ticket > copy_ticket) do return
+	editor_action_take(&editor)
+	if !testing.expect(t, editor.export_join != nil && !editor.export_wait, "Copy never waits for a later paste") do return
+	editor_action(&editor, .Paste)
+	during_export, accepted := editor.paste.(Editor_Paste_Ordered)
+	if !testing.expect(t, accepted && during_export.ticket > paste.ticket, "Copy still accepts a paste while preparing") do return
+	workflow_from_clipboard(app)
+	latest :: "the next copy"
+	clipboard_text_send(app, {notice = .Settings, command = latest})
+	if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+	app_results(app)
+	app_anchor_events(app)
+	earliest := clipboard_head(app)
+	if !testing.expect(t, earliest != nil && earliest.ticket == copy_ticket && earliest.id == 0) do return
+
+	for &slot in app.resident.clipboard_receipts {
+		testing.expect(t, slot.read.id == 0, "reads cannot request a format during preparation")
+	}
+
+	testing.expect_value(t, app.run_next_id, u64(0))
+	testing.expect_value(t, editor.model.doc.shapes.count, 0)
+
+	// Release the controlled preparation without relying on drawing a frame.
+	editor.visible = false
+	pending_character :: 'c'
+	platform.inject_event(editor.host.win, {kind = .Text, text = pending_character})
+	if !testing.expect(t, tasks.wait_rest(ui.chores(), CLIPBOARD_TEST_BOUND)) do return
+	editor_after_frame(&editor)
+	if !testing.expect(t, tasks.wait_rest(&app.worker.copies.pool, CLIPBOARD_TEST_BOUND)) do return
+	app_results(app)
+	if !testing.expect(t, earliest.id != 0) do return
+	app_results(app)
+	testing.expect(t, clipboard_head(app) == earliest, "the native write reply is still required")
+	app_anchor_events(app)
+	app_results(app)
+	canvas := clipboard_head(app)
+	if !testing.expect(t, canvas != nil && canvas.ticket == during_export.ticket && canvas.read.id != 0) do return
+	app_anchor_events(app)
+	if !testing.expect(t, canvas.read.processing, "the anchor transfers its reply to the worker") do return
+	if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+	app_results(app)
+	kept_input := false
+
+	for event in platform.poll_events(editor.host.win, false) {
+		if event.kind == .Text && event.text == pending_character { kept_input = true }
+	}
+
+	testing.expect(t, kept_input, "pumping the canvas read on the anchor leaves editor input alone")
+	editor.visible = true
+	editor_after_frame(&editor)
+	if !testing.expect_value(t, editor.images.count, 1) do return
+	testing.expect(t, slice.equal(editor.images.data[0].source.shot.rgba, editor.shot.rgba))
+
+	app_results(app)
+	upload := clipboard_head(app)
+	if !testing.expect(t, upload != nil && upload.read.workflow != 0 && upload.read.id != 0) do return
+	app_anchor_events(app)
+	if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+	app_results(app)
+	if !testing.expect_value(t, app.runs.count, 1) do return
+	input := run_data(app.runs.data[0].input)
+	testing.expect(t, input != nil && slice.equal(input.shot.rgba, editor.shot.rgba), "upload reads the first copy's pixels")
+	app_results(app)
+	reply := clipboard_test_read(t, app, .Text)
+	defer platform.clipboard_reply_free(&reply)
+	testing.expect(t, reply.ok && reply.text == latest && clipboard_head(app) == nil)
+}
+
+@(test)
+darwin_clipboard_read_refusals_release_and_upload_resumes :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil || clipboard_test_read_workflow(t, app) == 0 do return
+	if !testing.expect(t, platform.clipboard_set_later(app.anchor, { text = "offscreen input" })) do return
+	app_anchor_events(app)
+
+	// Fill the anchor's native command buffer with unused format requests, without pumping it.
+	request_bound :: 2 * CLIPBOARD_RECEIPT_LIMIT // Leave room to observe refusal after filling Trame's queue.
+	refused := false
+
+	for _ in 0..<request_bound {
+		if platform.clipboard_request(app.anchor, .Html) == 0 { refused = true; break }
+	}
+
+	if !testing.expect(t, refused) do return
+	workflow_from_clipboard(app)
+	app_results(app)
+	testing.expect(t, clipboard_head(app) == nil && app.run_next_id == 0, "native refusal releases the upload ticket")
+	app_anchor_events(app)
+	worker_close_admission(&app.worker)
+
+	Attempt :: enum { Refused, Accepted }
+
+	for attempt in Attempt {
+		workflow_from_clipboard(app)
+		app_results(app)
+		read := clipboard_head(app)
+		if !testing.expect(t, read != nil && read.read.tried == { .Image }) do return
+		app_anchor_events(app)
+		app_results(app)
+		if !testing.expect(t, read.read.tried == { .Image, .Files }) do return
+		app_anchor_events(app)
+		app_results(app)
+		if !testing.expect(t, read.read.tried == { .Image, .Files, .Text }) do return
+		app_anchor_events(app)
+		if attempt == .Refused {
+			testing.expect(t, clipboard_head(app) == nil && app.run_next_id == 0)
+			worker_stop(&app.worker)
+			if !testing.expect(t, worker_start(&app.worker, nil, nil)) do return
+		} else {
+			if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+			app_results(app)
+			testing.expect(t, clipboard_head(app) == nil && app.run_next_id == 1)
+		}
+	}
+}
+
+@(test)
+darwin_clipboard_read_workflow_prefers_files_to_text :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil || clipboard_test_read_workflow(t, app) == 0 do return
+	Fixture :: struct { test: ^testing.T, path: string }
+	fixture := Fixture {test = t}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture     := (^Fixture)(data)
+			fixture.path = path_join(testkit.temp_folder(fixture.test), "clipboard.txt", context.allocator)
+			content :: "Synthetic clipboard file"
+			testing.expect(fixture.test, write_file(fixture.path, transmute([]u8) content))
+		}, &fixture) do return
+	defer memory.free(fixture.path, context.allocator)
+	if !testing.expect(t, platform.clipboard_set_later(app.anchor, { files = { fixture.path }, text = "lower priority" })) do return
+	app_anchor_events(app)
+
+	workflow_from_clipboard(app)
+	app_results(app)
+	app_anchor_events(app)
+	app_results(app)
+	read := clipboard_head(app)
+	if !testing.expect(t, read != nil && read.read.tried == { .Image, .Files }) do return
+	app_anchor_events(app)
+	if !testing.expect(t, read.read.processing && tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+	app_results(app)
+	testing.expect(t, clipboard_head(app) == nil && app.run_next_id == 1, "the private file reaches the workflow")
+}
+
+@(test)
+darwin_clipboard_read_close_reuse_minimize_and_expiration_drop_late_replies :: proc(t: ^testing.T) {
+	app := clipboard_test_app(t)
+	if app == nil do return
+	editor: Editor
+	defer clipboard_test_read_editor_close(app, &editor)
+	if !clipboard_test_read_editor(t, app, &editor) || !clipboard_test_read_picture(t, &editor) do return
+	if !testing.expect(t, platform.clipboard_set_later(app.anchor, { text = "clipboard annotation" })) do return
+	app_anchor_events(app)
+	Cancel :: enum { Close, Replace, Minimize, Expire }
+
+	for change in Cancel {
+		editor_action(&editor, .Paste)
+		app_results(app)
+		app_anchor_events(app)
+		app_results(app) // No image: keep the ticket for the text request.
+		read := clipboard_head(app)
+		if !testing.expect(t, read != nil && read.read.id != 0 && read.read.tried == { .Image, .Text }) do return
+		clipboard_read_reply(app, {id = read.read.id, format = .Text, event_owner = editor.host.win})
+		testing.expect(t, read.read.id != 0, "ignore another window's reply even when its ID matches")
+
+		switch change {
+		case .Close:
+			editor_action(&editor, .Close)
+			editor_after_frame(&editor)
+			if !clipboard_test_read_picture(t, &editor) do return
+		case .Replace:
+			// A completed worker can still have an undelivered result when the document is replaced.
+			app_anchor_events(app)
+			if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+			if !clipboard_test_read_picture(t, &editor) do return
+		case .Minimize:
+			if !testing.expect(t, platform.set_offscreen_state(editor.host.win, .Minimized)) do return
+			clipboard_before_wait(app)
+			_ = platform.set_offscreen_state(editor.host.win, .Normal)
+		case .Expire:
+			clipboard_drain(app, read.deadline)
+		}
+		testing.expect(t, clipboard_head(app) == nil)
+		app_anchor_events(app)
+		app_results(app)
+		editor_after_frame(&editor)
+		_, idle := editor.paste.(Editor_Paste_Idle)
+		testing.expect(t, idle && editor.model.doc.shapes.count == 0, "a late reply cannot reach this document")
+	}
+
+	editor_action(&editor, .Paste)
+	app_results(app)
+	app_anchor_events(app)
+	app_results(app)
+	app_anchor_events(app)
+	if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, CLIPBOARD_TEST_BOUND)) do return
+	app_results(app)
+	editor_after_frame(&editor)
+	testing.expect(t, clipboard_head(app) == nil && editor.model.doc.shapes.count == 1, "a new paste still reaches the canvas")
+}

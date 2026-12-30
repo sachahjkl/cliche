@@ -297,12 +297,12 @@ record_notice_body :: proc(path: string, bytes, length_ms: i64, allocator: Alloc
 @(private = "file") RECORD_TICK :: time.Second
 
 // What a recording is asked to be. The strings are the recorder's once it is started.
-#if target.OS != .Darwin { Darwin_Record_Selection :: struct {} }
+#if target.OS != .Darwin { Record_Selection :: struct {} }
 
 Record_Job :: struct {
 	format:    Record_Format,
 	source:    capture.Stream_Source,
-	selection: Darwin_Record_Selection,
+	selection: Record_Selection,
 	kind:      Source, // the source's word in the file name (%s)
 	fps:       int, // MP4: frames a second at the most
 	gif_fps:   int,

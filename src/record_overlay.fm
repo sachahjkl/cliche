@@ -40,7 +40,7 @@ Record_Overlay_Decision :: enum u8 { None, Start, Stop, Cancel }
 Record_Overlay :: struct {
 	host:      host.Host,
 	outline:   Record_Outline,
-	selection: Darwin_Record_Selection,
+	selection: Record_Selection,
 	opened:    bool,
 	visible:   bool,
 	surface_state: Host_Surface_State,

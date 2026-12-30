@@ -9,7 +9,9 @@ The editor uses the resident app's loaded title bar preference. The default is a
 Trame reserves space on the left for the native window controls. A separate title bar leaves the editor content below it.
 The open and export controls stay in the wrapping toolbar.
 
-Each real editor publishes its own File, Edit and View commands. The native menu follows the key window, the document state and the active shortcut bindings. AppKit supplies the standard window and editing items. Order command availability reads the cached selection bounds. A native menu choice is checked again after the event pump, so it cannot start work after a close request or while a panel owns the window.
+Each real editor publishes its own File, Edit and View commands. The native menu follows the key window, the document state and the active shortcut bindings. AppKit supplies the standard window and editing items. Order command availability reads the cached selection bounds.
+
+Trame calls the target editor between complete builds. The editor applies the input prefix first and checks the command against that document. A command can change the state seen by later input in the same poll. An accepted close retires the remaining commands. The editor stays alive until delivery ends.
 
 AppKit can ask for commands before the first frame or while another editor is current.
 Query and close the palette and the shortcut sheet in the application's view registry with the target editor's instances.

@@ -198,12 +198,19 @@ editor_export_submit_darwin :: proc(ed: ^Editor) {
 	if !editor_export_join(ed, purpose) { editor_export_failed(ed, purpose, i18n.tr(WORKER_BUSY_TEXT)) }
 }
 
+editor_copy_cancel :: proc(ed: ^Editor) {
+	if ed.copy_ticket == 0 do return
+	clipboard_cancel(ed.app, ed.copy_ticket)
+	ed.copy_ticket = 0
+}
+
 editor_export_cancel_darwin :: proc(ed: ^Editor, announce: bool = true) {
 	ed.export_cancel_due = false
 	if !ed.exporting && !ed.export_wait do return
 	if editor_print_export_darwin(ed) { ed.print_owner = 0 }
 	editor_export_deadline_darwin(ed, false)
 	editor_export_join_drop(ed)
+	editor_copy_cancel(ed)
 	edit_export_free(&ed.app.shared.r, &ed.export)
 	editor_save_as_stop(ed)
 	memory.free(ed.save_path, context.allocator)
@@ -233,17 +240,6 @@ editor_insert_panel_result_darwin :: proc(data: rawptr, result: platform.Dialog_
 		if ed.insert_path != "" do return
 	}
 	app_announce(ed.app, .Bad, i18n.tr("The image could not be inserted"), "", &ed.host)
-}
-
-// Reading a native pasteboard can call its owner or convert a TIFF. Neither belongs in the event pump.
-editor_paste_native_darwin :: proc(ed: ^Editor, at: Edit_Vec) {
-	work := memory.new(Editor_Decode_Work) or { editor_decode_problem(ed); return }
-	run :: proc(data: rawptr) {
-		work := (^Editor_Decode_Work)(data)
-		editor_read_clipboard(work, nil)
-		editor_decode_publish(work)
-	}
-	if editor_decode_submit(ed, work, run) { ed.paste = Editor_Paste_Decoding { .work, .at } }
 }
 
 editor_insert_panel_take_darwin :: proc(ed: ^Editor) {

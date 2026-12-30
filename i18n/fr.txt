@@ -160,6 +160,27 @@ fr ce système ne lit pas de texte : installez Tesseract et ses langues (Linux),
 en this system has no H.264 encoder (a GPU's, or openh264)
 fr ce système n'a pas d'encodeur H.264 (celui d'un GPU, ou openh264)
 
+en Copied to the clipboard
+fr Copiée dans le presse-papiers
+
+en The picture cannot go to the clipboard
+fr L'image ne peut pas aller dans le presse-papiers
+
+en The text cannot go to the clipboard
+fr Impossible de copier le texte dans le presse-papiers
+
+en Uploaded: the address is on the clipboard
+fr En ligne : l'adresse est dans le presse-papiers
+
+en Uploaded
+fr En ligne
+
+en Nothing to upload
+fr Rien à mettre en ligne
+
+en The clipboard holds no picture, no file and no text.
+fr Le presse-papiers ne contient ni image, ni fichier, ni texte.
+
 en Select and move
 fr Sélectionner et déplacer
 
@@ -465,9 +486,6 @@ fr Certains effets n’ont pas pu être exportés. Réduisez la taille de l’om
 
 en The picture could not be exported
 fr Impossible d’exporter l’image
-
-en The picture cannot go to the clipboard
-fr L'image ne peut pas aller dans le presse-papiers
 
 en Reading the picture…
 fr Lecture de l'image…
@@ -778,9 +796,6 @@ fr Redimensionner
 en {} (Enter)
 fr {} (Entrée)
 
-en Copied to the clipboard
-fr Copiée dans le presse-papiers
-
 en The capture editor could not open.
 fr Impossible d’ouvrir l’éditeur de capture.
 
@@ -843,12 +858,6 @@ fr Non mise en ligne
 
 en no uploader is set up
 fr aucun hébergeur n'est configuré
-
-en Uploaded: the address is on the clipboard
-fr En ligne : l'adresse est dans le presse-papiers
-
-en Uploaded
-fr En ligne
 
 en Screenshot
 fr Capture d'écran
@@ -936,6 +945,27 @@ fr Mises en ligne
 
 en the file cannot be read
 fr le fichier ne peut pas être lu
+
+en The path is on the clipboard
+fr Le chemin est dans le presse-papiers
+
+en The paths are on the clipboard
+fr Les chemins sont dans le presse-papiers
+
+en The URL is on the clipboard
+fr L'URL est dans le presse-papiers
+
+en The URLs are on the clipboard
+fr Les URL sont dans le presse-papiers
+
+en The text is on the clipboard
+fr Le texte est dans le presse-papiers
+
+en The texts are on the clipboard
+fr Les textes sont dans le presse-papiers
+
+en The history or selection changed. Try copying again.
+fr L’historique ou la sélection a changé. Relancez la copie.
 
 en Stop and save
 fr Arrêter et sauvegarder
@@ -1174,24 +1204,6 @@ fr Les fichiers quittent le disque, sans passer par la corbeille. Leurs lignes r
 
 en Delete
 fr Supprimer
-
-en The path is on the clipboard
-fr Le chemin est dans le presse-papiers
-
-en The paths are on the clipboard
-fr Les chemins sont dans le presse-papiers
-
-en The URL is on the clipboard
-fr L'URL est dans le presse-papiers
-
-en The URLs are on the clipboard
-fr Les URL sont dans le presse-papiers
-
-en The text is on the clipboard
-fr Le texte est dans le presse-papiers
-
-en The texts are on the clipboard
-fr Les textes sont dans le presse-papiers
 
 en Cliche's keys
 fr Les touches de Cliche
@@ -2036,12 +2048,6 @@ fr la question ne peut pas être posée : aucune notification
 
 en answered No
 fr réponse : Non
-
-en Nothing to upload
-fr Rien à mettre en ligne
-
-en The clipboard holds no picture, no file and no text.
-fr Le presse-papiers ne contient ni image, ni fichier, ni texte.
 
 en The file dialog cannot open.
 fr Impossible d’ouvrir la fenêtre de sélection de fichier.

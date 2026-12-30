@@ -12,7 +12,7 @@ capture :: #import "trame:capture"
 @(private)
 Darwin_Record_Stream :: struct {
 	stream:    ^capture.Stream,
-	selection: Darwin_Record_Selection,
+	selection: Record_Selection,
 	pixels:    collections.Array(u8),
 }
 
@@ -22,7 +22,7 @@ darwin_record_stream :: proc(r: ^Recorder, session: ^capture.Session, fps: int) 
 	region, is_region := r.job.source.(capture.Stream_Region)
 	if !is_region do return { error = .Unsupported }
 	if region.rect != selection.region do return { error = .Gone }
-	if !darwin_record_exclusions_valid(selection.excluded) do return { error = .Controls }
+	if !record_exclusions_valid(selection.excluded) do return { error = .Controls }
 	if status := darwin_record_source_status(session, selection); status != .None {
 		return {error = record_error_of(status)}
 	}
@@ -37,8 +37,8 @@ darwin_record_stream :: proc(r: ^Recorder, session: ^capture.Session, fps: int) 
 }
 
 @(private = "file")
-darwin_record_source_status :: proc(session: ^capture.Session, selection: Darwin_Record_Selection) -> capture.Error {
-	valid := darwin_record_selection_valid(selection, capture.outputs(session))
+darwin_record_source_status :: proc(session: ^capture.Session, selection: Record_Selection) -> capture.Error {
+	valid := record_selection_valid(selection, capture.outputs(session))
 	if status := capture.access_status(); status != .None do return status
 	return valid ? .None: .Gone
 }

@@ -1,5 +1,7 @@
 #module cliche
 
+#import "base:target"
+
 // Pinned pictures: a picture kept over every other window, to read from while working elsewhere. Each pin is a window of
 // its own (app.pins), any number together, opened from the editor (Ctrl+T, its bar) or from a file (pin_picture: the
 // history's action).
@@ -70,6 +72,9 @@ Pin :: struct {
 	close\ _due: bool, // asked in a frame: acted on after it
 	save\  _due: bool,
 	shot:        Shot, // the picture (owned)
+	pixels:      ^Editor_Pixel_Source, // Owns shot's immutable pixels on macOS.
+	copy_due:    bool,
+	copy_ticket: u64,
 	tex:         render.Kept_Texture,
 	place:       Pin_Place,
 	placed:      bool, // the first build placed it (the window's size is known then)
@@ -161,8 +166,12 @@ pin_open :: proc(app: ^App, shot: Shot) {
 	// main window is always there before)
 	if shot.rgba == nil || shot.size.x <= 0 || shot.size.y <= 0 || app.shared.main == nil { shot_free(&shot); return }
 	if shot.scale <= 0 { shot.scale = 1 }
-	p       := (memory.new(Pin, context.allocator) or_else nil)
-	p^       = {.app, .shot}
+	p := memory.new(Pin, context.allocator) or { shot_free(&shot); return }
+	p^ = {.app, .shot}
+	#if target.OS == .Darwin {
+		p.pixels = editor_pixels_own(shot)
+		if p.pixels == nil { shot_free(&shot); memory.free(p, context.allocator); return }
+	}
 	p.on_top = host.host_open(&p.host, &app.shared, {title = APP_TITLE + " pin", overlay = true}, pin_build, p)
 	if !p.on_top {
 		// (no layer shell here: a normal window, as large as the picture)
@@ -172,7 +181,7 @@ pin_open :: proc(app: ^App, shot: Shot) {
 		size     = {max(size.x, PIN_WINDOW_LEAST.x), max(size.y, PIN_WINDOW_LEAST.y)}
 		if !host.host_open(&p.host, &app.shared, { title = i18n.tr("Pinned picture"), size = { int(size.x), int(size.y) } }, pin_build, p) {
 			app_announce(app, .Bad, i18n.tr("The picture cannot be pinned"), i18n.tr("No window can open."))
-			shot_free(&p.shot)
+			pin_pixels_drop(p)
 			memory.free(p, context.allocator)
 			return
 		}
@@ -186,7 +195,7 @@ pin_open :: proc(app: ^App, shot: Shot) {
 	if shot.size.x > most || shot.size.y > most {
 		app_announce(app, .Bad, i18n.tr("The picture cannot be pinned"), "")
 		app_host_close(app, &p.host)
-		shot_free(&p.shot)
+		pin_pixels_drop(p)
 		memory.free(p, context.allocator)
 		return
 	}
@@ -299,8 +308,9 @@ pins_close_all :: proc(app: ^App) {
 @(private = "file")
 pin_close :: proc(p: ^Pin) {
 	app := p.app
+	#if target.OS == .Darwin { clipboard_cancel(app, p.copy_ticket) }
 	render.kept_release(&p.tex)
-	shot_free(&p.shot)
+	pin_pixels_drop(p)
 	p.closed = true
 	// (no other thread wakes a window about to go)
 	app_wake_remove(app, p.host.win)
@@ -416,7 +426,10 @@ pin_build :: proc(h: ^host.Host, size: host.Vec2) {
 		ui.menu_open(PIN_MENU, p.menu_at)
 	}
 	if ui.menu(PIN_MENU) {
-		if ui.menu_item(i18n.tr("Copy the picture"), icon = lucide.CLIPBOARD_COPY).clicked { pin_copy(p) }
+		if ui.menu_item(i18n.tr("Copy the picture"), icon = lucide.CLIPBOARD_COPY).clicked && !p.copy_due {
+			#if target.OS == .Darwin { p.copy_ticket = clipboard_reserve(p.app, { notice = .Picture }) }
+			p.copy_due = true
+		}
 		if ui.menu_item(i18n.tr("Save the picture"), icon = lucide.SAVE).clicked { p.save_due = true }
 		ui.menu_separator()
 		if ui.menu_item(i18n.tr("Close the pinned picture"), platform.key_text(platform.Key.Escape), icon = lucide.X).clicked { p.close_due = true }
@@ -428,6 +441,10 @@ pin_build :: proc(h: ^host.Host, size: host.Vec2) {
 // closes it); a close is acted on.
 @(private = "file")
 pin_after_frame :: proc(p: ^Pin) {
+	if p.copy_due {
+		p.copy_due = false
+		pin_copy(p)
+	}
 	if p.save_due {
 		p.save_due = false
 		pin_save(p)
@@ -456,7 +473,26 @@ pin_after_frame :: proc(p: ^Pin) {
 // Its picture on the clipboard: its PNG made on the worker, as the editor's Ctrl+C (said where cliche says things).
 @(private = "file")
 pin_copy :: proc(p: ^Pin) {
-	worker_send(&p.app.worker, Job_Copy_Encode {shot = pin_shot_copy(p)})
+	#if target.OS == .Darwin {
+		ticket       := p.copy_ticket
+		p.copy_ticket = 0
+		if ticket == 0 || !worker_send(&p.app.worker, Job_Copy_Encode { .ticket, source = editor_pixels_retain(p.pixels) }) {
+			clipboard_cancel(p.app, ticket)
+			app_announce(p.app, .Bad, i18n.tr("The picture cannot go to the clipboard"), i18n.tr(WORKER_BUSY_TEXT), &p.host)
+		}
+	} else {
+		worker_send(&p.app.worker, Job_Copy_Encode {shot = pin_shot_copy(p)})
+	}
+}
+
+@(private = "file")
+pin_pixels_drop :: proc(p: ^Pin) {
+	if p.pixels != nil {
+		editor_pixels_release(p.pixels)
+		p.pixels, p.shot = nil, {}
+	} else {
+		shot_free(&p.shot)
+	}
 }
 
 // Its picture saved as the editor's Ctrl+S: the default folder and name.

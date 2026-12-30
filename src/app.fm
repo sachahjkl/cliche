@@ -55,12 +55,12 @@ Region_Use :: enum u8 { Picture, Record, Scroll }
 // The ids of the tray's recent entries: TRAY_RECENT_ID + their place in App.tray_recent (past Tray_Item's).
 TRAY_RECENT_ID :: 1000
 
-#if target.OS != .Darwin { Darwin_Resident :: struct {} }
+#if target.OS != .Darwin { Resident :: struct {} }
 
 App :: struct {
 	image_only: bool, // Standalone editor fixtures do not use resident commands.
 	editor_devtools_darwin: rawptr, // The resident owns the optional CDP session.
-	resident:     Darwin_Resident,
+	resident:     Resident,
 	prefs:        config.Prefs,
 	prefs_writer: config.User_Writer, // the preferences' file, written off this thread
 	prefs_path, workflows_path: string,
@@ -198,7 +198,7 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 		ctx_err.logger = {}
 		context        = ctx_err
 		#if target.OS == .Darwin {
-			darwin_startup_failed(app, program)
+			startup_failed(app, program)
 		} else {
 			instance.serve_closing_begin(app.server)
 			worker_stop(&app.worker)
@@ -216,7 +216,7 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 		prefs_page.themes_file_init(&app.themes_file, themes_file(), themes())
 		views_start(app, views_path())
 	} else {
-		darwin_resident_start(app)
+		resident_start(app)
 	}
 	licence_init(app)
 	history_start(app)
@@ -240,7 +240,6 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 		app_prewarm(app)
 		app_wait(app)
 		app_anchor_events(app)
-		#if target.OS == .Darwin { darwin_resident_input(app) }
 		#if target.OS != .Darwin { app_inbox(app) }
 		app_tray(app)
 		app_results(app)
@@ -251,15 +250,16 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 		app_tray_follow(app)
 		app_frames(app)
 		#if target.OS == .Darwin {
-			darwin_documents_take(app)
-			darwin_quit_follow(app)
+			if !app.quit { history_copy_capture_step(app) }
+			documents_take(app)
+			quit_follow(app)
 		}
 		app_prefs_save(app)
 		updates_follow(app)
 	}
 
 	#if target.OS == .Darwin {
-		darwin_resident_end(app, program)
+		resident_end(app, program)
 		app_free(app)
 		return true
 	} else {
@@ -376,7 +376,7 @@ app_prepare :: proc(data: rawptr) {
 
 app_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
-	#if target.OS == .Darwin { darwin_resident_free(&app.resident) }
+	#if target.OS == .Darwin { resident_free(&app.resident) }
 	memory.free(app.prefs_path, heap)
 	memory.free(app.workflows_path, heap)
 
@@ -417,7 +417,12 @@ app_prewarm :: proc(app: ^App) {
 
 // The shown windows' frames, else the anchor: what ends the wait is a wake of any window (app_wake), input, the tray.
 app_wait :: proc(app: ^App) {
+	#if target.OS == .Darwin { clipboard_before_wait(app) }
 	if inbox_due(app) || app.worker.more_results do return
+	#if target.OS == .Darwin {
+		// The shown hosts do not include the anchor, which has to pump its native writes and replies.
+		if app.resident.clipboard_due || app.history_window.copy_capture.ticket != 0 || platform.events_waiting(app.anchor) do return
+	}
 	shown := collections.array_make(^host.Host, 4, context.temp_allocator)
 
 	for w in collections.to_slice(&app.overlay.windows) { if w.visible { _ = collections.append(&shown, &w.host) } }
@@ -454,6 +459,11 @@ app_frames :: proc(app: ^App) {
 	// (by index: an editor's Done may open another editor, appended meanwhile; the pointers stay)
 	for i := 0; i < app.editors.count; i += 1 {
 		ed := app.editors.data[i]
+		#if target.OS == .Darwin {
+			if paste, pending := ed.paste.(Editor_Paste_Ordered); pending && !editor_clipboard_available(ed) {
+				editor_paste_ordered_stop(ed, paste)
+			}
+		}
 		if !ed.visible do continue
 		host.host_frame(&ed.host)
 		render.trace_mark("editor frame")
@@ -581,6 +591,7 @@ host_surface_on_show :: proc(state: ^Host_Surface_State, shown_again: ^u32, need
 // Hides `h` and records when host_hide drops its renderer surface.
 app_host_hide :: proc(h: ^host.Host, surface: ^Host_Surface_State) {
 	if h == nil || h.win == nil do return
+	#if target.OS == .Darwin { ui.clipboard_cancel(&h.state) }
 	if host_surface_on_hide(platform.is_window_visible(h.win), h.win.offscreen) == .Dropped {
 		surface^ = .Dropped
 	}
@@ -656,12 +667,12 @@ app_command :: proc(app: ^App, verb: Verb, token: string, path: string = "") {
 	case .Setup: setup_show(app)
 	case .Quit: app_request_quit(app)
 	case .Open_Image:
-		#if target.OS == .Darwin { if path != "" { darwin_open_image(app, path) } }
+		#if target.OS == .Darwin { if path != "" { open_image(app, path) } }
 	}
 }
 
 app_request_quit :: proc(app: ^App) {
-	#if target.OS == .Darwin { darwin_quit_request(app) } else { inbox_pause(app, true); app.quit = true }
+	#if target.OS == .Darwin { quit_request(app) } else { inbox_pause(app, true); app.quit = true }
 }
 
 // The activation token for a window shown now ("" none; the caller owns it).
@@ -759,7 +770,10 @@ app_countdown :: proc(app: ^App, r: Result_Countdown) {
 // The worker's results, in order.
 app_results :: proc(app: ^App) {
 	batch := worker_take(&app.worker)
-	if len(batch) == 0 do return
+	if len(batch) == 0 {
+		#if target.OS == .Darwin { clipboard_drain(app) }
+		return
+	}
 
 	for r in batch {
 		switch v in r {
@@ -782,6 +796,10 @@ app_results :: proc(app: ^App) {
 			workflow_preview_picture(app, v)
 		case Result_Copy_Encoded:
 			editor_copied(app, v)
+		case Result_Clipboard_Text:
+			#if target.OS == .Darwin { clipboard_prepared(app, v.ticket, v.write) }
+		case Result_Clipboard_Read:
+			#if target.OS == .Darwin { clipboard_read_prepared(app, v.work) }
 		case Result_Thumbnail:
 			workflow_thumbnail_result(app, v)
 		case Result_History:
@@ -814,6 +832,7 @@ app_results :: proc(app: ^App) {
 		}
 	}
 
+	#if target.OS == .Darwin { clipboard_drain(app) }
 	workflows_retry_admission(app)
 	if app.integration_refused { app_integrate(app, force = true) }
 }
@@ -901,8 +920,16 @@ app_color_picked :: proc(app: ^App, c: [4]u8, rgb: bool) {
 	if !app_step(app, Flow_Picked {}) do return
 	overlay_hide(app)
 	app_desktop_drop(app)
-	text := color_pick_text(c, rgb)
-	if !platform.clipboard_set(app.anchor, { .text }) {
+	#if target.OS == .Darwin {
+		clipboard_text_send(app, {notice = .Colour, colour = c, .rgb})
+	} else {
+		text := color_pick_text(c, rgb)
+		app_colour_copied(app, text, platform.clipboard_set(app.anchor, {.text}))
+	}
+}
+
+app_colour_copied :: proc(app: ^App, text: string, ok: bool) {
+	if !ok {
 		app_announce(app, .Bad, i18n.tr("The colour cannot go to the clipboard"), text)
 		return
 	}
@@ -1021,15 +1048,50 @@ app_outcome :: proc(app: ^App) {
 }
 
 // The anchor's events: the shortcuts' presses (Windows: a hotkey is a window's event).
-@(private = "file")
+@(private)
 app_anchor_events :: proc(app: ^App) {
-	for e in platform.poll_events(app.anchor, false) {
+	events := platform.poll_events(app.anchor, false)
+	#if target.OS == .Darwin {
+		// The anchor has no frame to consume its paint requests.
+		_ = platform.take_paint_request(app.anchor)
+		resident_input(app)
+	}
+
+	for index in 0..=len(events) {
+		#if target.OS == .Darwin {
+			position := platform.next_menu_index(app.anchor)
+			// A shortcut from the prefix can change the state seen by the next command.
+			if position >= 0 && position <= index {
+				app_shortcuts_take(app)
+				position = platform.next_menu_index(app.anchor)
+			}
+
+			// Several commands can share a position, including the end of the poll.
+			for position >= 0 && position <= index {
+				command := platform.take_menu_command(app.anchor, context.temp_allocator)
+				if command == "" do break
+				resident_menu_command(app, command)
+				position = platform.next_menu_index(app.anchor)
+			}
+		}
+		if index == len(events) do break
+		e := events[index]
 		// (Escape, taken from the desktop while a scrolling capture runs: not one of the shortcuts' ids)
 		if e.kind == .Hotkey && e.hotkey == SCROLL_ESCAPE_HOTKEY {
 			app_scroll_cancel(app)
 			continue
 		}
 		if shortcuts.feed(app.shortcuts, e) do continue
+		#if target.OS == .Darwin {
+			if e.kind == .Clipboard_Data {
+				if e.clipboard.write {
+					_ = clipboard_reply_take(app, e.clipboard)
+				} else {
+					clipboard_read_reply(app, e.clipboard)
+				}
+				continue
+			}
+		}
 		// (a clipboard read for a run, an Ask node's answer, a click on the last run's notification)
 		if workflow_anchor_event(app, e) do continue
 		if e.kind == .Notification_Click {
@@ -1248,7 +1310,7 @@ app_prefs_changed :: proc(app: ^App) {
 	app_integrate(app, force = false)
 	app_title_follow(app)
 	history_prefs_changed(app)
-	#if target.OS == .Darwin { if app.anchor != nil { darwin_resident_menu_publish(app) } }
+	#if target.OS == .Darwin { if app.anchor != nil { resident_menu_publish(app) } }
 }
 
 // Once a turn of the loop: the preferences changed since the last text go to the writer's thread.
@@ -1301,7 +1363,7 @@ app_import_uploader :: proc(app: ^App) {
 }
 
 app_upload_files :: proc(app: ^App) {
-	#if target.OS == .Darwin { darwin_upload_files(app) } else { workflow_from_files(app) }
+	#if target.OS == .Darwin { upload_files(app) } else { workflow_from_files(app) }
 }
 
 // cliche's launcher and its start with the session as the preferences say: at the start (the files may have gone),

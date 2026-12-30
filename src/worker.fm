@@ -38,7 +38,7 @@ Job_Save :: struct {
 	control:  ^Save_Control,
 	borrowed: bool, // the editor keeps shot.rgba until the save result
 }
-Job_Copy_Encode :: struct { editor: u64, shot: Shot, export: Edit_Export } // an editor's Ctrl+C (Editor.id): its PNG for the clipboard
+Job_Copy_Encode :: struct { editor, ticket: u64, shot: Shot, export: Edit_Export, source: ^Editor_Pixel_Source }
 // An editor's Save as (Editor.id): the picture to `path` in `format` (quality, 0 to 1: JPEG and WebP); owned by the job.
 Job_Save_As :: struct { editor: u64, shot: Shot, path: string, format: Save_Format, quality: f32, control: ^Save_Control }
 // An editor's Upload (Editor.id): the picture to the host named `uploader` ("": the built-in one), the file's name from
@@ -56,7 +56,7 @@ Job_Integrate :: struct { menu, autostart: bool } // cliche's launcher and its s
 Job_Setup_Facts :: struct {} // whether this cliche is the installed copy
 Job_Setup_Updated :: struct { version: string } // an update in place: the install's manifest and record say it (owned)
 
-Job :: union { Job_History, Job_Open, Job_Grab, Job_Crop, Job_Save, Job_Save_As, Job_Upload, Job_Copy_Encode, Job_Write, Job_Node, Job_Thumbnail, Job_Workflows_Load, Job_Picture_Load, Job_Open_Folder, Job_Integrate, Job_Uploaders, Job_Import_Uploader, Job_Save_Uploader, Job_Delete_Uploader, Job_Setup_Facts, Job_Setup_Updated, Job_Run_Input, Job_Combine, Job_Scroll_Frame, Job_Scroll_End }
+Job :: union { Job_History, Job_Open, Job_Grab, Job_Crop, Job_Save, Job_Save_As, Job_Upload, Job_Copy_Encode, Job_Clipboard_Text, Job_Clipboard_Read, Job_Write, Job_Node, Job_Thumbnail, Job_Workflows_Load, Job_Picture_Load, Job_Open_Folder, Job_Integrate, Job_Uploaders, Job_Import_Uploader, Job_Save_Uploader, Job_Delete_Uploader, Job_Setup_Facts, Job_Setup_Updated, Job_Run_Input, Job_Combine, Job_Scroll_Frame, Job_Scroll_End }
 
 // An empty folder leaves the previous destination intact when a capture reports a backend change.
 Result_Opened :: struct { error: capture.Error, backend: capture.Backend, default_folder: string }
@@ -76,14 +76,14 @@ Result_Desktop :: struct {
 Result_Shot :: struct { error: Flow_Error, shot: Shot }
 
 // An editor's Ctrl+C (`editor`: its Editor.id): the picture and its PNG, which the interface's thread puts on the clipboard (owned).
-Result_Copy_Encoded :: struct { editor: u64, shot: Shot, png: []u8 }
+Result_Copy_Encoded :: struct { editor, ticket: u64, shot: Shot, png: []u8, write: ^platform.Clipboard_Write }
 
 // An editor's Ctrl+S or Save as is written (`editor`: its Editor.id; save module's Saved, its strings owned).
 Result_Saved :: struct { editor: u64, attempt: tasks.Attempt, using saved: Saved }
 
 // An editor's Upload is done (`editor`: its Editor.id): the address (owned, "" when it failed), why not (owned), the
 // picture's size and its source (the history's entry).
-Result_Uploaded :: struct { editor: u64, url, problem: string, size: [2]int, source: Source }
+Result_Uploaded :: struct { editor: u64, url, problem: string, size: [2]int, source: Source, url_owner: ^History_Text_Owner }
 
 // The workflows read: the list (owned), and why the file could not be used ("" none; owned).
 Result_Workflows :: struct { workflows: Workflows, problem: string }
@@ -106,7 +106,7 @@ Result_Setup_Facts :: struct { installed: bool }
 // A capture's delay counted down: `seconds` left before the picture (0: it is taken now, the countdown's notice goes).
 Result_Countdown :: struct { seconds: int }
 
-Result :: union { Result_History, Result_Opened, Result_Desktop, Result_Shot, Result_Saved, Result_Uploaded, Result_Copy_Encoded, Result_Thumbnail, Result_Written, Result_Node, Result_Workflows, Result_Picture, Result_Integrated, Result_Uploaders, Result_Setup_Facts, Result_Countdown, Result_Run_Input, Result_Combined, Result_Scroll_Frame, Result_Scroll_Done }
+Result :: union { Result_History, Result_Opened, Result_Desktop, Result_Shot, Result_Saved, Result_Uploaded, Result_Copy_Encoded, Result_Clipboard_Text, Result_Clipboard_Read, Result_Thumbnail, Result_Written, Result_Node, Result_Workflows, Result_Picture, Result_Integrated, Result_Uploaders, Result_Setup_Facts, Result_Countdown, Result_Run_Input, Result_Combined, Result_Scroll_Frame, Result_Scroll_Done }
 
 // Keep four frames of ordinary results and one independent frame of clipboard results in flight.
 WORKER_RESULT_BATCH :: 16
@@ -443,7 +443,23 @@ worker_do :: proc(item: ^Worker_Item, open: proc(Allocator) -> (^capture.Session
 	case Job_Copy_Encode:
 		job := v
 		if job.export.recorded { job.shot = edit_export_shot(&job.export, job.shot.source) }
+		#if target.OS == .Darwin {
+			shot := job.shot
+			if job.source != nil { shot = job.source.shot }
+			write := platform.clipboard_write_prepare({image = platform.Clipboard_Image {rgba = shot.rgba, size = shot.size}})
+			editor_pixels_release(job.source)
+			shot_free(&job.shot)
+			return Result_Copy_Encoded {ticket = job.ticket, .write}
+		}
 		return Result_Copy_Encoded {editor = job.editor, shot = job.shot, png = png.encode(job.shot.rgba, job.shot.size.x, job.shot.size.y, .Fast)}
+	case Job_Clipboard_Text:
+		defer history_text_release(v.text)
+		text := v.command
+		if v.text != nil { text = v.text.text }
+		if v.pick_colour { text = color_pick_text(v.colour, v.rgb) }
+		return Result_Clipboard_Text {ticket = v.ticket, write = platform.clipboard_write_prepare({.text}, text_present = true)}
+	case Job_Clipboard_Read:
+		#if target.OS == .Darwin { return clipboard_read_work(v.work) }
 	case Job_Write:
 		ok := write_file(v.path, transmute([]u8) v.text)
 		memory.free(v.text, context.allocator)
@@ -582,7 +598,12 @@ job_free :: proc(j: ^Job) {
 	#partial switch &v in j {
 	case Job_Copy_Encode:
 		shot_free(&v.shot)
+		editor_pixels_release(v.source)
 		edit_export_pixels_free(&v.export)
+	case Job_Clipboard_Text:
+		history_text_release(v.text)
+	case Job_Clipboard_Read:
+		#if target.OS == .Darwin { clipboard_read_discard(v.work) }
 	case Job_Thumbnail:
 		flowgraph.value_release(&v.input)
 	case Job_Save:
@@ -627,8 +648,17 @@ result_free :: proc(r: ^Result) {
 	case Result_Shot: shot_free(&v.shot)
 	case Result_Scroll_Done: shot_free(&v.shot)
 	case Result_Saved: memory.free(v.path, context.allocator); memory.free(v.problem, context.allocator)
-	case Result_Uploaded: memory.free(v.url, context.allocator); memory.free(v.problem, context.allocator)
-	case Result_Copy_Encoded: shot_free(&v.shot); memory.free(v.png, context.allocator)
+	case Result_Uploaded:
+		if v.url_owner == nil { memory.free(v.url, context.allocator) } else { history_text_release(v.url_owner) }
+		memory.free(v.problem, context.allocator)
+	case Result_Copy_Encoded:
+		shot_free(&v.shot)
+		memory.free(v.png, context.allocator)
+		platform.clipboard_write_destroy(v.write)
+	case Result_Clipboard_Text:
+		platform.clipboard_write_destroy(v.write)
+	case Result_Clipboard_Read:
+		#if target.OS == .Darwin { clipboard_read_discard(v.work) }
 	case Result_Thumbnail: memory.free(v.thumbnail, context.allocator)
 	case Result_Node: result_node_free(&v)
 	case Result_Run_Input: result_run_input_free(&v)

@@ -155,28 +155,55 @@ a_long_text_is_cut_on_a_character :: proc(t: ^testing.T) {
 
 @(test)
 the_file_reads_back_what_it_wrote :: proc(t: ^testing.T) {
+	GIF_ID :: 9 // Leave a gap after the sample IDs.
+	GIF_TIME_MS :: 9_000 // Keep the GIF newer than the sample entries.
+	GIF_SIZE :: [2]int {640, 480} // Use different dimensions to catch a swapped width and height.
+	GIF_LENGTH_MS :: 4_200 // Use a nonzero duration distinct from the timestamp.
+	ENTRY_CAP :: 100 // Keep every sample entry and the GIF.
+	HEADER_LINES :: 1 // The header adds a line even without an entry.
+
 	h: History
 	defer history_destroy(&h)
 	sample(&h)
-	odd := entry(9, 9000, .Gif, path = "/p/a\tb\\c.gif", text = "line\nnext\r\\t")
-	odd.size, odd.length_ms = {640, 480}, 4200
-	history_add(&h, odd, 100)
-	text, err := history_format(collections.to_slice(&h.entries), context.temp_allocator)
+	// Exercise all four escapes and distinguish a literal backslash-t from a tab.
+	gif := entry(GIF_ID, GIF_TIME_MS, .Gif, path = "/p/a\tb\\c.gif", text = "line\nnext\r\\t")
+	gif.size, gif.length_ms = GIF_SIZE, GIF_LENGTH_MS
+	if !testing.expect(t, history_add(&h, gif, ENTRY_CAP)) do return
+	serialized, err := history_format(collections.to_slice(&h.entries), context.temp_allocator)
 	if !testing.expect(t, err == .None) do return
-	testing.expect_value(t, strings.count(text, "\n"), h.entries.count + 1)
-	back, ok := history_parse(text)
+	testing.expect_value(t, strings.count(serialized, "\n"), h.entries.count + HEADER_LINES)
+	back, ok := history_parse(serialized)
 	if !testing.expect(t, ok) do return
 	defer {
 		for &e in collections.to_slice(&back) { history_entry_free(&e) }
 
 		collections.destroy(&back)
 	}
-	testing.expect_value(t, back.count, h.entries.count)
+	if !testing.expect_value(t, back.count, h.entries.count) do return
 
-	for e, i in collections.to_slice(&back) {
-		want     := h.entries.data[i]
-		want.path = path_native(want.path, context.temp_allocator) // (Windows reads "/p/x" back as "\p\x")
-		testing.expect_value(t, e, want)
+	expect_read_owner :: proc(t: ^testing.T, field, value: string, owner, original_owner: ^History_Text_Owner) {
+		if value == "" {
+			testing.expect(t, owner == nil, field)
+			return
+		}
+		if !testing.expect(t, owner != nil, field) do return
+		testing.expect(t, owner != original_owner, field)
+		// Equal contents alone do not prove that the field refers to the owner's allocation.
+		testing.expect(t, len(value) == len(owner.text) && raw_data(value) == raw_data(owner.text), field)
+	}
+
+	for read, index in collections.to_slice(&back) {
+		original := h.entries.data[index]
+		expect_read_owner(t, "path", read.path, read.path_owner, original.path_owner)
+		expect_read_owner(t, "url", read.url, read.url_owner, original.url_owner)
+		expect_read_owner(t, "text", read.text, read.text_owner, original.text_owner)
+
+		// Compare values without changing the entries that release the owners.
+		actual, expected := read, original
+		actual.path_owner, actual.url_owner, actual.text_owner       = nil, nil, nil
+		expected.path_owner, expected.url_owner, expected.text_owner = nil, nil, nil
+		expected.path = path_native(original.path, context.temp_allocator) // Windows reads "/p/x" back as "\p\x".
+		testing.expect_value(t, actual, expected)
 	}
 }
 
@@ -246,18 +273,27 @@ history_load_owns_an_independent_indexed_snapshot :: proc(t: ^testing.T) {
 	disk := History_Disk {loaded = true}
 	defer history_disk_free(&disk)
 	CAP :: 2 // Keep both entries to check their order in the snapshot.
-	history_add(&disk.history, entry(10, 1000, .Text, text = "old"), CAP)
-	history_add(&disk.history, entry(50, 5000, .Text, text = "new"), CAP)
+	// Use distinct IDs to check entry order and look up the newest entry by ID.
+	OLD_ID :: u64(10)
+	NEW_ID :: u64(50)
+	// Give the entries distinct times in milliseconds, in oldest-first order.
+	OLD_STAMP :: 1_000
+	NEW_STAMP :: 5_000
+	history_add(&disk.history, entry(OLD_ID, OLD_STAMP, .Text, text = "old"), CAP)
+	history_add(&disk.history, entry(NEW_ID, NEW_STAMP, .Text, text = "new"), CAP)
 	reply, has := history_job_run(&disk, History_Load {cap = CAP})
 	defer history_result_free(&reply)
 	loaded, typed := reply.(History_Loaded)
 	if !testing.expect(t, has && typed && loaded.ok) do return
 	testing.expect_value(t, loaded.history.entries.count, CAP)
-	testing.expect_value(t, loaded.history.entries.data[0].id, u64(10))
-	testing.expect_value(t, loaded.history.entries.data[1].id, u64(50))
-	testing.expect_value(t, history_find(&loaded.history, 50).text, "new")
-	testing.expect(t, raw_data(history_find(&loaded.history, 50).text) != raw_data(history_find(&disk.history, 50).text))
-	testing.expect(t, history_new_id(&loaded.history, 0) > 50)
+	testing.expect_value(t, loaded.history.entries.data[0].id, OLD_ID)
+	testing.expect_value(t, loaded.history.entries.data[1].id, NEW_ID)
+	snapshot := history_find(&loaded.history, NEW_ID)
+	testing.expect(t, snapshot != history_find(&disk.history, NEW_ID), "own separate entries and retain immutable fields")
+	history_disk_free(&disk)
+	testing.expect_value(t, snapshot.text, "new")
+	// A zero clock value forces the next ID to come from the snapshot's last ID.
+	testing.expect(t, history_new_id(&loaded.history, 0) > NEW_ID)
 }
 
 @(test)

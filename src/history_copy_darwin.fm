@@ -1,0 +1,152 @@
+#module cliche
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/darwin"
+#import "trame:host"
+#import "trame:i18n"
+#import "trame:platform"
+#import "trame:ui"
+
+history_copy_capture_start :: proc(app: ^App, action: History_Action) {
+	window := &app.history_window
+	if window.copy_capture.ticket != 0 {
+		history_command_refused(app)
+		return
+	}
+	rows        := history_rows(app)
+	selection   := history_selection(window)
+	cursor_only := ui.item_selection_count(selection, rows) == 0
+	first, end  := 0, rows.count
+	if cursor_only {
+		if selection.sel < 0 || selection.sel >= end do return
+		first, end = selection.sel, selection.sel + 1
+	}
+	if first >= end do return
+	ticket := clipboard_reserve(app, {notice = .History_Text})
+	if ticket == 0 { history_command_refused(app); return }
+	capture := History_Copy_Capture {
+		.ticket, .action, history_version = window.history.version, selection_version = selection.version,
+		rows_version = window.copy_rows_version, view = window.mode_built,
+		next_row = first, end_row = end, .cursor_only,
+		job = {.ticket, separator = "\n"},
+	}
+	switch action {
+	case .Copy_Path:
+		capture.job.one     = i18n.later("The path is on the clipboard")
+		capture.job.several = i18n.later("The paths are on the clipboard")
+	case .Copy_Url:
+		capture.job.one     = i18n.later("The URL is on the clipboard")
+		capture.job.several = i18n.later("The URLs are on the clipboard")
+	case .Copy_Text:
+		capture.job.separator = "\n\n"
+		capture.job.one       = i18n.later("The text is on the clipboard")
+		capture.job.several   = i18n.later("The texts are on the clipboard")
+	case:
+		clipboard_cancel(app, ticket)
+		return
+	}
+	window.copy_capture = capture
+}
+
+history_copy_capture_cancel :: proc(app: ^App) {
+	capture := &app.history_window.copy_capture
+	clipboard_cancel(app, capture.ticket)
+	history_copy_parts_discard(capture.job.parts)
+	capture^ = {}
+}
+
+history_copy_capture_step :: proc(app: ^App) {
+	window  := &app.history_window
+	capture := &window.copy_capture
+	if capture.ticket == 0 do return
+	selection := history_selection(window)
+	if capture.history_version != window.history.version || capture.selection_version != selection.version ||
+	capture.rows_version != window.copy_rows_version || capture.view != window.mode_built {
+		history_copy_capture_cancel(app)
+		history_status(window, i18n.tr("The history or selection changed. Try copying again."))
+		host.host_settle(&window.host)
+		return
+	}
+	rows := history_rows(app)
+	// Limit both selection lookups and retained values between event-loop turns.
+	ROWS_PER_TURN :: HISTORY_COPY_PARTS_CAPACITY
+	end := min(capture.next_row + ROWS_PER_TURN, capture.end_row)
+
+	for row in capture.next_row..<end {
+		if !capture.cursor_only && !ui.item_selection_has(selection, rows, row) do continue
+		entry := history_find(&window.history, ui.item_rows_id(rows, row))
+		if entry == nil do continue
+		owner := switch capture.action {
+		case .Copy_Path: entry.path_owner
+		case .Copy_Url: entry.url_owner
+		case: entry.text_owner
+		}
+		if owner == nil do continue
+		if capture.tail == nil || capture.tail.count == len(capture.tail.owners) {
+			part := memory.new(History_Copy_Parts) or {
+				history_copy_capture_cancel(app)
+				history_command_refused(app)
+				return
+			}
+			part.allocator = context.allocator
+			if capture.tail == nil { capture.job.parts = part } else { capture.tail.next = part }
+			capture.tail = part
+		}
+		capture.tail.owners[capture.tail.count] = history_text_hold(owner)
+		capture.tail.count += 1
+		capture.job.count  += 1
+	}
+
+	capture.next_row = end
+	if end != capture.end_row do return
+	job     := capture.job
+	capture^ = {}
+	if job.count == 0 {
+		clipboard_cancel(app, job.ticket)
+	} else if !worker_send(&app.worker, Job_History(job)) {
+		clipboard_cancel(app, job.ticket)
+		history_command_refused(app)
+	}
+}
+
+history_copy_parts_free :: proc(parts: ^History_Copy_Parts) {
+	part := parts
+
+	for part != nil {
+		for owner in part.owners[:part.count] { history_text_release(owner) }
+
+		next := part.next
+		memory.free(part, part.allocator)
+		part = next
+	}
+}
+
+history_copy_parts_discard :: proc(parts: ^History_Copy_Parts) {
+	if parts == nil do return
+	dispose :: proc "c" (data: rawptr) {
+		context = Context {allocator = os.heap_allocator()}
+		history_copy_parts_free((^History_Copy_Parts)(data))
+	}
+	queue := darwin.dispatch_get_global_queue(darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT, 0)
+	darwin.dispatch_async_f(queue, parts, dispose)
+}
+
+history_copy_prepare :: proc(job: History_Copy_Text) -> (result: History_Text_Prepared) {
+	result.ticket = job.ticket
+	values       := memory.make_slice(string, job.count, context.temp_allocator) or { return }
+	index        := 0
+
+	for part := job.parts; part != nil; part = part.next {
+		for owner in part.owners[:part.count] {
+			values[index] = owner.text
+			index        += 1
+		}
+	}
+
+	text        := strings.join(values, job.separator, context.temp_allocator) or { return }
+	result.write = platform.clipboard_write_prepare({.text}, text_present = true)
+	result.success = job.count == 1 ?job.one: job.several
+	return
+}

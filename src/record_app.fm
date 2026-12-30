@@ -84,7 +84,7 @@ app_record_step :: proc(app: ^App, e: Record_Event) -> bool {
 app_record_chosen :: proc(app: ^App, r: Rect) {
 	app_step(app, Flow_Cancelled {})
 	#if target.OS == .Darwin {
-		selection        := darwin_record_selection(app.desktop.outputs, r)
+		selection        := record_selection(app.desktop.outputs, r)
 		app.record_output = selection.output
 		app.record_region = selection.region
 		app.record_overlay.selection = selection
@@ -134,8 +134,8 @@ app_record_start :: proc(app: ^App, confirmed: bool = false, submit: proc(app: ^
 @(private = "file")
 app_record_submit :: proc(app: ^App) -> Record_Error {
 	#if target.OS == .Darwin {
-		selection := darwin_record_windows(app)
-		if !darwin_record_exclusions_valid(selection.excluded) do return .Controls
+		selection := record_windows(app)
+		if !record_exclusions_valid(selection.excluded) do return .Controls
 	}
 	s := &app.settings
 	job := Record_Job {

@@ -1,5 +1,7 @@
 #module cliche
 
+#import "base:target"
+
 // The catalog of node kinds, as trame:flowgraph's data (docs/flowgraph.md of the toolkit): for each, its icon, its title,
 // its group, its ports and its parameters. The edits, the file, the run, the inspector (ui.node_inspector) and the add
 // palette (ui.flow_palette) read it, with no code per kind. node_summary gives a node's subtitle; workflow ops module does
@@ -47,6 +49,7 @@ Node_Place :: enum u8 { Worker, Interface, Editor, Question, Run }
 @(private = "file") PLACE_EDITOR :: u8(Node_Place.Editor)
 @(private = "file") PLACE_QUESTION :: u8(Node_Place.Question)
 @(private = "file") PLACE_RUN :: u8(Node_Place.Run)
+@(private = "file") COPY_TEXT_PLACE :: PLACE_WORKER if target.OS == .Darwin else PLACE_INTERFACE
 
 // The Capture node's outputs: what the run starts from comes out of one of them (Run_Origin). A capture gives a
 // picture; the clipboard a picture, a file or a text; a file chosen to upload, a file.
@@ -206,7 +209,7 @@ CATALOG := flowgraph.Catalog {
 				{name = "source", title = i18n.later("Source"), type = .Choice, choices = {i18n.later("Region"), i18n.later("Screen"), i18n.later("Window"), i18n.later("All screens"), i18n.later("Last region")}},
 			}},
 
-		{name = "copy_image", title = i18n.later("Copy image"), group = i18n.later("Outputs"), icon = lucide.COPY, tags = {"clipboard", "paste"}, inputs = {{name = i18n.later("picture"), kind = PORT_IMAGE}, {name = i18n.later("when"), kind = flowgraph.ACTION}}, outputs = {{name = i18n.later("picture"), kind = PORT_IMAGE}, DONE_OUTPUT}, place = PLACE_WORKER, effect = true}, // (the worker encodes its PNG; the interface sets the clipboard: workflow_node_result)
+		{name = "copy_image", title = i18n.later("Copy image"), group = i18n.later("Outputs"), icon = lucide.COPY, tags = {"clipboard", "paste"}, inputs = {{name = i18n.later("picture"), kind = PORT_IMAGE}, {name = i18n.later("when"), kind = flowgraph.ACTION}}, outputs = {{name = i18n.later("picture"), kind = PORT_IMAGE}, DONE_OUTPUT}, place = PLACE_WORKER, effect = true},
 		{name = "save_file", title = i18n.later("Save file"), group = i18n.later("Outputs"), icon = lucide.SAVE, tags = {"disk", "png", "write", "folder"}, inputs = {{name = i18n.later("picture"), kind = PORT_IMAGE}, {name = i18n.later("when"), kind = flowgraph.ACTION}}, outputs = {{name = i18n.later("file"), kind = PORT_FILE}, DONE_OUTPUT}, place = PLACE_WORKER, effect = true, params = {
 				{name = "folder", title = i18n.later("Folder"), type = .Folder, placeholder = i18n.later("The default folder (Settings, Save)")},
 				{name = "name", title = i18n.later("File name"), type = .Text, placeholder = i18n.later("The default name (Settings, Save)")},
@@ -230,7 +233,7 @@ CATALOG := flowgraph.Catalog {
 		{name = "share_url", title = i18n.later("Share URL"), group = i18n.later("Outputs"), icon = lucide.SHARE_2, tags = {"share", "link", "address", "post", "sxcu", "sharing service"}, inputs = {{name = i18n.later("address"), kind = PORT_TEXT}, {name = i18n.later("when"), kind = flowgraph.ACTION}}, outputs = {{name = i18n.later("address"), kind = PORT_URL}, DONE_OUTPUT}, place = PLACE_WORKER, effect = true, params = {
 				{name = "service", title = i18n.later("Service"), type = .List, placeholder = i18n.later("The first sharing service")},
 			}},
-		{name = "copy_text", title = i18n.later("Copy text"), group = i18n.later("Outputs"), icon = lucide.CLIPBOARD_COPY, tags = {"clipboard", "url", "address", "link"}, inputs = {{name = i18n.later("text"), kind = PORT_TEXT}, {name = i18n.later("when"), kind = flowgraph.ACTION}}, outputs = {{name = i18n.later("text"), kind = PORT_TEXT}, DONE_OUTPUT}, place = PLACE_INTERFACE, effect = true},
+		{name = "copy_text", title = i18n.later("Copy text"), group = i18n.later("Outputs"), icon = lucide.CLIPBOARD_COPY, tags = {"clipboard", "url", "address", "link"}, inputs = {{name = i18n.later("text"), kind = PORT_TEXT}, {name = i18n.later("when"), kind = flowgraph.ACTION}}, outputs = {{name = i18n.later("text"), kind = PORT_TEXT}, DONE_OUTPUT}, place = COPY_TEXT_PLACE, effect = true},
 		{name = "read_qr", title = i18n.later("Read QR code"), group = i18n.later("Outputs"), icon = lucide.QR_CODE, tags = {"scan", "barcode", "decode"}, inputs = {{name = i18n.later("picture"), kind = PORT_IMAGE}}, outputs = {{name = i18n.later("text"), kind = PORT_TEXT}}, place = PLACE_WORKER},
 		{name = "read_text", title = i18n.later("Read text"), group = i18n.later("Outputs"), icon = lucide.TEXT_CURSOR_INPUT, tags = {"ocr", "recognition", "tesseract"}, inputs = {{name = i18n.later("picture"), kind = PORT_IMAGE}}, outputs = {{name = i18n.later("text"), kind = PORT_TEXT}}, place = PLACE_WORKER, params = {
 				{name = "languages", title = i18n.later("Languages"), type = .Text, placeholder = i18n.later("The default languages (Settings, Capture)")},

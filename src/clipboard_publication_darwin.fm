@@ -1,0 +1,327 @@
+#module cliche
+
+#import "std:os"
+#import "std:sys/darwin"
+time :: #import "std:temporal"
+host :: #import "trame:host"
+i18n :: #import "trame:i18n"
+#import "trame:platform"
+#import "trame:ui"
+
+// Bound pending receipts independently of the worker admission queues.
+CLIPBOARD_RECEIPT_LIMIT :: 32
+
+// Match Trame's gesture deadline so a lost preparation cannot strand a later field.
+@(private = "file") CLIPBOARD_PREPARATION_LIMIT :: 30 * time.Second
+
+@(private)
+clipboard_head :: proc(app: ^App) -> ^Clipboard_Receipt {
+	head: ^Clipboard_Receipt
+
+	for &slot in app.resident.clipboard_receipts {
+		if slot.ticket != 0 && (head == nil || slot.ticket < head.ticket) { head = &slot }
+	}
+
+	return head
+}
+
+@(private)
+clipboard_head_changed :: proc(app: ^App) {
+	if app.quit || app.resident.clipboard_closed || app.resident.clipboard_flush != nil do return
+	if head := clipboard_head(app); head != nil {
+		if head.field != nil { platform.wake_target_signal(head.field) } else { app.resident.clipboard_due = true }
+	}
+}
+
+// The ticket identifies the command. A request ID identifies one native operation on the anchor.
+// A reservation takes the receipt only if it returns a ticket.
+clipboard_reserve :: proc(app: ^App, receipt: Clipboard_Receipt) -> u64 {
+	if app.quit || app.resident.clipboard_closed do return 0
+
+	for &slot in app.resident.clipboard_receipts {
+		if slot.ticket != 0 do continue
+		app.resident.clipboard_ticket += 1
+		slot        = receipt
+		slot.ticket = app.resident.clipboard_ticket
+		if slot.field == nil { slot.deadline = time.monotonic_advance(time.monotonic_now(), CLIPBOARD_PREPARATION_LIMIT) }
+		return slot.ticket
+	}
+
+	return 0
+}
+
+// Window.user is the host set by host_open. Cancellation runs while the window and host still live.
+clipboard_history_order :: proc(w: ^platform.Window, phase: ui.Clipboard_Phase, ticket: u64) -> u64 {
+	return clipboard_field_order((^App)((^host.Host)(w.user).user), w, phase, ticket)
+}
+
+clipboard_editor_order :: proc(w: ^platform.Window, phase: ui.Clipboard_Phase, ticket: u64) -> u64 {
+	return clipboard_field_order((^Editor)((^host.Host)(w.user).user).app, w, phase, ticket)
+}
+
+@(private = "file")
+clipboard_field_order :: proc(app: ^App, w: ^platform.Window, phase: ui.Clipboard_Phase, ticket: u64) -> u64 {
+	target := platform.wake_target_acquire(w)
+	if target == nil do return 0
+	if phase == .Reserve {
+		if !platform.is_minimized(w) && !platform.is_closed(w) {
+			if reserved := clipboard_reserve(app, { field = target }); reserved != 0 do return reserved
+		}
+		platform.wake_target_release(target)
+		return 0
+	}
+	defer platform.wake_target_release(target)
+	#partial switch phase {
+	case .Ready:
+		if app.quit || app.resident.clipboard_closed || app.resident.clipboard_flush != nil do return 0
+		head := clipboard_head(app)
+		if head != nil && head.ticket == ticket && head.field == target do return ticket
+	case .Release:
+		if ticket == 0 do return 0
+
+		for &slot in app.resident.clipboard_receipts {
+			if slot.ticket != ticket || slot.field != target do continue
+			was_head := &slot == clipboard_head(app)
+			platform.wake_target_release(slot.field)
+			slot = {}
+			if was_head { clipboard_head_changed(app) }
+			break
+		}
+	}
+	return 0
+}
+
+clipboard_history_write :: proc(w: ^platform.Window, write: ^platform.Clipboard_Write) -> u64 {
+	return clipboard_field_write((^App)((^host.Host)(w.user).user), w, write)
+}
+
+clipboard_editor_write :: proc(w: ^platform.Window, write: ^platform.Clipboard_Write) -> u64 {
+	return clipboard_field_write((^Editor)((^host.Host)(w.user).user).app, w, write)
+}
+
+@(private = "file")
+clipboard_field_write :: proc(app: ^App, w: ^platform.Window, write: ^platform.Clipboard_Write) -> u64 {
+	assert(app.resident.clipboard_flush == nil)
+	id := platform.clipboard_write_submit(w, write)
+	if id != 0 { app.resident.clipboard_flush = platform.wake_target_acquire(w) }
+	return id
+}
+
+@(private = "file")
+clipboard_field_flush :: proc(app: ^App) {
+	pending := app.resident.clipboard_flush
+	if pending == nil do return
+
+	for h := app.shared.hosts; h != nil; h = h.next {
+		target := platform.wake_target_acquire(h.win)
+		platform.wake_target_release(target)
+		if target != pending do continue
+		// Submission queues on the window first. Keep its replies and input for its own build.
+		_ = platform.input_pending(h.win)
+		break
+	}
+
+	app.resident.clipboard_flush = nil
+	platform.wake_target_release(pending)
+	clipboard_head_changed(app)
+}
+
+clipboard_before_wait :: proc(app: ^App) {
+	clipboard_field_flush(app)
+	now := time.monotonic_now()
+	clipboard_reads_expire(app, now)
+	next := 0
+	if clipboard_head(app) != nil {
+		for h := app.shared.hosts; h != nil; h = h.next {
+			if platform.is_minimized(h.win) { ui.clipboard_cancel(&h.state) }
+			if left := ui.clipboard_tick(&h.state); left > 0 && (next == 0 || left < next) { next = left }
+		}
+	}
+	if head := clipboard_head(app); head != nil && head.field == nil && head.id == 0 {
+		left := time.monotonic_diff(now, head.deadline)
+		if left <= 0 {
+			app.resident.clipboard_due = true
+		} else if millis := max(1, int(time.duration_milliseconds(left))); next == 0 || millis < next {
+			next = millis
+		}
+	}
+
+	for &slot in app.resident.clipboard_receipts {
+		if slot.read.owner == nil do continue
+		left := max(1, int(time.duration_milliseconds(time.monotonic_diff(now, slot.deadline))))
+		if next == 0 || left < next { next = left }
+	}
+
+	if next == 0 {
+		platform.wait_deadline_clear(&app.resident.clipboard_due)
+	} else {
+		// The wait ends even if an occluded host has no frame deadline.
+		platform.wait_deadline_set(next, proc(_: rawptr) {}, &app.resident.clipboard_due)
+	}
+}
+
+clipboard_owner_stop :: proc(app: ^App) {
+	app.resident.clipboard_closed = true
+	platform.wait_deadline_clear(&app.resident.clipboard_due)
+
+	for h := app.shared.hosts; h != nil; h = h.next { ui.clipboard_cancel(&h.state) }
+
+	platform.wake_target_release(app.resident.clipboard_flush)
+	app.resident.clipboard_flush = nil
+}
+
+clipboard_text_send :: proc(app: ^App, receipt: Clipboard_Receipt) {
+	ticket := clipboard_reserve(app, receipt)
+	if ticket == 0 {
+		rejected := receipt
+		clipboard_complete(app, &rejected, false)
+		return
+	}
+	if !worker_send(&app.worker, Job_Clipboard_Text {
+			.ticket, text = history_text_hold(receipt.text), command = receipt.command,
+			colour = receipt.colour, pick_colour = receipt.notice == .Colour, rgb = receipt.rgb,
+		}) {
+		clipboard_prepared(app, ticket, nil)
+	}
+}
+
+clipboard_receipts_retire :: proc(app: ^App) {
+	app.resident.clipboard_closed = true
+	history_copy_capture_cancel(app)
+
+	for &receipt in app.resident.clipboard_receipts {
+		assert(receipt.field == nil)
+		clipboard_write_discard(receipt.write)
+		clipboard_receipt_free(&receipt)
+	}
+
+	for &work in app.resident.clipboard_reads {
+		clipboard_read_discard(work)
+		work = nil
+	}
+}
+
+// A rejected preparation never enters Trame's queue. Disposal needs neither a window nor a resident job slot.
+clipboard_write_discard :: proc(write: ^platform.Clipboard_Write) {
+	if write == nil do return
+	dispose :: proc "c" (data: rawptr) {
+		context = Context {allocator = os.heap_allocator()}
+		platform.clipboard_write_destroy((^platform.Clipboard_Write)(data))
+	}
+	queue := darwin.dispatch_get_global_queue(darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT, 0)
+	darwin.dispatch_async_f(queue, write, dispose)
+}
+
+clipboard_prepared :: proc(app: ^App, ticket: u64, write: ^platform.Clipboard_Write, success: string = "") {
+	if ticket != 0 {
+		for &slot in app.resident.clipboard_receipts {
+			if slot.ticket != ticket || slot.field != nil || slot.read.owner != nil || slot.ready do continue
+			slot.write, slot.ready, slot.success = write, true, success
+			app.resident.clipboard_due = true
+			return
+		}
+	}
+	clipboard_write_discard(write)
+}
+
+// Cancellation is only for work that was never submitted to the anchor.
+clipboard_cancel :: proc(app: ^App, ticket: u64) {
+	if ticket == 0 do return
+
+	for &slot in app.resident.clipboard_receipts {
+		if slot.ticket != ticket || slot.field != nil || slot.read.owner != nil || slot.id != 0 do continue
+		was_head := &slot == clipboard_head(app)
+		clipboard_write_discard(slot.write)
+		clipboard_receipt_free(&slot)
+		if was_head { clipboard_head_changed(app) }
+		return
+	}
+}
+
+clipboard_drain :: proc(app: ^App, now: time.Monotonic_Instant = time.monotonic_now()) {
+	if app.quit || app.resident.clipboard_closed || app.resident.clipboard_flush != nil do return
+	app.resident.clipboard_due = false
+	clipboard_reads_expire(app, now)
+
+	for _ in 0..<CLIPBOARD_RECEIPT_LIMIT {
+		oldest := clipboard_head(app)
+		if oldest == nil || oldest.field != nil || oldest.id != 0 do return
+		if oldest.read.owner != nil {
+			clipboard_read_step(app, oldest)
+			return
+		}
+		expired := time.monotonic_diff(now, oldest.deadline) <= 0
+		if !oldest.ready && !expired do return
+		if oldest.write != nil && !expired {
+			oldest.id = platform.clipboard_write_submit(app.anchor, oldest.write)
+			if oldest.id != 0 {
+				oldest.write = nil
+				return
+			}
+		}
+		clipboard_write_discard(oldest.write)
+		failed := oldest^
+		oldest^ = {}
+		clipboard_complete(app, &failed, false)
+		if head := clipboard_head(app); head != nil && head.field != nil {
+			platform.wake_target_signal(head.field)
+			return
+		}
+	}
+}
+
+clipboard_reply_take :: proc(app: ^App, reply: platform.Clipboard_Reply) -> bool {
+	if app.quit || app.anchor == nil || reply.event_owner != app.anchor || !reply.write || reply.id == 0 do return false
+
+	for &slot in app.resident.clipboard_receipts {
+		if slot.id != reply.id do continue
+		receipt := slot
+		slot     = {}
+		clipboard_complete(app, &receipt, reply.ok)
+		clipboard_head_changed(app)
+		return true
+	}
+
+	return false
+}
+
+@(private = "file")
+clipboard_complete :: proc(app: ^App, receipt: ^Clipboard_Receipt, ok: bool) {
+	defer clipboard_receipt_free(receipt)
+	if app.quit || app.resident.clipboard_closed do return
+	switch receipt.notice {
+	case .Picture, .History_Picture:
+		window := editor_window(app, receipt.editor)
+		if receipt.notice == .History_Picture { window = history_window_of(app) }
+		if ok {
+			app_announce(app, .Good, i18n.tr("Copied to the clipboard"), "", window, fallback_editor = false)
+		} else {
+			app_announce(app, .Bad, i18n.tr("The picture cannot go to the clipboard"), "", window, fallback_editor = false)
+		}
+	case .History_Text:
+		if !app.history_window.visible do return
+		if ok {
+			app_announce(app, .Good, i18n.tr(receipt.success), "", history_window_of(app), fallback_editor = false)
+		} else {
+			app_announce(app, .Bad, i18n.tr("The text cannot go to the clipboard"), "", history_window_of(app), fallback_editor = false)
+		}
+	case .Settings:
+		settings := &app.history_window.settings_mode
+		if !app.history_window.visible || !settings.open || settings.generation != receipt.settings_generation do return
+		if ok {
+			settings.copied = receipt.command
+			host.host_settle(&app.history_window.host)
+		} else {
+			app_announce(app, .Bad, i18n.tr("The text cannot go to the clipboard"), "", history_window_of(app), fallback_editor = false)
+		}
+	case .Colour:
+		app_colour_copied(app, color_pick_text(receipt.colour, receipt.rgb), ok)
+	case .Editor_Upload, .History_Upload:
+		window := receipt.notice == .Editor_Upload ?editor_window(app, receipt.editor): history_window_of(app)
+		body   := receipt.text == nil ?"": notice_text(receipt.text.text)
+		app_announce(app, .Good, ok ?i18n.tr("Uploaded: the address is on the clipboard"): i18n.tr("Uploaded"), body, window, fallback_editor = false)
+		if receipt.entry != 0 { app.notice_entry = receipt.entry }
+	case .Workflow:
+		workflow_clipboard_written(app, receipt.run, receipt.node, receipt.input, ok)
+	}
+}

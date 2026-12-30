@@ -1,0 +1,67 @@
+#module cliche
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:strings"
+
+// One chunk covers at most one turn of history copy capture.
+HISTORY_COPY_PARTS_CAPACITY :: 64
+
+History_Copy_Capture :: struct {
+	job:    History_Copy_Text,
+	ticket: u64,
+	tail:   ^History_Copy_Parts,
+	action: History_Action,
+	history_version, selection_version, rows_version: u64,
+	view: History_View_Mode,
+	next_row, end_row: int,
+	cursor_only:       bool,
+}
+
+History_Copy_Parts :: struct {
+	next:      ^History_Copy_Parts,
+	owners:    [HISTORY_COPY_PARTS_CAPACITY]^History_Text_Owner,
+	count:     int,
+	allocator: Allocator,
+}
+
+// Keep a selected field alive without copying it or borrowing a mutable history entry.
+History_Text_Owner :: struct {
+	text:       string,
+	references: int,
+	allocator:  Allocator,
+}
+
+history_text_allocate :: proc(allocator: Allocator) -> (^History_Text_Owner, memory.Allocator_Error) {
+	owner := memory.new(History_Text_Owner, allocator) or_return
+	owner^ = {references = 1, .allocator}
+	return owner
+}
+
+history_text_take :: proc(text: string, allocator: Allocator) -> (^History_Text_Owner, memory.Allocator_Error) {
+	if text == "" { memory.free(text, allocator); return nil }
+	owner, error := history_text_allocate(allocator)
+	if error != .None { memory.free(text, allocator); return nil, error }
+	owner.text = text
+	return owner
+}
+
+history_text_hold :: proc(owner: ^History_Text_Owner) -> ^History_Text_Owner {
+	if owner != nil { _ = intrinsics.atomic_add(&owner.references, 1) }
+	return owner
+}
+
+history_text_release :: proc(owner: ^History_Text_Owner) {
+	if owner == nil || intrinsics.atomic_sub(&owner.references, 1) != 1 do return
+	allocator := owner.allocator
+	memory.free(owner.text, allocator)
+	memory.free(owner, allocator)
+}
+
+history_text_store :: proc(text: string, owner: ^History_Text_Owner, allocator: Allocator) -> (stored: string, reference: ^History_Text_Owner, error: memory.Allocator_Error) {
+	if owner != nil { return owner.text, history_text_hold(owner) }
+	bytes    := strings.clone(text, allocator) or_return
+	reference = history_text_take(bytes, allocator) or_return
+	if reference != nil { stored = reference.text }
+	return
+}

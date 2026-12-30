@@ -10,7 +10,7 @@ config :: #import "trame:config"
 instance :: #import "trame:instance"
 tasks :: #import "trame:tasks"
 
-DARWIN_USAGE :: `cliche: screenshots and screen recorder
+RESIDENT_USAGE :: `cliche: screenshots and screen recorder
 
   cliche                 show the capture desk
   cliche --open <file>   open an image in the editor
@@ -57,16 +57,16 @@ darwin_launch_prepare :: proc(data: rawptr) {
 
 	for problem in collections.to_slice(&problems) { fmt.eprintln("cliche: {}", problem) }
 
-	command, exit := darwin_launch_command(collections.to_slice(&args))
+	command, exit := launch_command(collections.to_slice(&args))
 	launch.exit    = exit
 	if exit == .Usage {
-		_ = os.write_standard_error(DARWIN_USAGE)
+		_ = os.write_standard_error(RESIDENT_USAGE)
 		return
 	}
 	arg := args.count > 0 ?args.data[0]: ""
 	switch arg {
 	case "version", "--version": fmt.println("cliche {}", APP_VERSION); return
-	case "help", "-h", "--help": _ = os.write_standard_output(DARWIN_USAGE); return
+	case "help", "-h", "--help": _ = os.write_standard_output(RESIDENT_USAGE); return
 	case "--status":
 		if cliche_running(nil) {
 			fmt.println("Cliche is running.")
@@ -126,7 +126,7 @@ darwin_launch_prepare :: proc(data: rawptr) {
 	}
 }
 
-darwin_launch_command :: proc(args: []string) -> (Command, cli.Exit) {
+launch_command :: proc(args: []string) -> (Command, cli.Exit) {
 	if len(args) == 0 do return { verb = .History }, .Done
 	if args[0] == "--open" {
 		if len(args) != 2 || args[1] == "" do return {}, .Usage

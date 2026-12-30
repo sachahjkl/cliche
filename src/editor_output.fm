@@ -216,25 +216,42 @@ editor_upload_work :: proc(j: ^Job_Upload) -> (out: Result_Uploaded) {
 	list, _ := uploaders_load(context.temp_allocator)
 	u, _    := uploader_find(list, j.uploader)
 	if u == nil { out.problem = (strings.clone(i18n.tr("no uploader is set up"), context.allocator) or_else ""); return }
-	file_name    := name_with_extension(name_expand(j.pattern != "" ?j.pattern: DEFAULT_NAME_PATTERN, stamp_now(), j.shot.source, context.temp_allocator), ".png")
+	file_name := name_with_extension(name_expand(j.pattern != "" ?j.pattern: DEFAULT_NAME_PATTERN, stamp_now(), j.shot.source, context.temp_allocator), ".png")
+	#if target.OS == .Darwin {
+		out.url_owner = history_text_allocate(context.allocator) or {
+			out.problem = strings.clone(i18n.tr(WORKER_BUSY_TEXT), context.allocator) or_else ""
+			return
+		}
+	}
 	url, problem := upload_shot(u^, file, file_name)
 	if problem != "" { memory.free(url, context.allocator); out.problem = problem; return }
 	out.url = url
+	#if target.OS == .Darwin {
+		out.url_owner.text = url
+	}
 	return
 }
 
 // The upload is done: its address on the clipboard (the anchor's: it outlives the editor's window) and in the history,
 // and said where the editor is (or cliche's usual place once it is closed).
 editor_uploaded :: proc(app: ^App, r: Result_Uploaded) {
-	defer { memory.free(r.url, context.allocator); memory.free(r.problem, context.allocator) }
+	defer {
+		if r.url_owner == nil { memory.free(r.url, context.allocator) } else { history_text_release(r.url_owner) }
+		memory.free(r.problem, context.allocator)
+	}
 	window := editor_window(app, r.editor)
 	if r.url == "" {
 		app_announce(app, .Bad, i18n.tr("Not uploaded"), r.problem, window, fallback_editor = false)
 		return
 	}
-	copied := platform.clipboard_set(app.anchor, {text = r.url})
-	app.notice_entry = history_note(app, {kind = history_kind_of(r.source), url = r.url, size = r.size})
-	app_announce(app, .Good, copied ?i18n.tr("Uploaded: the address is on the clipboard"): i18n.tr("Uploaded"), r.url, window, fallback_editor = false)
+	#if target.OS == .Darwin {
+		entry := history_note(app, {kind = history_kind_of(r.source), url = r.url, url_owner = r.url_owner, size = r.size})
+		clipboard_text_send(app, {notice = .Editor_Upload, editor = r.editor, .entry, text = history_text_hold(r.url_owner)})
+	} else {
+		copied := platform.clipboard_set(app.anchor, {text = r.url})
+		app.notice_entry = history_note(app, {kind = history_kind_of(r.source), url = r.url, size = r.size})
+		app_announce(app, .Good, copied ?i18n.tr("Uploaded: the address is on the clipboard"): i18n.tr("Uploaded"), r.url, window, fallback_editor = false)
+	}
 }
 
 ////////////////////////////////

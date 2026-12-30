@@ -230,7 +230,8 @@ Editor_Paste_Idle :: struct {}
 Editor_Paste_Asking :: struct { id: u64, format: platform.Clipboard_Format, at: Edit_Vec } // at: picture pixels
 Editor_Paste_Decoding :: struct { work: ^Editor_Decode_Work, at: Edit_Vec }
 Editor_Paste_Reading :: struct { work: ^Editor_Load_Work, at: Edit_Vec }
-Editor_Paste :: union #no_nil { Editor_Paste_Idle, Editor_Paste_Asking, Editor_Paste_Decoding, Editor_Paste_Reading }
+Editor_Paste_Ordered :: struct { ticket: u64, at: Edit_Vec, work: ^Clipboard_Read_Work }
+Editor_Paste :: union #no_nil { Editor_Paste_Idle, Editor_Paste_Asking, Editor_Paste_Decoding, Editor_Paste_Reading, Editor_Paste_Ordered }
 
 // The immutable pixels shared by an editor and its workers. The last reference frees the bytes.
 Editor_Pixel_Source :: struct {
@@ -380,6 +381,7 @@ Editor :: struct {
 	insert_at:       Edit_Vec,
 	save_filter:     int,
 	export_join:     ^Editor_Join_Work,
+	copy_ticket:     u64,
 	print_work:      ^Editor_Print_Work,
 	print_owner:     u64, // Captured by the Print command and consumed by the export.
 	print_cancel_due: bool, // Cancel the print after the frame, then handle the close.
@@ -594,7 +596,7 @@ editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
 	}
 	#if target.OS == .Darwin {
 		if !headless && app.anchor != nil && !app.image_only {
-			ed.host.open_batch = darwin_editor_documents
+			ed.host.open_batch = editor_documents
 		} else {
 			ed.host.open_documents = editor_open_documents_darwin
 		}
@@ -610,6 +612,7 @@ editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
 	if !platform.drop_target_enable(ed.host.win, true) { log.warn("the editor takes no files dropped here") }
 	#if target.OS == .Darwin {
 		platform.drop_target_effects(ed.host.win, {.Copy})
+		ed.host.menu_command = editor_host_menu_command
 		if !headless { editor_menu_publish_darwin(ed) }
 	}
 	app_wake_add(app, ed.host.win)
@@ -653,10 +656,7 @@ editor_after_frame :: proc(ed: ^Editor) {
 	}
 	editor_action_take(ed)
 	#if target.OS == .Darwin {
-		if ed.open_due {
-			ed.open_due = false
-			if editor_open_enabled_darwin(ed) { editor_pick_image_darwin(ed) }
-		}
+		editor_open_take_darwin(ed)
 	}
 	if ed.size_unchanged_due {
 		ed.size_unchanged_due = false
@@ -679,7 +679,7 @@ editor_after_frame :: proc(ed: ^Editor) {
 		editor_filters_take(ed)
 		editor_paste_take(ed)
 		#if target.OS == .Darwin { editor_metal_assets_follow(ed) }
-		if ed.export_wait && !editor_render_pending(ed) {
+		if ed.export_wait && !editor_render_pending(ed, ed.export_wait_for) {
 			ed.export_wait = false
 			editor_export_start(ed, ed.export_wait_for, retry_assets = false)
 		}
@@ -882,20 +882,16 @@ editor_close :: proc(ed: ^Editor) {
 	ed.color_target = .None
 	ed.ask = {}
 	if ed.visible {
+		#if target.OS == .Darwin { platform.discard_menu_commands(ed.host.win) }
 		app_host_hide(&ed.host, &ed.surface_state)
 		ed.visible = false
-	}
-	#if target.OS == .Darwin {
-		if !platform.is_offscreen(ed.host.win) {
-			// A kept window must not deliver choices from the document it just closed.
-			editor_menu_input_darwin(ed)
-		}
 	}
 	editor_picture_drop(ed)
 }
 
 @(private = "file")
 editor_picture_drop :: proc(ed: ^Editor) {
+	#if target.OS == .Darwin { if ed.host.win != nil { ui.clipboard_cancel(&ed.host.state) } }
 	if ed.has_picture {
 		editor_choices_keep(ed.app, &ed.model)
 		ed.app.editor_next_id += 1
@@ -916,6 +912,7 @@ editor_picture_drop :: proc(ed: ^Editor) {
 		ed.insert_path = ""
 	}
 	editor_export_join_drop(ed)
+	#if target.OS == .Darwin { editor_copy_cancel(ed) }
 	edit_export_free(&ed.app.shared.r, &ed.export)
 	memory.free(ed.save_path, context.allocator)
 	ed.save_path = ""
@@ -1331,18 +1328,16 @@ editor_paste_begin :: proc(ed: ^Editor) {
 	at := edit_view_centre(m)
 	if ed.has_pointer && edit_box_contains(m.view.canvas, ed.pointer) { at = edit_to_picture(m.view, ed.pointer) }
 	#if target.OS == .Darwin {
-		if ed.host.win != nil && !platform.is_offscreen(ed.host.win) {
-			editor_paste_native_darwin(ed, at)
-			return
+		editor_paste_reserve(ed, at)
+	} else {
+		#if target.OS == .Windows {
+			if ed.host.win != nil && !platform.is_offscreen(ed.host.win) {
+				editor_paste_windows(ed, at)
+				return
+			}
 		}
+		editor_paste_ask(ed, .Image, at)
 	}
-	#if target.OS == .Windows {
-		if ed.host.win != nil && !platform.is_offscreen(ed.host.win) {
-			editor_paste_windows(ed, at)
-			return
-		}
-	}
-	editor_paste_ask(ed, .Image, at)
 }
 
 @(private = "file")
@@ -1358,7 +1353,7 @@ editor_paste_ask :: proc(ed: ^Editor, format: platform.Clipboard_Format, at: Edi
 
 // The clipboard's answer (its text and bytes live until the next events: what is kept is copied here).
 editor_paste_reply :: proc(ed: ^Editor, r: platform.Clipboard_Reply) {
-	if ed.close_due do return
+	if ed.close_due || r.write do return
 	s, asking := ed.paste.(Editor_Paste_Asking)
 	if !asking || r.id != s.id do return
 	ed.paste = Editor_Paste_Idle {}
@@ -1396,12 +1391,12 @@ editor_paste_reply :: proc(ed: ^Editor, r: platform.Clipboard_Reply) {
 	}
 }
 
-@(private = "file")
+@(private)
 editor_paste_nothing :: proc(ed: ^Editor) {
 	app_announce(ed.app, .Info, i18n.tr("Nothing to paste"), i18n.tr("The clipboard holds no picture and no text."), &ed.host)
 }
 
-@(private = "file")
+@(private)
 editor_paste_text :: proc(ed: ^Editor, text: string, at: Edit_Vec) {
 	if edit_paste_text(&ed.model, text, at) do return
 	if len(text) <= EDIT_PASTE_TEXT_BYTES && strings.trim_space(text) == "" {
@@ -1416,6 +1411,8 @@ editor_paste_text :: proc(ed: ^Editor, text: string, at: Edit_Vec) {
 editor_paste_take :: proc(ed: ^Editor) {
 	if !edit_idle(&ed.model) do return
 	#partial switch s in ed.paste {
+	case Editor_Paste_Ordered:
+		#if target.OS == .Darwin { editor_paste_ordered_take(ed, s) }
 	case Editor_Paste_Decoding:
 		if intrinsics.atomic_load(&s.work.state) != .Done do return
 		ed.paste = Editor_Paste_Idle {}
@@ -1479,6 +1476,8 @@ editor_image_add :: proc(ed: ^Editor, rgba: []u8, size: [2]int, at: Edit_Vec) ->
 @(private = "file")
 editor_paste_stop :: proc(ed: ^Editor) {
 	#partial switch s in ed.paste {
+	case Editor_Paste_Ordered:
+		#if target.OS == .Darwin { editor_paste_ordered_stop(ed, s) }
 	case Editor_Paste_Decoding:
 		if _, given_up := intrinsics.atomic_compare_exchange_strong(&s.work.state, .Running, .Given_Up); !given_up { editor_decode_free(s.work) }
 	case Editor_Paste_Reading:
@@ -1656,6 +1655,10 @@ editor_decode_free :: proc(work: ^Editor_Decode_Work) {
 // Each build: the theme, as the main window has it.
 @(private = "file")
 editor_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
+	#if target.OS == .Darwin {
+		if platform.is_minimized(h.win) { ui.clipboard_cancel(&h.state) }
+		bp.clipboard_order, bp.clipboard_write = clipboard_editor_order, clipboard_editor_write
+	}
 	ed     := (^Editor)(h.user)
 	app    := ed.app
 	a      := app.settings.appearance
@@ -1679,10 +1682,7 @@ editor_host_close :: proc(h: ^host.Host) {
 // dialog or menu open, and not on the text field; a release, a move or the wheel when a gesture goes on.
 @(private = "file")
 editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
-	ed := (^Editor)(h.user)
-	#if target.OS == .Darwin {
-		if !platform.is_offscreen(h.win) { editor_menu_input_darwin(ed) }
-	}
+	ed  := (^Editor)(h.user)
 	m   := &ed.model
 	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
 
@@ -1701,7 +1701,7 @@ editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Even
 	for e in events {
 		#partial switch e.kind {
 		case .Clipboard_Data:
-			editor_paste_reply(ed, e.clipboard) // (another's ask, a field's paste, goes on to the widgets)
+			#if target.OS != .Darwin { editor_paste_reply(ed, e.clipboard) }
 		case .Key_Press:
 			if e.key == .Space && !typing && !blocked && !e.repeat { ed.space = true }
 		case .Key_Release:
@@ -1904,6 +1904,7 @@ editor_action_enabled :: proc(ed: ^Editor, a: Editor_Action) -> bool {
 			if ed.png_save.id != 0 || ed.save_path != "" do return false
 		}
 		if ed.app != nil && ed.app.image_only && a == .Done do return false
+		if a == .Paste && ed.copy_ticket != 0 && ed.has_picture && !ed.done_due do return edit_idle(m)
 	} else {
 		if ed.app != nil && ed.app.image_only {
 			if a == .Save do return ed.has_picture && ed.png_save.id == 0 && !ed.exporting && !ed.export_wait && !ed.close_due
@@ -1938,6 +1939,12 @@ editor_action_enabled :: proc(ed: ^Editor, a: Editor_Action) -> bool {
 editor_action :: proc(ed: ^Editor, a: Editor_Action) {
 	m := &ed.model
 	if !editor_action_enabled(ed, a) do return
+	#if target.OS == .Darwin {
+		if a == .Paste && (ed.action_due == nil || ed.action_due == .Copy) && (!ed.exporting || ed.copy_ticket != 0) {
+			editor_paste_begin(ed)
+			return
+		}
+	}
 	// (the export draws the document at its next frame: nothing changes it before, nothing starts another)
 	if ed.exporting && a != .Close && a != .Keys do return
 	switch a {
@@ -1969,6 +1976,9 @@ editor_action :: proc(ed: ^Editor, a: Editor_Action) {
 		if ed.action_due == nil {
 			#if target.OS == .Darwin {
 				if a == .Print { ed.print_owner = platform.darwin_file_panel_owner(ed.host.win) }
+				if a == .Copy && ed.app != nil {
+					ed.copy_ticket = clipboard_reserve(ed.app, {notice = .Picture, editor = ed.id})
+				}
 			}
 			ed.action_due = a
 		}
@@ -1983,13 +1993,21 @@ editor_action_take :: proc(ed: ^Editor) {
 	a, pending := ed.action_due.?
 	if !pending do return
 	ed.action_due = nil
-	if ed.exporting do return
+	allowed      := !ed.exporting && editor_action_enabled(ed, a)
 	#if target.OS == .Darwin {
-		if editor_closing_darwin(ed) do return
+		if editor_closing_darwin(ed) { allowed = false }
+		if a == .Copy {
+			if !allowed { editor_copy_cancel(ed); return }
+			if ed.copy_ticket == 0 {
+				app_announce(ed.app, .Bad, i18n.tr("The picture cannot go to the clipboard"), i18n.tr(WORKER_BUSY_TEXT), &ed.host)
+				return
+			}
+		}
 	}
-	if !editor_action_enabled(ed, a) do return
+	if !allowed do return
 	#partial switch a {
-	case .Paste: editor_paste_begin(ed)
+	case .Paste:
+		#if target.OS != .Darwin { editor_paste_begin(ed) }
 	case .Insert_File:
 		#if target.OS == .Darwin { editor_pick_insert_darwin(ed) } else { editor_insert_file(ed) }
 	case .Insert_Last: editor_insert_last(ed)
@@ -2021,6 +2039,8 @@ editor_action_take :: proc(ed: ^Editor) {
 editor_close_asked :: proc(ed: ^Editor) {
 	if ed.done_due do return
 	#if target.OS == .Darwin {
+		if paste, pending := ed.paste.(Editor_Paste_Ordered); pending { editor_paste_ordered_stop(ed, paste) }
+		if action, pending := ed.action_due.?; pending && action == .Copy { editor_copy_cancel(ed) }
 		ed.action_due, ed.open_due = nil, false
 		if ed.print_work != nil || editor_print_export_darwin(ed) {
 			ed.print_cancel_due = true
@@ -2043,10 +2063,9 @@ editor_close_deferred :: proc(ed: ^Editor) {
 	editor_close_asked(ed)
 }
 
-editor_original :: proc(ed: ^Editor) -> bool {
-	doc     := &ed.model.doc
-	_, idle := ed.paste.(Editor_Paste_Idle)
-	return idle && ed.trim_work == nil && !doc.has_crop && doc.shapes.count == 0 && doc.ops.count == 0
+editor_original :: proc(ed: ^Editor, purpose: Maybe(Edit_Export_Purpose) = nil) -> bool {
+	doc := &ed.model.doc
+	return !editor_paste_pending(ed, purpose) && ed.trim_work == nil && !doc.has_crop && doc.shapes.count == 0 && doc.ops.count == 0
 }
 
 // The picture flattened for `purpose`. A text being typed is kept first. Done with nothing changed hands the picture as
@@ -2061,14 +2080,24 @@ editor_export_start :: proc(ed: ^Editor, purpose: Edit_Export_Purpose, retry_ass
 	if _, typing := m.mode.(Edit_Typing); typing { edit_step(m, Edit_Type_End { keep = true }) }
 	if !edit_idle(m) {
 		if purpose == .Save_As { editor_save_as_stop(ed) }
+		#if target.OS == .Darwin { editor_copy_cancel(ed) }
 		return
+	}
+	#if target.OS == .Darwin {
+		if purpose == .Copy && ed.copy_ticket == 0 {
+			ed.copy_ticket = clipboard_reserve(ed.app, {notice = .Picture, editor = ed.id})
+			if ed.copy_ticket == 0 {
+				editor_export_failed(ed, purpose, i18n.tr(WORKER_BUSY_TEXT))
+				return
+			}
+		}
 	}
 	if ed.picture_failed && ed.picture_failed_revision == m.doc.revision {
 		ed.export.error = .Transform
 		editor_export_failed(ed, purpose)
 		return
 	}
-	if ed.source != nil && editor_original(ed) {
+	if ed.source != nil && editor_original(ed, purpose) {
 		#if target.OS == .Darwin {
 			if purpose == .Print {
 				editor_print_start_darwin(ed, {}, ed.source)
@@ -2089,7 +2118,7 @@ editor_export_start :: proc(ed: ^Editor, purpose: Edit_Export_Purpose, retry_ass
 	}
 	// (the picture its operations make, then its filters: the file shows what the canvas will)
 	if !editor_picture_pending(ed) && !ed.picture_failed { editor_filters_want(ed) }
-	if editor_render_pending(ed) {
+	if editor_render_pending(ed, purpose) {
 		ed.export_wait, ed.export_wait_for = true, purpose
 		ed.host.settle = max(ed.host.settle, 2)
 		return
@@ -2137,6 +2166,7 @@ editor_export_failed :: proc(ed: ^Editor, purpose: Edit_Export_Purpose, detail: 
 	edit_export_free(&ed.app.shared.r, &ed.export)
 	#if target.OS == .Darwin {
 		editor_export_deadline_darwin(ed, false)
+		if purpose == .Copy { editor_copy_cancel(ed) }
 		if purpose == .Print { ed.print_owner = 0 }
 	}
 	ed.exporting, ed.export_wait, ed.close_after_export = false, false, false
@@ -2157,8 +2187,25 @@ editor_export_finish :: proc(ed: ^Editor, purpose: Edit_Export_Purpose, shot: Sh
 	case .Done:
 		editor_done(ed, shot)
 	case .Copy:
-		// (its PNG is made on the worker: editor_copied puts it on the clipboard)
-		if !worker_send(&app.worker, Job_Copy_Encode { editor = ed.id, .shot }) {
+		// The worker prepares the pixels after the export hands them over.
+		job := Job_Copy_Encode {editor = ed.id, .shot}
+		#if target.OS == .Darwin {
+			job.ticket, ed.copy_ticket = ed.copy_ticket, 0
+			if job.ticket == 0 { job.ticket = clipboard_reserve(app, { notice = .Picture, editor = ed.id }) }
+		}
+		sent := false
+		#if target.OS == .Darwin {
+			if job.ticket == 0 {
+				discarded := Job(job)
+				job_free(&discarded)
+			} else {
+				sent = worker_send(&app.worker, job)
+				if !sent { clipboard_cancel(app, job.ticket) }
+			}
+		} else {
+			sent = worker_send(&app.worker, job)
+		}
+		if !sent {
 			ed.close_after_export = false
 			app_announce(app, .Bad, i18n.tr("The picture cannot go to the clipboard"), i18n.tr(WORKER_BUSY_TEXT), &ed.host)
 		}
@@ -2257,6 +2304,10 @@ editor_build :: proc(h: ^host.Host, _: host.Vec2) {
 	dialog    := editor_views_open(ed) || ed.drop_due || ed.color_target != .None
 	#if target.OS == .Darwin {
 		if !dialog && (ed.exporting || ed.export_wait) && ui.key_press(.Escape) { ed.export_cancel_due = true }
+		if !dialog && !typing && !ui.menu_any_open() && (ed.exporting || ed.export_wait) &&
+		ed.copy_ticket != 0 && ui.command_pressed(EDITOR_ACTIONS[.Paste], !editor_action_enabled(ed, .Paste)) {
+			editor_action(ed, .Paste)
+		}
 		if !dialog && typing && ui.command_pressed(EDITOR_ACTIONS[.Print], !editor_action_enabled(ed, .Print)) {
 			editor_action(ed, .Print)
 		}
@@ -3056,9 +3107,17 @@ editor_texture_pending :: proc(ed: ^Editor) -> bool {
 	return false
 }
 
-editor_render_pending :: proc(ed: ^Editor) -> bool {
-	_, inserting := ed.paste.(Editor_Paste_Idle)
-	return !inserting || ed.trim_work != nil || editor_picture_pending(ed) || editor_filters_busy(ed) || editor_texture_pending(ed)
+@(private = "file")
+editor_paste_pending :: proc(ed: ^Editor, purpose: Maybe(Edit_Export_Purpose)) -> bool {
+	#if target.OS == .Darwin {
+		if purpose == .Copy && editor_paste_after_copy(ed) do return false
+	}
+	_, idle := ed.paste.(Editor_Paste_Idle)
+	return !idle
+}
+
+editor_render_pending :: proc(ed: ^Editor, purpose: Maybe(Edit_Export_Purpose) = nil) -> bool {
+	return editor_paste_pending(ed, purpose) || ed.trim_work != nil || editor_picture_pending(ed) || editor_filters_busy(ed) || editor_texture_pending(ed)
 }
 
 @(private = "file")
@@ -3200,6 +3259,10 @@ canvas_selection :: proc(dc: ^draw.Context, m: ^Edit_Model, accent: draw.Color, 
 // the editor's window), and said in that editor while it is shown. A copy asked before its editor closed still goes
 // on the clipboard: the person asked for it.
 editor_copied :: proc(app: ^App, r: Result_Copy_Encoded) {
+	#if target.OS == .Darwin {
+		clipboard_prepared(app, r.ticket, r.write)
+		return
+	}
 	r := r
 	defer { shot_free(&r.shot); memory.free(r.png, context.allocator) }
 	ok     := len(r.png) > 0 && platform.clipboard_set_image(app.anchor, {rgba = r.shot.rgba, size = r.shot.size, png = r.png})

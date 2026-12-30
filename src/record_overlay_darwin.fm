@@ -15,7 +15,7 @@ Record_Outline :: struct {
 }
 
 // Both IDs must outlive the stream's filter construction. The job owns their storage.
-Darwin_Record_Selection :: struct {
+Record_Selection :: struct {
 	display:        u64,
 	output, region: Rect,
 	scale:    f32,
@@ -23,7 +23,7 @@ Darwin_Record_Selection :: struct {
 	excluded: [2]u64, // The interactive controls and the click-through outline.
 }
 
-darwin_record_selection :: proc(outputs: []capture.Output, requested: Rect) -> (selection: Darwin_Record_Selection) {
+record_selection :: proc(outputs: []capture.Output, requested: Rect) -> (selection: Record_Selection) {
 	index := capture.output_most_of(outputs, requested)
 	if index < 0 do return
 	selection.display = outputs[index].id
@@ -34,12 +34,12 @@ darwin_record_selection :: proc(outputs: []capture.Output, requested: Rect) -> (
 	return
 }
 
-darwin_record_exclusions_valid :: proc(excluded: [2]u64) -> bool {
+record_exclusions_valid :: proc(excluded: [2]u64) -> bool {
 	return excluded.x != 0 && excluded.y != 0 && excluded.x != excluded.y &&
 	excluded.x <= u64(max(u32)) && excluded.y <= u64(max(u32))
 }
 
-darwin_record_selection_valid :: proc(selection: Darwin_Record_Selection, current: []capture.Output) -> bool {
+record_selection_valid :: proc(selection: Record_Selection, current: []capture.Output) -> bool {
 	if selection.display == 0 || rect_empty(selection.region) || selection.scale <= 0 ||
 	rect_clamp(selection.region, selection.output) != selection.region do return false
 	found := false
@@ -56,7 +56,7 @@ darwin_record_selection_valid :: proc(selection: Darwin_Record_Selection, curren
 	return found
 }
 
-darwin_record_windows :: proc(app: ^App) -> Darwin_Record_Selection {
+record_windows :: proc(app: ^App) -> Record_Selection {
 	ro := &app.record_overlay
 	if !ro.visible || !ro.outline.visible do return {}
 	selection         := ro.selection

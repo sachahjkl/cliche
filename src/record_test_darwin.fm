@@ -129,10 +129,10 @@ record_darwin_editor_quit_freezes_actions_and_cancel_restores_them :: proc(t: ^t
 		command := ready ?HISTORY_RECORD_START_COMMAND: HISTORY_RECORD_STOP_COMMAND
 		history_menu_command_darwin(app, command)
 
-		darwin_quit_request(app)
-		darwin_quit_follow(app)
+		quit_request(app)
+		quit_follow(app)
 		testing.expect(t, app.resident.quit_requested && app.resident.quit_editor == editor_id && ed.drop_due && !app.quit)
-		darwin_quit_follow(app)
+		quit_follow(app)
 		settings_after_frame(app) // A decision queued before Quit cannot act.
 		history_menu_command_darwin(app, command)
 		settings_after_frame(app)
@@ -148,7 +148,7 @@ record_darwin_editor_quit_freezes_actions_and_cancel_restores_them :: proc(t: ^t
 
 		app.record_overlay.host.settle = 0 // The windows have already drawn the paused state.
 		ed.drop_due = false // Model the result of the editor's Cancel without opening a native dialog.
-		darwin_quit_follow(app)
+		quit_follow(app)
 		item, found = record_test_menu_item_darwin(app, command)
 		testing.expect(t, found && !item.disabled && !app.resident.quit_requested && !app.quit)
 		testing.expect(t, !app_record_actions_paused(app) && app.record_overlay.host.settle > 0)
@@ -157,10 +157,10 @@ record_darwin_editor_quit_freezes_actions_and_cancel_restores_them :: proc(t: ^t
 		testing.expect_value(t, app.record, phase)
 		testing.expect_value(t, intrinsics.atomic_load(&app.recorder.request), Record_Request.Run)
 
-		darwin_quit_request(app)
-		darwin_quit_follow(app)
+		quit_request(app)
+		quit_follow(app)
 		ed.visible = false // The editor accepted the second close.
-		darwin_quit_follow(app)
+		quit_follow(app)
 		testing.expect(t, app.quit)
 		if ready {
 			testing.expect_value(t, app.record, Record_Flow(Record_Idle {}))
@@ -205,14 +205,14 @@ record_darwin_selects_the_largest_part_in_points :: proc(t: ^testing.T) {
 	left      := capture.Output {id = 1, rect = {-120, -40, 120, 100}, scale = 2}
 	right     := capture.Output {id = 2, rect = {0, 0, 140, 80}, scale = 1}
 	outputs   := [left, right]
-	selection := darwin_record_selection(outputs, {-20, -10, 70, 40})
+	selection := record_selection(outputs, {-20, -10, 70, 40})
 	testing.expect_value(t, selection.display, right.id)
 	testing.expect_value(t, selection.output, right.rect)
 	testing.expect_value(t, selection.region, Rect {0, 0, 50, 30})
 	testing.expect(t, selection.cropped)
-	testing.expect(t, darwin_record_selection_valid(selection, outputs))
+	testing.expect(t, record_selection_valid(selection, outputs))
 	// The rectangle lies below the left display and to the left of the right display.
-	missing := darwin_record_selection(outputs, {-20, 65, 20, 10})
+	missing := record_selection(outputs, {-20, 65, 20, 10})
 	testing.expect_value(t, missing.display, u64(0))
 }
 
@@ -221,19 +221,19 @@ record_darwin_refuses_stale_or_ambiguous_display_coverage :: proc(t: ^testing.T)
 	owner     := capture.Output {id = 1, rect = {-120, -40, 120, 100}, scale = 2}
 	other     := capture.Output {id = 2, rect = {0, 0, 140, 80}, scale = 1}
 	outputs   := [other, owner]
-	selection := darwin_record_selection(outputs, {-80, -10, 60, 40})
-	testing.expect(t, darwin_record_selection_valid(selection, outputs))
-	testing.expect(t, !darwin_record_selection_valid(selection, outputs[:1]))
+	selection := record_selection(outputs, {-80, -10, 60, 40})
+	testing.expect(t, record_selection_valid(selection, outputs))
+	testing.expect(t, !record_selection_valid(selection, outputs[:1]))
 	outputs[1].rect.x += 1 // The selection still fits, but its source origin changed.
-	testing.expect(t, !darwin_record_selection_valid(selection, outputs))
+	testing.expect(t, !record_selection_valid(selection, outputs))
 	outputs[1]       = owner
 	outputs[1].scale = 1
-	testing.expect(t, !darwin_record_selection_valid(selection, outputs))
+	testing.expect(t, !record_selection_valid(selection, outputs))
 	outputs[1]      = owner
 	outputs[0].rect = owner.rect
-	testing.expect(t, !darwin_record_selection_valid(selection, outputs))
+	testing.expect(t, !record_selection_valid(selection, outputs))
 	selection.region.w += 40 // The approved rectangle now reaches beyond the owner's edge.
-	testing.expect(t, !darwin_record_selection_valid(selection, outputs[1:]))
+	testing.expect(t, !record_selection_valid(selection, outputs[1:]))
 }
 
 @(test)
@@ -254,7 +254,7 @@ record_darwin_crops_at_native_retina_scale :: proc(t: ^testing.T) {
 	}
 
 	outputs := [1]capture.Output {{id = 1, rect = {-2, -2, points, points}, .scale}}
-	input   := Darwin_Record_Stream {selection = darwin_record_selection(outputs, {-1, -2, 1, 1})}
+	input   := Darwin_Record_Stream {selection = record_selection(outputs, {-1, -2, 1, 1})}
 	defer collections.destroy(&input.pixels)
 	frame := capture.Stream_Frame {frame = {width = side, height = side, .stride, .scale, origin = {-2, -2}, pixels = pixels[:]}}
 	crop, ready, error := darwin_record_crop(&input, frame)
@@ -276,11 +276,11 @@ record_darwin_crops_at_native_retina_scale :: proc(t: ^testing.T) {
 @(test)
 record_darwin_keeps_controls_on_selected_display :: proc(t: ^testing.T) {
 	// One regular window number and one click-through window number are required.
-	testing.expect(t, darwin_record_exclusions_valid({1, 2}))
-	testing.expect(t, !darwin_record_exclusions_valid({0, 2}))
-	testing.expect(t, !darwin_record_exclusions_valid({1, 0}))
-	testing.expect(t, !darwin_record_exclusions_valid({1, 1}))
-	testing.expect(t, !darwin_record_exclusions_valid({1, u64(max(u32)) + 1}))
+	testing.expect(t, record_exclusions_valid({1, 2}))
+	testing.expect(t, !record_exclusions_valid({0, 2}))
+	testing.expect(t, !record_exclusions_valid({1, 0}))
+	testing.expect(t, !record_exclusions_valid({1, 1}))
+	testing.expect(t, !record_exclusions_valid({1, u64(max(u32)) + 1}))
 	// AppKit placements use points even when the display has a negative origin.
 	output := Rect {-400, -300, 400, 300}
 	bar    := [100, 25]
