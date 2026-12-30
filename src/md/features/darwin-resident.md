@@ -60,6 +60,7 @@ its last drop callback returns. Destroy native resources and remove preference w
 
 The shutdown test reads History after the fixture worker and the resident have both stopped.
 The fixture and the resident each own a copy of the path. Neither can borrow a worker's temporary storage.
+The reader also returns owned bytes. The test checks the entry after the read worker exits, then frees those bytes.
 
 AppKit handles native completions while each final worker runs. Each worker has time to finalize media or flush
 local storage, with a deadline so a stalled native completion or disk cannot retain the profile indefinitely.

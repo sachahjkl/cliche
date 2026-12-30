@@ -221,8 +221,9 @@ resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
 				"the resident consumes a server even if no editor submitted it")
 		}
 		testing.expect_value(t, base.blocking_count_here(), blocking_before)
-		bytes, read := testkit.try_read_fixture(t, probe.history, context.temp_allocator)
-		testing.expect(t, read && strings.contains(string(bytes), recording_path), "drain the recording's History entry")
+		bytes := testkit.read_fixture(t, probe.history)
+		defer memory.free(bytes, os.heap_allocator())
+		testing.expect(t, strings.contains(string(bytes), recording_path), "drain the recording's History entry")
 	}
 }
 
