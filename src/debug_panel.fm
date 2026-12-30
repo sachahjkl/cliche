@@ -74,7 +74,7 @@ debug_panel_build :: proc(app: ^App) {
 		debug.watch("state", any {data = &app.record, id = typeid_of(Record_Flow)})
 		debug.watch("region", any {data = &app.record_region, id = typeid_of(Rect)})
 		debug.watch("output", any {data = &app.record_output, id = typeid_of(Rect)})
-		recorder_runs := app.recorder.thread != nil
+		recorder_runs := app.recorder.busy
 		debug.watch("recorder runs", any {data = &recorder_runs, id = typeid_of(bool)})
 	}
 	if debug.section("Workflows") {

@@ -1,5 +1,7 @@
 #module cliche
 
+#import "base:target"
+
 // Global shortcuts (trame:shortcuts): one per kind of capture, and one per workflow that has keys of its own (its Capture
 // node's "shortcut": workflow module's Capture_Options), wherever the keyboard is. On Linux the desktop portal binds them
 // (the system may ask the user first, and may give other keys than the ones asked: the settings say which); on Windows
@@ -132,6 +134,7 @@ app_shortcuts_take :: proc(app: ^App) {
 	app_shortcuts_follow_workflows(app)
 
 	for id in shortcuts.take(app.shortcuts) {
+		#if target.OS == .Darwin { if app.resident.quit_requested do continue }
 		if wf, is_workflow := workflow_of_shortcut(id); is_workflow {
 			app_workflow_shortcut(app, wf)
 			continue
@@ -190,13 +193,17 @@ app_shortcuts_follow_workflows :: proc(app: ^App) {
 // French), for a text that is read: the system's when it bound them (they may differ from the ones asked), else the ones
 // asked in the settings, else "". Temp allocator.
 shortcut_keys :: proc(app: ^App, a: Shortcut_Action) -> string {
-	return shortcut_keys_shown(shortcuts.status(app.shortcuts, SHORTCUT_IDS[a]), app.settings.shortcuts[a])
+	status := shortcuts.status(app.shortcuts, SHORTCUT_IDS[a])
+	#if target.OS == .Darwin { if status.state != .Bound do return "" }
+	return shortcut_keys_shown(status, app.settings.shortcuts[a])
 }
 
 // The keys of the workflow `id`'s own shortcut now, as shortcut_keys says them ("": none).
 workflow_shortcut_keys :: proc(app: ^App, id: u64) -> string {
-	o := capture_options(workflows_find(&app.workflows, id))
-	return shortcut_keys_shown(shortcuts.status(app.shortcuts, workflow_shortcut_id(id)), o.shortcut)
+	o      := capture_options(workflows_find(&app.workflows, id))
+	status := shortcuts.status(app.shortcuts, workflow_shortcut_id(id))
+	#if target.OS == .Darwin { if status.state != .Bound do return "" }
+	return shortcut_keys_shown(status, o.shortcut)
 }
 
 shortcut_keys_shown :: proc(st: shortcuts.Status, asked: string) -> string {
@@ -207,4 +214,13 @@ shortcut_keys_shown :: proc(st: shortcuts.Status, asked: string) -> string {
 	}
 	if hk, ok := platform.hotkey_parse(asked); ok { return platform.key_text(hk) }
 	return ""
+}
+
+shortcut_problem :: proc(keys: string, status: shortcuts.Status) -> string {
+	#if target.OS == .Darwin {
+		if status.state != .Bound {
+			if problem := darwin_shortcut_problem(keys); problem != "" do return problem
+		}
+	}
+	return shortcuts.problem_text(keys, status)
 }

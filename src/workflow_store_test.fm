@@ -128,12 +128,15 @@ a_broken_or_missing_file_gives_the_defaults :: proc(t: ^testing.T) {
 			workflows_free(&missing)
 
 			_ = os.write_entire_file(path, transmute([]u8) string("[1, 2"))
+			_ = os.write_entire_file(aside, transmute([]u8) string("old backup"))
 			broken, why_broken := workflows_load_from(path)
 			defer memory.free(why_broken, context.allocator)
 			testing.expect(t, why_broken != "")
 			testing.expect_value(t, broken.set.list.count, 5)
-			testing.expect(t, os.exists(aside)) // (kept aside, not lost)
-			testing.expect(t, !os.exists(path))
+			original, _ := os.read_entire_file(path, context.temp_allocator)
+			backup, _   := os.read_entire_file(aside, context.temp_allocator)
+			testing.expect_value(t, string(original), "[1, 2")
+			testing.expect_value(t, string(backup), "old backup")
 			workflows_free(&broken)
 		}, t)
 }

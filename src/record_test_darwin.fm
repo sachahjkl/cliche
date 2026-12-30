@@ -1,0 +1,290 @@
+#+build darwin
+#module cliche
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:memory"
+#import "std:testing"
+time :: #import "std:temporal"
+capture :: #import "trame:capture"
+#import "trame:platform"
+tasks :: #import "trame:tasks"
+
+@(private = "file")
+record_test_show_controls_darwin :: proc(app: ^App) {
+	// Match the layout marker the overlay sets after placing its two windows.
+	bar_width :: 296 // Width in points of the Ready bar at 16 points per em.
+	bar_height :: 40 // A positive finished layout is sufficient for the fixture.
+	ro := &app.record_overlay
+	ro.visible, ro.outline.visible = true, true
+	ro.bar, ro.bar_set = {0, 0, bar_width, bar_height}, {0, 0, bar_width, bar_height}
+}
+
+@(private = "file")
+record_test_menu_item_darwin :: proc(app: ^App, command: string) -> (platform.Menu_Command, bool) {
+	for item in history_menu_model_darwin(app).items {
+		if item.command == command do return item, true
+	}
+
+	return {}, false
+}
+
+@(test)
+record_darwin_menu_and_settings_follow_the_recording_phase :: proc(t: ^testing.T) {
+	app: App
+	app.history_window.visible = true
+	generic := SETTINGS_ACTIONS[.Record].id
+	cases := []struct { phase: Record_Flow, command: string, enabled: bool } {
+		{Record_Idle {}, generic, true},
+		{Record_Choosing {}, generic, false},
+		{Record_Ready {}, HISTORY_RECORD_START_COMMAND, false},
+		{Record_Starting {}, HISTORY_RECORD_STOP_COMMAND, true},
+		{Record_Recording {}, HISTORY_RECORD_STOP_COMMAND, true},
+		{Record_Stopping {}, HISTORY_RECORD_STOP_COMMAND, false},
+		{Record_Discarding {}, HISTORY_RECORD_STOP_COMMAND, false},
+		{Record_Done {}, generic, true},
+		{Record_Failed {}, generic, true},
+	}
+
+	for fixture in cases {
+		app.record   = fixture.phase
+		item, found := record_test_menu_item_darwin(&app, fixture.command)
+		testing.expect(t, found && item.disabled == !fixture.enabled, fixture.command)
+		can_choose := fixture.command == generic && fixture.enabled
+		testing.expect_value(t, settings_action_enabled(&app, .Record), can_choose)
+		testing.expect_value(t, settings_action_enabled(&app, .Record_Gif), can_choose)
+	}
+
+	app.record = Record_Ready {}
+	record_test_show_controls_darwin(&app)
+	item, found := record_test_menu_item_darwin(&app, HISTORY_RECORD_START_COMMAND)
+	testing.expect(t, found && !item.disabled && item.menu == .File)
+}
+
+@(test)
+record_darwin_history_dispatch_admits_only_one_explicit_start :: proc(t: ^testing.T) {
+	app: App
+	app.history_window.visible = true
+	app.record         = Record_Ready {.Gif}
+	app.announcer.mode = .Window
+	record_test_show_controls_darwin(&app)
+	recorder_init(&app.recorder)
+	defer recorder_join(&app.recorder)
+
+	app_record_trigger(&app, .Mp4)
+	settings_action(&app, .Record)
+	history_menu_command_darwin(&app, SETTINGS_ACTIONS[.Record].id)
+	history_menu_command_darwin(&app, SETTINGS_ACTIONS[.Record_Gif].id)
+	settings_after_frame(&app)
+	testing.expect(t, !app.recorder.busy && !app.history_window.hide_due)
+	testing.expect_value(t, app.record, Record_Flow(Record_Ready {.Gif}))
+
+	item, found := record_test_menu_item_darwin(&app, HISTORY_RECORD_START_COMMAND)
+	if !testing.expect(t, found && !item.disabled) do return
+	history_menu_command_darwin(&app, item.command)
+	history_menu_command_darwin(&app, item.command)
+	settings_after_frame(&app, proc(app: ^App) -> Record_Error {
+			// Admit a normal worker job without opening a stream. The synthetic permission refusal is terminal.
+			return recorder_start(&app.recorder, { format = record_format(app.record) }, nil, nil, proc(data: rawptr) {
+					recorder_finish((^Recorder)(data), {error = .Denied})
+				}) ? .None: .Failed
+		})
+	testing.expect(t, app.recorder.busy && app.history_window.hide_due)
+	testing.expect_value(t, app.record, Record_Flow(Record_Starting {.Gif}))
+	app.history_window.hide_due = false // Simulate reopening History while the worker is starting.
+	history_menu_command_darwin(&app, item.command)
+	settings_after_frame(&app)
+	testing.expect_value(t, app.record, Record_Flow(Record_Starting {.Gif}))
+	testing.expect_value(t, intrinsics.atomic_load(&app.recorder.request), Record_Request.Run)
+	worker_bound :: 5 * time.Second // Fail if the synthetic worker does not return its result.
+	if !testing.expect(t, tasks.wait_rest(&app.recorder.pool, worker_bound)) do return
+	testing.expect_value(t, app.recorder.messages.count, 1)
+	app.history_window.visible = false // Deliver the failure without a native notification or a toast.
+	app_record_messages(&app)
+	testing.expect_value(t, app.record, Record_Flow(Record_Idle {}))
+	testing.expect(t, !app.recorder.busy && !app.history_window.hide_due)
+}
+
+@(test)
+record_darwin_editor_quit_freezes_actions_and_cancel_restores_them :: proc(t: ^testing.T) {
+	editor_id :: u64(1) // The resident uses zero when no editor is deciding.
+	picture_size :: 32 // A crop of this synthetic picture gives the editor an unsaved change.
+	phases := []Record_Flow {Record_Ready {.Gif}, Record_Recording {.Gif}}
+
+	for phase in phases {
+		app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+		defer memory.free(app, context.allocator)
+		defer collections.destroy(&app.editors)
+		ed := Editor {id = editor_id, .app, visible = true, has_picture = true}
+		if !testing.expect(t, collections.append(&app.editors, &ed) == .None) do return
+		edit_model_init(&ed.model, {picture_size, picture_size}, 1, nil, nil)
+		defer edit_model_destroy(&ed.model)
+		if !testing.expect(t, edit_crop_set(&ed.model, { { 0, 0 }, { picture_size / 2, picture_size } })) do return
+		app.history_window.visible = true
+		app.record = phase
+		record_test_show_controls_darwin(app)
+		ready   := record_ready(phase)
+		command := ready ?HISTORY_RECORD_START_COMMAND: HISTORY_RECORD_STOP_COMMAND
+		history_menu_command_darwin(app, command)
+
+		darwin_quit_request(app)
+		darwin_quit_follow(app)
+		testing.expect(t, app.resident.quit_requested && app.resident.quit_editor == editor_id && ed.drop_due && !app.quit)
+		darwin_quit_follow(app)
+		settings_after_frame(app) // A decision queued before Quit cannot act.
+		history_menu_command_darwin(app, command)
+		settings_after_frame(app)
+		item, found := record_test_menu_item_darwin(app, command)
+		testing.expect(t, found && item.disabled && !settings_action_enabled(app, .Record))
+		testing.expect(t, !app_record_can_start(app) && !app_record_can_stop(app))
+		app.record_overlay.decision = .Cancel
+		record_overlay_after_frame(app)
+		app_record_trigger(app, .Gif)
+		testing.expect_value(t, app.record, phase)
+		testing.expect_value(t, intrinsics.atomic_load(&app.recorder.request), Record_Request.Run)
+		testing.expect(t, !app.history_window.hide_due)
+
+		app.record_overlay.host.settle = 0 // The windows have already drawn the paused state.
+		ed.drop_due = false // Model the result of the editor's Cancel without opening a native dialog.
+		darwin_quit_follow(app)
+		item, found = record_test_menu_item_darwin(app, command)
+		testing.expect(t, found && !item.disabled && !app.resident.quit_requested && !app.quit)
+		testing.expect(t, !app_record_actions_paused(app) && app.record_overlay.host.settle > 0)
+		testing.expect_value(t, app_record_can_start(app), ready)
+		testing.expect_value(t, app_record_can_stop(app), !ready)
+		testing.expect_value(t, app.record, phase)
+		testing.expect_value(t, intrinsics.atomic_load(&app.recorder.request), Record_Request.Run)
+
+		darwin_quit_request(app)
+		darwin_quit_follow(app)
+		ed.visible = false // The editor accepted the second close.
+		darwin_quit_follow(app)
+		testing.expect(t, app.quit)
+		if ready {
+			testing.expect_value(t, app.record, Record_Flow(Record_Idle {}))
+		} else {
+			testing.expect_value(t, app.record, Record_Flow(Record_Stopping {.Gif}))
+			testing.expect_value(t, intrinsics.atomic_load(&app.recorder.request), Record_Request.Stop)
+		}
+	}
+}
+
+@(test)
+record_darwin_confirms_only_explicit_start :: proc(t: ^testing.T) {
+	app: App
+	app.record = Record_Ready {.Gif}
+	app_record_trigger(&app, .Mp4)
+	app_record_trigger(&app, .Gif)
+	app_record_start(&app)
+	app_record_start(&app, confirmed = true) // The controls have not drawn a frame yet.
+	testing.expect_value(t, app.record, Record_Flow(Record_Ready {.Gif}))
+	testing.expect(t, !app.recorder.busy)
+	next, accepted := record_step(app.record, Record_Start {})
+	testing.expect(t, accepted)
+	testing.expect_value(t, next, Record_Flow(Record_Starting {.Gif}))
+}
+
+@(test)
+record_darwin_does_not_replace_a_window_source :: proc(t: ^testing.T) {
+	// A valid display and exclusion pair must not turn a window request into a desktop crop.
+	region := Rect {0, 0, 80, 60}
+	recorder := Recorder {job = {
+			source    = capture.Stream_Window {1},
+			selection = {display = 1, output = region, .region, scale = 2, excluded = {2, 3}},
+		}}
+	testing.expect_value(t, darwin_record_stream(&recorder, nil, 0).error, Record_Error.Unsupported)
+	recorder.job.source = capture.Stream_Region {{1, 0, region.w, region.h}}
+	testing.expect_value(t, darwin_record_stream(&recorder, nil, 0).error, Record_Error.Gone)
+}
+
+@(test)
+record_darwin_selects_the_largest_part_in_points :: proc(t: ^testing.T) {
+	// The Retina display has more pixels in the selection, but the display on the right covers more points.
+	left      := capture.Output {id = 1, rect = {-120, -40, 120, 100}, scale = 2}
+	right     := capture.Output {id = 2, rect = {0, 0, 140, 80}, scale = 1}
+	outputs   := [left, right]
+	selection := darwin_record_selection(outputs, {-20, -10, 70, 40})
+	testing.expect_value(t, selection.display, right.id)
+	testing.expect_value(t, selection.output, right.rect)
+	testing.expect_value(t, selection.region, Rect {0, 0, 50, 30})
+	testing.expect(t, selection.cropped)
+	testing.expect(t, darwin_record_selection_valid(selection, outputs))
+	// The rectangle lies below the left display and to the left of the right display.
+	missing := darwin_record_selection(outputs, {-20, 65, 20, 10})
+	testing.expect_value(t, missing.display, u64(0))
+}
+
+@(test)
+record_darwin_refuses_stale_or_ambiguous_display_coverage :: proc(t: ^testing.T) {
+	owner     := capture.Output {id = 1, rect = {-120, -40, 120, 100}, scale = 2}
+	other     := capture.Output {id = 2, rect = {0, 0, 140, 80}, scale = 1}
+	outputs   := [other, owner]
+	selection := darwin_record_selection(outputs, {-80, -10, 60, 40})
+	testing.expect(t, darwin_record_selection_valid(selection, outputs))
+	testing.expect(t, !darwin_record_selection_valid(selection, outputs[:1]))
+	outputs[1].rect.x += 1 // The selection still fits, but its source origin changed.
+	testing.expect(t, !darwin_record_selection_valid(selection, outputs))
+	outputs[1]       = owner
+	outputs[1].scale = 1
+	testing.expect(t, !darwin_record_selection_valid(selection, outputs))
+	outputs[1]      = owner
+	outputs[0].rect = owner.rect
+	testing.expect(t, !darwin_record_selection_valid(selection, outputs))
+	selection.region.w += 40 // The approved rectangle now reaches beyond the owner's edge.
+	testing.expect(t, !darwin_record_selection_valid(selection, outputs[1:]))
+}
+
+@(test)
+record_darwin_crops_at_native_retina_scale :: proc(t: ^testing.T) {
+	// Use a 2-by-2-point display with four physical columns. Identify a pixel by its column and row.
+	points :: 2
+	scale :: 2
+	side :: points * scale
+	bytes_per_pixel :: 4
+	stride :: side * bytes_per_pixel
+	pixels: [stride * side]u8
+
+	for y in 0..<side {
+		for x in 0..<side {
+			pixels[y * stride + x * bytes_per_pixel]     = u8(x)
+			pixels[y * stride + x * bytes_per_pixel + 1] = u8(y)
+		}
+	}
+
+	outputs := [1]capture.Output {{id = 1, rect = {-2, -2, points, points}, .scale}}
+	input   := Darwin_Record_Stream {selection = darwin_record_selection(outputs, {-1, -2, 1, 1})}
+	defer collections.destroy(&input.pixels)
+	frame := capture.Stream_Frame {frame = {width = side, height = side, .stride, .scale, origin = {-2, -2}, pixels = pixels[:]}}
+	crop, ready, error := darwin_record_crop(&input, frame)
+	if !testing.expect(t, ready && error == .None) do return
+	testing.expect_value(t, crop.origin, [2]i32 {-1, -2})
+	testing.expect_value(t, crop.width, i32(scale))
+	testing.expect_value(t, crop.height, i32(scale))
+	testing.expect_value(t, crop.scale, f32(scale))
+	testing.expect_value(t, crop.pixels[0], u8(2))
+	testing.expect_value(t, crop.pixels[1], u8(0))
+	testing.expect_value(t, crop.pixels[crop.stride + bytes_per_pixel], u8(3))
+	testing.expect_value(t, crop.pixels[crop.stride + bytes_per_pixel + 1], u8(1))
+
+	frame.origin.x += 1
+	_, ready, error = darwin_record_crop(&input, frame)
+	testing.expect(t, !ready && error == .Gone)
+}
+
+@(test)
+record_darwin_keeps_controls_on_selected_display :: proc(t: ^testing.T) {
+	// One regular window number and one click-through window number are required.
+	testing.expect(t, darwin_record_exclusions_valid({1, 2}))
+	testing.expect(t, !darwin_record_exclusions_valid({0, 2}))
+	testing.expect(t, !darwin_record_exclusions_valid({1, 0}))
+	testing.expect(t, !darwin_record_exclusions_valid({1, 1}))
+	testing.expect(t, !darwin_record_exclusions_valid({1, u64(max(u32)) + 1}))
+	// AppKit placements use points even when the display has a negative origin.
+	output := Rect {-400, -300, 400, 300}
+	bar    := [100, 25]
+	em :: 16
+	area := record_control_area(output, output, bar, em)
+	testing.expect(t, area[0] >= int(output.x) && area[1] >= int(output.y))
+	testing.expect(t, area[0] + bar.x <= 0 && area[1] + bar.y <= 0)
+	testing.expect_value(t, record_control_area(output, output, {int(output.w) + 1, bar.y}, em), [4]int {})
+}

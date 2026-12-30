@@ -1,6 +1,6 @@
 # cliche
 
-A screenshot and screen-recording tool for Linux (Wayland first) and Windows, in Formula, on the `ext/trame` submodule
+A screenshot and screen-recording tool for Linux (Wayland first), Windows and macOS, in Formula, on the `ext/trame` submodule
 (Trame, collection `trame`). In the spirit of ShareX: capture, then a workflow the user edits as a graph (transforms, branches,
 conditions, the editor as a step, clipboard, file, upload, QR, OCR).
 
@@ -21,9 +21,10 @@ Every step is a command of `tools/clichetool` (`help` lists them). Build `tools/
 
 - `build [release]` builds `build/cliche` (`build.sh` / `build.bat` are shortcuts). Without `release`: no optimisation,
   the fastest build, for iterating.
-- `check`: `formula check` for this system and for the other one, the changelog's fragments, the tests, a release build.
+- `check`: `formula check` for all three systems, the changelog fragments, the tests and a release build.
 - `changelog new <type> <text>` writes a fragment.
 - Linux: `nix develop` first (`flake.nix`). `nix build` builds the package.
+- macOS: see [docs/development.md](docs/development.md) for the native linker and package checks.
 
 ## Rules
 
@@ -36,10 +37,10 @@ Every step is a command of `tools/clichetool` (`help` lists them). Build `tools/
   runs on the worker (`src/workflow_ops.fm`), the clipboard, notifications and the editor on the interface's thread
   (`src/workflow_app.fm`). The node catalog (`src/workflow_nodes.fm`) describes each kind's ports and parameters:
   the inspector and the node's summary need no code per kind.
-- Platform code goes in files with a system suffix (`*_linux.fm`, `*_windows.fm`, `*_other.fm`).
+- Platform code goes in files with a system suffix (`*_linux.fm`, `*_windows.fm`, `*_darwin.fm`, `*_other.fm`).
 - A preference is a `config.Def` in `src/settings.fm` with its line in `docs/configuration.md` (a test checks it), and
   its control on a page of the settings.
-- Tests never touch the person's desktop or clipboard: a test of a window runs offscreen.
+- Tests never touch the person's desktop or clipboard. The macOS package tests open windows only on a disposable CI runner.
 - Automation is a command of `tools/clichetool`, never a shell, batch, PowerShell, Python or Node script.
 - Comments and commit messages are in English. Comments say why.
 - Commits: author and committer `sachahjkl <sacha@sacha.house>`, no attribution trailer, no session link.

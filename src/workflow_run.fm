@@ -62,6 +62,7 @@ run_data_free :: proc(data: rawptr) {
 Run_Origin :: enum u8 { Capture, Clipboard, File }
 
 Run :: struct {
+	pumping:   bool, // A synchronous completion leaves further dispatch to the outer pump.
 	flow:      flowgraph.Run,
 	workflow:  u64, // the workflow's id
 	source:    Source, // a capture's (Run_Origin.Capture only)

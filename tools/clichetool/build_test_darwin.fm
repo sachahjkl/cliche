@@ -16,7 +16,21 @@ darwin_build_uses_trame_apple_silicon_plan :: proc(t: ^testing.T) {
 			collections = toolbox.project_collections(p), .defines, link_native = true,
 		})
 
-	for argument in (["-arch", "arm64", "-mmacosx-version-min=13.0", "AppKit", "Metal", "QuartzCore", "-lobjc"]) {
+	// The SDK baseline also covers image editing on systems that cannot start a capture.
+	for argument in (["-arch", "arm64", "-mmacosx-version-min=13.0", "-lobjc"]) {
 		testing.expectf(t, slice.contains(plan.link_cmd, argument), "missing linker argument {}", argument)
+	}
+
+	for framework in (["AppKit", "CoreGraphics", "Metal", "QuartzCore", "ScreenCaptureKit", "CoreMedia", "CoreVideo", "VideoToolbox", "Vision", "Network", "UniformTypeIdentifiers"]) {
+		found := false
+
+		for argument, index in plan.link_cmd {
+			if argument == framework && index > 0 && plan.link_cmd[index - 1] == "-framework" {
+				found = true
+				break
+			}
+		}
+
+		testing.expectf(t, found, "missing SDK framework {}", framework)
 	}
 }

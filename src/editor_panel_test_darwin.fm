@@ -18,8 +18,8 @@ foreground_editor_panel_cancellation_allows_another_save :: proc(t: ^testing.T) 
 
 	// Deliver the callback contract directly. The request only marks the pending panel.
 	pending: platform.Darwin_Panel_Request
-	callbacks := [2]proc(data: rawptr, result: platform.Dialog_Result) {
-		editor_open_panel_result_darwin, editor_save_panel_result_darwin,
+	callbacks := []proc(data: rawptr, result: platform.Dialog_Result) {
+		editor_open_panel_result_darwin, editor_save_panel_result_darwin, editor_insert_panel_result_darwin,
 	}
 
 	for complete in callbacks {
@@ -29,7 +29,7 @@ foreground_editor_panel_cancellation_allows_another_save :: proc(t: ^testing.T) 
 		testing.expect(t, ed.file_panel == nil && editor_action_enabled(ed, .Save), "clear the panel on cancellation")
 	}
 
-	testing.expect(t, ed.drops.count == 0 && ed.save_path == "" && app.saves.ops.active.count == 0,
+	testing.expect(t, ed.drops.count == 0 && ed.insert_path == "" && ed.save_path == "" && app.saves.ops.active.count == 0,
 		"cancellation queues no work")
 
 	ed.file_panel = &pending
@@ -51,6 +51,21 @@ foreground_editor_drops_panel_result_when_closing :: proc(t: ^testing.T) {
 	result := platform.dialog_result_clone({status = .Chosen, paths = {path}}, os.heap_allocator())
 	editor_open_panel_result_darwin(ed, result)
 	testing.expect(t, ed.file_panel == nil && ed.drops.count == 0, "ignore a chosen path after close")
+}
+
+@(test)
+foreground_editor_close_discards_an_already_queued_open_sheet :: proc(t: ^testing.T) {
+	ed := darwin_photo_test_editor(t)
+	if ed == nil do return
+	PATH :: "/fixtures/Unused sheet.png"
+	result := platform.dialog_result_clone({status = .Chosen, paths = {PATH}}, os.heap_allocator())
+	editor_open_panel_result_darwin(ed, result)
+	EXPECTED_PATHS :: 1 // The open sheet selected a single image.
+	if !testing.expect_value(t, ed.drops.count, EXPECTED_PATHS) do return
+	owner := ed.id
+	editor_close(ed)
+	testing.expect(t, !ed.visible && ed.id != owner && ed.drops.count == 0,
+		"closing retires the document and its panel paths before the host can be reused")
 }
 
 @(test)

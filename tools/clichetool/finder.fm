@@ -52,6 +52,10 @@ prepare_finder :: proc(directory: string) -> (cold, warm, why: string) {
 validate_finder :: proc(first: ^cdp.Client, _: string, warm: bool) -> string {
 	if !warm {
 		if why := finder_picture(first, FINDER_COLD); why != "" do return why
+		// The package test still has the matching debug binary at PROGRAM. Status only pings the resident.
+		if !toolbox.run({ PROGRAM, "--status" }, { limit = FINDER_PICTURE_LIMIT, echo = true }) {
+			return "the cold Finder launch did not answer the resident status command"
+		}
 		return finder_annotate(first)
 	}
 
@@ -75,7 +79,11 @@ validate_finder :: proc(first: ^cdp.Client, _: string, warm: bool) -> string {
 	if identifier == "" do return "empty second editor frame identifier"
 	if why := cdp.wait_watches(first, { { "Cliche editor/second frame", identifier } }, FINDER_PICTURE_LIMIT); why != "" do return why
 	if why := finder_picture(&second, FINDER_WARM); why != "" do return why
-	return finder_document(first, FINDER_COLD, edited = true)
+	if why := toolbox.finder_capture(&second); why != "" do return why
+	if why := finder_document(first, FINDER_COLD, edited = true); why != "" do return why
+	// Leave no unsaved changes for the resident's normal quit request.
+	if !cdp.key(first, "ctrl+z") do return fmt.temp("cannot undo the test annotation: {}", first.failure)
+	return finder_document(first, FINDER_COLD, edited = false)
 }
 
 @(private = "file")

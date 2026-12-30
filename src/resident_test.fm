@@ -1,0 +1,105 @@
+#module cliche
+
+#import "base:target"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:testing"
+
+@(test)
+resident31_command_preserves_the_full_image_path :: proc(t: ^testing.T) {
+	// A real file name can contain spaces, newlines and a combining accent.
+	PATH :: "/fixtures/Carre\u0301 bleu\nimage.png"
+	encoded     := command_format({verb = .Open_Image, path = PATH})
+	command, ok := command_parse(encoded)
+	testing.expect(t, ok && command.verb == .Open_Image && command.path == PATH && command.token == "")
+	_, empty := command_parse(OPEN_IMAGE_MESSAGE)
+	_, nul   := command_parse(OPEN_IMAGE_MESSAGE + "/fixtures/Bad\x00.png")
+	_, no_delimiter := command_parse("open-image")
+	testing.expect(t, !empty && !nul && !no_delimiter, "refuse an incomplete or invalid image request")
+}
+
+@(test)
+resident31_instance_owns_queued_launch_requests_in_order :: proc(t: ^testing.T) {
+	app := memory.new(App, os.heap_allocator()) or { testing.expect(t, false, "allocate the resident state"); return }
+	defer {
+		app_free(app)
+		memory.free(app, os.heap_allocator())
+	}
+	message := command_format({verb = .History, token = "first"})
+	bytes := slice.clone(transmute([]u8) message, context.temp_allocator) or {
+		testing.expect(t, false, "allocate transient message bytes")
+		return
+	}
+	testing.expect(t, app_message(app, bytes))
+	slice.fill(bytes, 0)
+	testing.expect(t, app_message(app, transmute([]u8) command_format({verb = .Workflows, token = "activation"})))
+	testing.expect(t, app_message(app, transmute([]u8) command_format({verb = .Quit})))
+	testing.expect(t, !app_message(app, transmute([]u8) command_format({verb = .Settings})))
+	requests := &app.inbox.queue.items
+	if !testing.expect_value(t, requests.count, 2) do return
+	first, _ := collections.ring_peek_front(requests)
+	last, _  := collections.ring_peek_back(requests)
+	testing.expect(t, first.verb == .History && first.token == "first")
+	testing.expect(t, last.verb == .Workflows && last.token == "activation")
+	testing.expect(t, app.inbox.admission.load(.Acquire) == .Quit_Pending && !app.quit, "only the UI thread can apply Quit")
+}
+
+@(test)
+resident_inbox_refuses_malformed_and_full_requests_but_reserves_quit :: proc(t: ^testing.T) {
+	app := memory.new(App, os.heap_allocator()) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, os.heap_allocator())
+	defer app_free(app)
+	invalid := ["", "not-a-command", "settings token extra", "history bad\x00token", "open-image relative.png"]
+
+	for message in invalid { testing.expect(t, !app_message(app, transmute([]u8) message), message) }
+
+	#if target.OS == .Darwin {
+		testing.expect(t, !app_message(app, transmute([]u8) string("setup")))
+	} else {
+		testing.expect(t, !app_message(app, transmute([]u8) string("open-image /fixtures/one.png")))
+	}
+	testing.expect(t, !inbox_due(app))
+	command := transmute([]u8) command_format({verb = .Settings, token = "repeated"})
+
+	for _ in 0..<INBOX_CAPACITY { testing.expect(t, app_message(app, command)) }
+
+	testing.expect(t, !app_message(app, command), "a full inbox cannot acknowledge another launch")
+	testing.expect(t, app_message(app, transmute([]u8) command_format({verb = .Ping})))
+	testing.expect(t, app_message(app, transmute([]u8) command_format({verb = .Quit})))
+	testing.expect(t, !app_message(app, command))
+	testing.expect(t, inbox_due(app) && app.inbox.admission.load(.Acquire) == .Quit_Pending && !app.quit)
+}
+
+@(test)
+resident_inbox_takes_one_tick_per_turn_and_recovers_after_cancel :: proc(t: ^testing.T) {
+	app := memory.new(App, os.heap_allocator()) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, os.heap_allocator())
+	defer app_free(app)
+	// No auto-capture run owns either tick. Taking one cannot start an actual capture.
+	STALE_RUN :: u64(1)
+	tick := Inbox_Item {verb = .Screen, auto_generation = STALE_RUN}
+	testing.expect(t, inbox_submit(app, tick) && inbox_submit(app, tick))
+	app_inbox(app)
+	testing.expect(t, inbox_due(app) && app.inbox.queue.items.count == 1)
+	inbox_pause(app, true)
+	testing.expect(t, !inbox_due(app) && !inbox_submit(app, tick))
+	inbox_pause(app, false)
+	testing.expect(t, inbox_due(app))
+	app_inbox(app)
+	testing.expect(t, !inbox_due(app) && !flow_busy(app.flow))
+}
+
+@(test)
+resident31_capture_queue_refusal_does_not_leave_the_desk_busy :: proc(t: ^testing.T) {
+	app := memory.new(App, os.heap_allocator()) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer {
+		app_free(app)
+		memory.free(app, os.heap_allocator())
+	}
+	app.flow = Flow_Idle {}
+	// No worker is present. Use Screen so this test never preloads a device or opens an overlay.
+	testing.expect(t, !app_trigger(app, .Screen), "refuse capture if its job cannot be submitted")
+	testing.expect(t, !flow_busy(app.flow), "a refusal must leave the desk ready for another command")
+}

@@ -1,8 +1,27 @@
 #module cliche
 
+#import "base:intrinsics"
 #import "std:memory"
 #import "std:os"
 #import "std:testing"
+#import "trame:ui"
+
+@(test)
+darwin_editor_refused_capture_keeps_no_work_or_result :: proc(t: ^testing.T) {
+	if !testing.expect(t, ui.chores_stop()) do return
+	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app)
+	ed := memory.new(Editor) or { testing.expect(t, false, "allocate the editor"); return }
+	defer memory.free(ed)
+	defer ui.destroy(&ed.host.state)
+	ed.app = app
+	// A display ID distinguishes refused capture from refused discovery. No session opens.
+	display :: u64(24)
+	editor_capture_start(ed, display)
+	testing.expect(t, ed.screen_capture.work == nil && ed.screen_capture.problem == editor_capture_problem(.Failed, true))
+	editor_capture_start(ed, nil)
+	testing.expect(t, ed.screen_capture.work == nil && ed.screen_capture.problem == editor_capture_problem(.Failed, false))
+}
 
 @(test)
 darwin_editor_capture_keeps_the_newest_answer_after_cancel :: proc(t: ^testing.T) {
@@ -11,22 +30,22 @@ darwin_editor_capture_keeps_the_newest_answer_after_cancel :: proc(t: ^testing.T
 	defer memory.free(ed, heap)
 	defer editor_capture_cancel_darwin(ed)
 	first := memory.new(Editor_Capture_Work, heap) or { testing.expect(t, false, "allocate the first result"); return }
-	first^ = {owner = ed, refs = EDITOR_CAPTURE_INITIAL_REFS, result = {error = .Unsupported}}
+	first^ = {refs = EDITOR_CAPTURE_INITIAL_REFS, result = {error = .Unsupported}}
 	ed.screen_capture.work   = first
 	ed.screen_capture.action = .Cancel
 	editor_capture_follow_darwin(ed)
 	testing.expect(t, ed.screen_capture.work == nil, "cancel detaches the in-flight answer")
 
 	next := memory.new(Editor_Capture_Work, heap) or {
-		editor_capture_ready(first, 0)
+		editor_capture_post(first)
 		testing.expect(t, false, "allocate the next result")
 		return
 	}
-	next^ = {owner = ed, refs = EDITOR_CAPTURE_INITIAL_REFS, result = {error = .Denied}}
+	next^ = {refs = EDITOR_CAPTURE_INITIAL_REFS, result = {error = .Denied}}
 	ed.screen_capture.work = next
-	editor_capture_ready(first, 0)
-	testing.expect(t, ed.screen_capture.work == next && !ed.screen_capture.ready, "an older answer cannot mark the new answer ready")
-	editor_capture_ready(next, 0)
+	editor_capture_post(first)
+	testing.expect(t, ed.screen_capture.work == next && !intrinsics.atomic_load(&next.ready), "an older answer cannot mark the new answer ready")
+	editor_capture_post(next)
 	editor_capture_follow_darwin(ed)
 	testing.expect(t, ed.screen_capture.work == nil && ed.screen_capture.problem == editor_capture_problem(.Denied, false),
 		"only the current answer can update the editor")
@@ -43,17 +62,17 @@ darwin_editor_capture_close_discards_an_answer_before_or_after_delivery :: proc(
 			testing.expect(t, false, "allocate the capture answer")
 			return
 		}
-		work^ = {owner = ed, refs = EDITOR_CAPTURE_INITIAL_REFS, result = {error = .Gone}}
+		work^ = {refs = EDITOR_CAPTURE_INITIAL_REFS, result = {error = .Gone}}
 		ed.screen_capture.work = work
-		if already_delivered { editor_capture_ready(work, 0) }
+		if already_delivered { editor_capture_post(work) }
 		editor_close_asked(ed)
 		editor_capture_follow_darwin(ed)
 		testing.expect(t, ed.close_due && ed.screen_capture.work == nil && ed.screen_capture.problem == "",
 			"closing takes priority over an answer")
 		memory.free(ed, heap)
 		if !already_delivered {
-			// A queued answer can outlive the editor itself.
-			editor_capture_ready(work, 0)
+			// A worker can finish after the editor itself closes.
+			editor_capture_post(work)
 		}
 	}
 }

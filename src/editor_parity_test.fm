@@ -1,0 +1,217 @@
+#module cliche
+
+#import "base:intrinsics"
+#import "base:target"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:testing"
+#import "trame:config"
+#import "trame:host"
+#import "trame:platform"
+#import "trame:png"
+#import "trame:prefs_page"
+#import "trame:render"
+#import "trame:testkit"
+#import "trame:ui"
+
+@(private = "file") PARITY_SIZE :: [96, 48] // Three separate edits plus a bare row for the flip check.
+@(private = "file") PARITY_DARK :: [4]u8 {64, 32, 180, 255}
+@(private = "file") PARITY_LIGHT :: [4]u8 {192, 32, 180, 255}
+@(private = "file") PARITY_STICKER :: [4]u8 {40, 185, 90, 255}
+
+@(private = "file")
+editor_parity_test_open :: proc(t: ^testing.T) -> ^Editor {
+	_         = testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil)
+	app      := memory.new(App) or { return nil }
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs)
+	app.settings       = prefs_read(&app.prefs)
+	app.announcer.mode = .Window
+	app_keymap_start(app)
+	prefs_page.themes_file_init(&app.themes_file, "", themes())
+	views_start(app, "")
+	testing.cleanup(t, proc(data: rawptr) {
+			app := (^App)(data)
+
+			for app.editors.count > 0 { editor_dispose(app.editors.data[app.editors.count - 1]) }
+
+			_ = ui.chores_stop()
+			ui.views_destroy(&app.views)
+			prefs_page.themes_file_destroy(&app.themes_file)
+			collections.destroy(&app.standards)
+			collections.destroy(&app.editors)
+			app_free(app)
+			memory.free(app, context.allocator)
+		}, app)
+	ed := editor_open(app, headless = true)
+	testing.expect(t, ed != nil && platform.is_offscreen(ed.host.win), "open the real editor offscreen")
+	return ed
+}
+
+@(private = "file")
+editor_parity_test_pixels :: proc(size: [2]int, first, second: [4]u8) -> []u8 {
+	pixels := memory.make_slice([4]u8, size.x * size.y) or { return nil }
+
+	for &pixel, index in pixels {
+		pixel = index % size.x % 2 == 0 ?first: second
+	}
+
+	return slice.to_bytes(pixels)
+}
+
+@(private = "file")
+editor_parity_test_record :: proc(ed: ^Editor) -> bool {
+	edit_export_begin(&ed.app.shared.r, &ed.export, .Save_As, &ed.model.doc)
+	host.host_settle(&ed.host)
+	host.host_frame(&ed.host)
+	return ed.export.recorded
+}
+
+@(test)
+editor_edit_export_keeps_the_transform_redactions_and_inserted_picture :: proc(t: ^testing.T) {
+	ed := editor_parity_test_open(t)
+	if ed == nil do return
+	pixels := editor_parity_test_pixels(PARITY_SIZE, PARITY_DARK, PARITY_LIGHT)
+	if !testing.expect(t, editor_open_shot(ed, { rgba = pixels, size = PARITY_SIZE }), "show a synthetic picture") do return
+	testing.expect(t, editor_action_enabled(ed, .Tool_Pixelate) && editor_action_enabled(ed, .Tool_Blur) &&
+		editor_action_enabled(ed, .Insert_File) && editor_action_enabled(ed, .Flip_Across),
+		"the real editor exposes redaction, insertion and transforms")
+	editor_action(ed, .Flip_Across)
+
+	mosaic_box :: Edit_Box {{4, 8}, {28, 36}}
+	blur\ _box :: Edit_Box {{34, 8}, {60, 36}}
+	edit_add(&ed.model, {kind = .Pixelate, a = mosaic_box.min, b = mosaic_box.max, style = ed.model.styles[.Pixelate]})
+	edit_add(&ed.model, {kind = .Blur, a = blur_box.min, b = blur_box.max, style = ed.model.styles[.Blur]})
+	sticker_size :: [8, 8] // The centre is far from the sampled edge.
+	sticker_centre :: Edit_Vec {76, 24}
+	if !testing.expect(t, !editor_image_add(ed, nil, sticker_size, sticker_centre) && ed.images.count == 0,
+		"refuse an RGBA buffer that does not match its declared dimensions") do return
+	Sticker_File :: struct { test: ^testing.T, path: string }
+	sticker := Sticker_File {test = t}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			sticker     := (^Sticker_File)(data)
+			sticker.path = path_join(testkit.temp_folder(sticker.test), "insertion.png", context.allocator)
+			pixels      := editor_parity_test_pixels(sticker_size, PARITY_STICKER, PARITY_STICKER)
+			defer memory.free(pixels, context.allocator)
+			bytes := png.encode(pixels, sticker_size.x, sticker_size.y, .Fast)
+			defer memory.free(bytes, context.allocator)
+			testing.expect(sticker.test, bytes != nil && write_file(sticker.path, bytes), "write a synthetic insertion file")
+		}, &sticker) do return
+	defer memory.free(sticker.path, context.allocator)
+	#if target.OS == .Darwin {
+		// AppKit owns the path until this callback. It becomes a real insert after the frame.
+		ed.insert_at = sticker_centre
+		result      := platform.dialog_result_clone({status = .Chosen, paths = {sticker.path}}, os.heap_allocator())
+		editor_insert_panel_result_darwin(ed, result)
+	} else {
+		editor_insert_path(ed, sticker.path, sticker_centre)
+	}
+	if !testing.expect(t, testkit.await(ed, proc(ed: ^Editor) -> bool {
+				host.host_frame(&ed.host)
+				editor_after_frame(ed)
+				return ed.picture != nil && ed.mosaics.count > 0 && ed.blurs.count > 0 && ed.images.count > 0 && !editor_render_pending(ed)
+			}), "wait for the transformed picture, redactions and inserted texture") do return
+	if !testing.expect(t, editor_parity_test_record(ed), "record the editor's canvas into export tiles") do return
+
+	// Keep the readback alive while closing its document and dropping every texture owner.
+	renderer := &ed.app.shared.r
+	export   := ed.export
+	ed.export = {}
+	defer edit_export_free(renderer, &export)
+	editor_close(ed)
+	Poll :: struct { renderer: ^render.Renderer, export: ^Edit_Export, status: render.Capture_Status }
+	poll := Poll {.renderer, export = &export}
+	if !testing.expect(t, testkit.await(&poll, proc(poll: ^Poll) -> bool {
+				poll.status = edit_export_poll(poll.renderer, poll.export)
+				return poll.status != .Pending
+			}) && poll.status == .Ready, "read the complete export after closing its editor") do return
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			check := (^struct { test: ^testing.T, export: ^Edit_Export })(data)
+			shot  := edit_export_shot(check.export, .Region)
+			defer shot_free(&shot)
+			t := check.test
+			if !testing.expect(t, shot.size == PARITY_SIZE && len(shot.rgba) == PARITY_SIZE.x * PARITY_SIZE.y * EDIT_EXPORT_PIXEL_BYTES,
+				"export all pixels after closing the editor") do return
+			rgba := slice.from_bytes([4]u8, shot.rgba)
+			tolerance :: 3 // Linear texture preparation and conversion back to sRGB each round.
+			expect_pixel :: proc(t: ^testing.T, rgba: [][4]u8, at: [2]int, want: [4]u8) {
+				got := rgba[at.y * PARITY_SIZE.x + at.x]
+
+				for value, channel in got {
+					testing.expectf(t, abs(int(value) - int(want[channel])) <= tolerance,
+						"pixel {} channel {}: got {}, expected {}", at, channel, value, want[channel])
+				}
+			}
+			flip\ _sample :: [0, 0] // The rightmost, light stripe moves to the left.
+			mosaic_sample :: [16, 20]
+			blur\ _sample :: [46, 20]
+			redacted :: [4]u8 {128, 32, 180, 255} // Both filters average the alternating red channel.
+			expect_pixel(t, rgba, flip_sample, PARITY_LIGHT)
+			expect_pixel(t, rgba, mosaic_sample, redacted)
+			expect_pixel(t, rgba, blur_sample, redacted)
+			expect_pixel(t, rgba, {int(sticker_centre.x), int(sticker_centre.y)}, PARITY_STICKER)
+		}, &struct { test: ^testing.T, export: ^Edit_Export } { test = t, export = &export })
+}
+
+@(test)
+editor_edit_export_refuses_an_unavailable_inserted_texture :: proc(t: ^testing.T) {
+	ed := editor_parity_test_open(t)
+	if ed == nil do return
+	pixels := editor_parity_test_pixels(PARITY_SIZE, PARITY_DARK, PARITY_LIGHT)
+	if !testing.expect(t, editor_open_shot(ed, { rgba = pixels, size = PARITY_SIZE }), "show a synthetic picture") do return
+	if !testing.expect(t, testkit.await(ed, proc(ed: ^Editor) -> bool {
+				host.host_frame(&ed.host)
+				editor_after_frame(ed)
+				return !editor_render_pending(ed)
+			}), "make the base texture available") do return
+	missing_image :: 1 // The first image identifier has no corresponding texture.
+	edit_add(&ed.model, {kind = .Image, a = {20, 12}, b = {32, 24}, image = missing_image, style = ed.model.styles[.Select]})
+	if !testing.expect(t, editor_parity_test_record(ed), "request an export with an unavailable image") do return
+	testing.expect_value(t, edit_export_poll(&ed.app.shared.r, &ed.export), render.Capture_Status.Failed)
+	testing.expect_value(t, ed.export.error, Edit_Export_Error.Asset)
+	testing.expect(t, ed.has_picture && ed.model.doc.shapes.count == 1, "keep all edits when refusing a partial export")
+
+	edit_delete_all(&ed.model)
+	#if target.OS == .Darwin {
+		if !testing.expect(t, editor_parity_test_record(ed) && ed.export.tiles.count > 0, "record a tile to cancel") do return
+		id := ed.export.tiles.data[0].id
+		ed.exporting = true
+		editor_export_cancel_darwin(ed)
+		_, _, status := render.readback_poll(&ed.app.shared.r, id, os.heap_allocator())
+		testing.expect_value(t, status, render.Capture_Status.Failed)
+		testing.expect(t, !ed.exporting && ed.has_picture, "cancel readback and keep the document")
+	}
+	if !testing.expect(t, editor_parity_test_record(ed) && ed.export.tiles.count > 0, "record a valid replacement tile") do return
+	// Describe the same readback with one missing column. The renderer still returns its true size.
+	ed.export.tiles.data[0].size.x -= 1
+	testing.expect(t, testkit.await(ed, proc(ed: ^Editor) -> bool {
+				return edit_export_poll(&ed.app.shared.r, &ed.export) == .Failed
+			}), "refuse a returned size that does not match the recorded tile")
+	testing.expect_value(t, ed.export.error, Edit_Export_Error.Size)
+}
+
+@(test)
+editor_edit_close_detaches_the_transform_and_keeps_the_replacement :: proc(t: ^testing.T) {
+	ed := editor_parity_test_open(t)
+	if ed == nil do return
+	pixels := editor_parity_test_pixels(PARITY_SIZE, PARITY_DARK, PARITY_LIGHT)
+	if !testing.expect(t, editor_open_shot(ed, { rgba = pixels, size = PARITY_SIZE }), "open a synthetic source") do return
+	original := editor_pixels_retain(ed.source)
+	defer editor_pixels_release(original)
+	editor_action(ed, .Flip_Across)
+	editor_after_frame(ed)
+	if !testing.expect(t, ed.picture_work != nil && ed.picture_work.source == original, "the submitted transform owns its input") do return
+	editor_close(ed)
+	testing.expect(t, !ed.has_picture && ed.picture_work == nil, "detach the work immediately when the editor closes")
+	replacement_size :: [4, 2] // Different dimensions expose acceptance of any stale transform.
+	replacement := editor_parity_test_pixels(replacement_size, PARITY_STICKER, PARITY_STICKER)
+	if !testing.expect(t, editor_open_shot(ed, { rgba = replacement, size = replacement_size }), "reuse the editor for a second picture") do return
+	if !testing.expect(t, testkit.await(original, proc(source: ^Editor_Pixel_Source) -> bool {
+				return intrinsics.atomic_load(&source.refs) == 1
+			}), "the closed document's worker releases its reference") do return
+	editor_after_frame(ed)
+	testing.expect(t, ed.picture == nil && ed.shot.size == replacement_size && slice.equal(ed.shot.rgba, replacement),
+		"the stale reply cannot replace the new picture")
+}

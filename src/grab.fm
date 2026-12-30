@@ -3,6 +3,7 @@
 // What the worker reads from the screen (worker module calls these on its thread). The session gives RGBA
 // (capture.set_pixel_order), what the renderer's textures, the clipboard and the PNG encoder take.
 
+image :: #import "std:media/image"
 #import "std:memory"
 capture :: #import "trame:capture"
 #import "trame:render"
@@ -14,13 +15,23 @@ grab_desktop :: proc(s: ^capture.Session) -> Result_Desktop {
 	// (an idle session that broke on the first call revives on the next: retry once before capturing)
 	outs := capture.outputs(s)
 	if len(outs) == 0 { outs = capture.outputs(s) }
-	r.outputs    = outputs_clone(outs)
-	r.windows    = windows_clone(capture.windows(s))
+	r.outputs = outputs_clone(outs)
+	if len(r.outputs) != len(outs) do return { error = .Failed }
+	windows  := capture.windows(s)
+	r.windows = windows_clone(windows)
+	if len(r.windows) != len(windows) {
+		desktop_free(&r)
+		return {error = .Failed}
+	}
 	r.have_rects = capture.windows_have_rects(s)
 	// (where the pointer is: the region's overlay opens on that screen)
 	if _, output, ok := capture.pointer(s); ok { r.pointer_output, r.has_pointer_output = output, true }
-	r.frame, r.error = capture.desktop(s)
-	if r.error == .None && len(r.outputs) == 0 { r.outputs = outputs_clone(capture.outputs(s)) }
+	r.frame, r.error = grab_display_frame(s, r.outputs)
+	if r.error == .None && len(r.outputs) == 0 {
+		outs      = capture.outputs(s)
+		r.outputs = outputs_clone(outs)
+		if len(r.outputs) != len(outs) { r.error = .Failed }
+	}
 	return r
 }
 
@@ -29,7 +40,7 @@ grab_desktop :: proc(s: ^capture.Session) -> Result_Desktop {
 grab_screen :: proc(s: ^capture.Session, pointer: proc() -> (Point, bool)) -> Result_Shot {
 	outs := capture.outputs(s)
 	if len(outs) == 0 { outs = capture.outputs(s) }
-	if len(outs) == 0 do return { error = .Empty }
+	if len(outs) == 0 do return { error = grab_missing_source() }
 	at := 0
 	if _, output, ok := capture.pointer(s); ok {
 		for o, i in outs { if o.id == output { at = i } }
@@ -40,8 +51,7 @@ grab_screen :: proc(s: ^capture.Session, pointer: proc() -> (Point, bool)) -> Re
 	f, err := capture.output(s, outs[at].id)
 	render.trace_note("capture done")
 	if err != .None do return { error = flow_error_of(err) }
-	shot := shot_of_frame(&f, .Screen)
-	return {.shot}
+	return shot_frame_result(&f, .Screen)
 }
 
 // The window in front: its own picture, else the desktop cut to its rect (a backend that cannot take a window alone).
@@ -51,55 +61,89 @@ grab_window :: proc(s: ^capture.Session) -> Result_Shot {
 
 	for w, i in wins { if !w.minimized { front = i; break } }
 
-	if front < 0 do return { error = .Empty }
+	if front < 0 do return { error = grab_missing_source() }
 	target := wins[front]
 	f, err := capture.window(s, target.id)
-	if err == .None { return { shot = shot_of_frame(&f, .Window) } }
-	if err != .Unsupported || !target.has_rect { return { error = flow_error_of(err) } }
-	d, derr := capture.desktop(s)
-	if derr != .None do return { error = flow_error_of(derr) }
-	defer capture.frame_destroy(&d)
-	cut, ok := capture.crop(d, target.rect)
-	if !ok do return { error = .Empty }
-	return {shot = shot_of_frame(&cut, .Window)}
+	if err == .None do return shot_frame_result(&f, .Window)
+	#if CAPTURE_CROP_WINDOW {
+		if err == .Unsupported && target.has_rect {
+			d, derr := capture.desktop(s)
+			if derr != .None do return { error = flow_error_of(derr) }
+			defer capture.frame_destroy(&d)
+			return grab_crop(d, target.rect, .Window)
+		}
+	}
+	return {error = flow_error_of(err)}
 }
 
 // Every output in one picture (what is between outputs of different sizes, transparent).
 grab_all :: proc(s: ^capture.Session) -> Result_Shot {
-	f, err := capture.desktop(s)
+	f, err := grab_display_frame(s)
 	if err != .None do return { error = flow_error_of(err) }
-	return {shot = shot_of_frame(&f, .All_Screens)}
+	return shot_frame_result(&f, .All_Screens)
 }
 
 // `r` (logical, on the desktop) cut from the desktop now: the last region again, with no overlay.
 grab_rect :: proc(s: ^capture.Session, r: Rect) -> Result_Shot {
 	if rect_empty(r) do return { error = .Empty }
-	d, err := capture.desktop(s)
+	d, err := grab_display_frame(s, region = r)
 	if err != .None do return { error = flow_error_of(err) }
 	defer capture.frame_destroy(&d)
-	cut, ok := capture.crop(d, r)
-	if !ok do return { error = .Empty } // (the outputs changed: nothing is there now)
-	return {shot = shot_of_frame(&cut, .Last_Region)}
+	return grab_crop(d, r, .Last_Region)
+}
+
+// The desktop stays with its owner; only the new frame transfers to the result.
+grab_crop :: proc(frame: capture.Frame, rect: Rect, source: Source) -> Result_Shot {
+	if rect_empty(rect) do return { error = .Empty }
+	if _, valid := frame_byte_size(frame); !valid do return { error = .Failed }
+	width, _ := capture.crop_size(frame, rect)
+	if width == 0 do return { error = .Empty }
+	cut, ok := capture.crop(frame, rect)
+	if !ok do return { error = .Failed }
+	return shot_frame_result(&cut, source)
+}
+
+@(private = "file")
+shot_frame_result :: proc(frame: ^capture.Frame, source: Source) -> Result_Shot {
+	shot := shot_of_frame(frame, source)
+	if shot.rgba == nil do return { error = .Failed }
+	return {.shot}
 }
 
 // A frame as a shot, its pixels taken over: a frame of trame:capture is packed RGBA (the session's order) in the context's
 // allocator, the shot's own. A frame of another kind is copied.
-shot_of_frame :: proc(f: ^capture.Frame, source: Source) -> Shot {
-	w, h := int(f.width), int(f.height)
-	if int(f.stride) == w * 4 && f.order == .RGBA && f.allocator.procedure == context.allocator.procedure && f.allocator.data == context.allocator.data {
-		shot    := Shot {rgba = f.pixels, size = {w, h}, .source, scale = f.scale}
-		f.pixels = nil
+shot_of_frame :: proc(f: ^capture.Frame, source: Source, allocator: Allocator = context.allocator) -> Shot {
+	defer {
+		if f.allocator.procedure == nil { f.pixels = nil } // crop_into gives a borrowed frame.
+		capture.frame_destroy(f)
+	}
+	w, h         := int(f.width), int(f.height)
+	bytes, valid := frame_byte_size(f^)
+	if !valid do return {}
+	row, stride := bytes / h, int(f.stride)
+	shot        := Shot {size = {w, h}, .source, scale = f.scale}
+	if stride == row && len(f.pixels) == bytes && f.order == .RGBA && f.allocator.procedure != nil &&
+	f.allocator.procedure == allocator.procedure && f.allocator.data == allocator.data {
+		shot.rgba, f.pixels = f.pixels, nil
 		return shot
 	}
-	defer capture.frame_destroy(f)
-	rgba := (memory.make_slice(u8, w * h * 4, context.allocator) or_else nil)
+	rgba := memory.make_slice_non_zeroed(u8, bytes, allocator) or { return {} }
 
 	for y in 0..<h {
-		copy(rgba[y * w * 4:][:w * 4], f.pixels[y * int(f.stride):][:w * 4])
+		copy(rgba[y * row:][:row], f.pixels[y * stride:][:row])
 	}
 
-	if f.order != .RGBA { bgra_to_rgba(rgba, f.width, f.height, f.width * 4) }
-	return {.rgba, size = {w, h}, .source, scale = f.scale}
+	if f.order != .RGBA { bgra_to_rgba(rgba, f.width, f.height, i32(row)) }
+	shot.rgba = rgba
+	return shot
+}
+
+@(private = "file")
+frame_byte_size :: proc(f: capture.Frame) -> (int, bool) {
+	h     := int(f.height)
+	bytes := image.image_byte_size(int(f.width), h) or_return
+	row, stride := bytes / h, int(f.stride)
+	return bytes, stride >= row && len(f.pixels) >= row && h - 1 <= (len(f.pixels) - row) / stride
 }
 
 // Swaps blue and red in place.

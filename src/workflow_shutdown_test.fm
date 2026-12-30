@@ -1,0 +1,193 @@
+#module cliche
+
+#import "base:intrinsics"
+#import "std:log"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "trame:tasks"
+#import "trame:testkit"
+
+// Bound each fixture wait if the worker fails to reach the gate or to finish a write.
+WORKFLOW_SHUTDOWN_TEST_TIMEOUT :: 5 * time.Second
+
+@(test)
+workflow_shutdown_writes_latest_after_saturated_ordinary_work :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t      := (^testing.T)(data)
+			folder := testkit.temp_folder(t)
+			app    := App {workflows_path = path_join(folder, "workflows.json"), workflows = workflows_default(), workflows_loaded = true}
+			defer workflows_stop(&app)
+			app.announcer.mode = .Window
+			Gate :: struct { worker: ^Worker, reached: sync.Sema, used: bool, released: bool }
+			gate := Gate {worker = &app.worker}
+			wake :: proc(user: rawptr) {
+				gate := (^Gate)(user)
+				if gate.used do return
+				gate.used = true
+				// The first write has posted its result but has not returned to the pool.
+				sync.sema_post(&gate.reached)
+				gate.released = sync.sema_wait_with_timeout(&gate.worker.end_countdown, WORKFLOW_SHUTDOWN_TEST_TIMEOUT)
+			}
+			if !testing.expect(t, worker_start(&app.worker, wake, &gate)) do return
+			defer worker_stop(&app.worker)
+			entry := &app.workflows.set.list.data[0]
+			if !testing.expect(t, workflow_rename(&app, entry, "First accepted")) do return
+			workflows_after_frame(&app)
+			if !testing.expect(t, sync.sema_wait_with_timeout(&gate.reached, WORKFLOW_SHUTDOWN_TEST_TIMEOUT)) do return
+
+			if !testing.expect(t, workflow_rename(&app, entry, "Waiting behind the first write")) do return
+			workflows_after_frame(&app)
+			// The marker proves the pool drained an ordinary write ahead of cleanup.
+			marker      := path_join(folder, "drained")
+			marker_text := "ordinary write"
+			write       := Job_Write {path = (strings.clone(marker, context.allocator) or_else ""), text = (strings.clone(marker_text, context.allocator) or_else "")}
+			if !testing.expect(t, worker_send(&app.worker, write)) do return
+			used := 3 // One unread result and two queued writes each hold an ordinary slot.
+
+			for _ in used..<WORKER_WORK_LIMIT {
+				if !testing.expect(t, worker_send(&app.worker, Job_Crop {})) do return
+			}
+
+			label := "Latest edit"
+			if !testing.expect(t, workflow_rename(&app, entry, label)) do return
+			workflows_after_frame(&app)
+			testing.expect(t, intrinsics.atomic_load(&app.worker.work.available) == 0)
+			testing.expect(t, app.desk.write_refused && app.workflows_save_due && app.desk.writes_pending == 2)
+			testing.expect(t, !os.exists(marker))
+			workflows_save(&app, shutting_down = true)
+			testing.expect(t, !app.desk.write_refused && !app.workflows_save_due)
+			// Clipboard admission has spare capacity but is also sealed.
+			testing.expect(t, !worker_send(&app.worker, Job_Copy_Encode {}))
+			worker_stop(&app.worker, drain = true)
+			testing.expect(t, gate.released)
+			marker_bytes, error := os.read_entire_file(marker, context.temp_allocator)
+			testing.expect(t, error == .None && string(marker_bytes) == marker_text)
+			saved, problem := workflows_load_from(app.workflows_path)
+			defer workflows_free(&saved)
+			defer memory.free(problem, context.allocator)
+			if !testing.expect(t, problem == "" && saved.set.list.count > 0) do return
+			testing.expect_value(t, saved.set.list.data[0].name, label)
+		}, t)
+}
+
+@(test)
+workflow_shutdown_does_not_retry_a_reported_disk_error :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t    := (^testing.T)(data)
+			path := path_join(testkit.temp_folder(t), "workflows.json")
+			if !testing.expect(t, os.make_directory_all(path) == .None) do return
+			app := App {workflows_path = path, workflows = workflows_default(), workflows_loaded = true}
+			defer workflows_stop(&app)
+			app.announcer.mode = .Window
+			if !testing.expect(t, worker_start(&app.worker, nil, nil)) do return
+			defer worker_stop(&app.worker)
+			workflows_changed(&app, now = true)
+			workflows_after_frame(&app)
+			if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, WORKFLOW_SHUTDOWN_TEST_TIMEOUT)) do return
+			app_results(&app)
+			testing.expect(t, app.desk.write_failed && app.workflows_save_due)
+			// A retry could succeed now. The prior failure alone must not request one.
+			if !testing.expect(t, os.remove(path) == .None) do return
+			workflows_save(&app, shutting_down = true)
+			worker_stop(&app.worker, drain = true)
+			testing.expect(t, !os.exists(path))
+		}, t)
+}
+
+@(test)
+workflow_shutdown_reports_failed_replacement_and_releases_owned_payloads :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			// A nonempty directory refuses replacement on all targets without depending on permissions.
+			path := path_join(testkit.temp_folder(t), "workflows.json")
+			if !testing.expect(t, os.make_directory_all(path) == .None) do return
+			old_path := path_join(path, "old")
+			old_text := "existing contents"
+			if !testing.expect(t, os.write_entire_file(old_path, transmute([]u8) old_text) == .None) do return
+			app := App {workflows_path = path, workflows = workflows_default(), workflows_loaded = true}
+			defer workflows_stop(&app)
+			tracker: testkit.Tracking_Allocator
+			testkit.tracking_allocator_init(&tracker, context.allocator)
+			defer testkit.tracking_allocator_destroy(&tracker)
+			refused := memory.tracking_allocator_make(context.allocator, context.allocator)
+			defer memory.tracking_allocator_destroy(&refused)
+			logged := false
+			report :: proc(data: rawptr, mode: log.Logger_Mode, level: log.Level, message: string, _: []log.Field, _: Source_Place) -> bool {
+				if mode == .Log && level == .Error && strings.has_suffix(message, "cannot be written during shutdown") {
+					(^bool)(data)^ = true
+				}
+				return true
+			}
+			{
+				ctx := context
+				ctx.allocator = testkit.tracking_allocator(&tracker)
+				ctx.logger    = log.logger_make(report, &logged)
+				context       = ctx
+				if !testing.expect(t, worker_start(&app.worker, nil, nil)) do return
+				defer worker_stop(&app.worker)
+				workflows_changed(&app, now = true)
+				workflows_save(&app, shutting_down = true)
+				testing.expect(t, !app.workflows_save_due)
+
+				{
+					// Refusal only frees on this thread. Track it without a mutex in worker_send.
+					owner := context
+					owner.allocator = memory.tracking_allocator(&refused)
+					context         = owner
+					pixels         := memory.make_slice(u8, 1, context.allocator) or_else nil
+					if !testing.expect(t, pixels != nil) do return
+					testing.expect(t, !worker_send(&app.worker, Job_Copy_Encode {shot = {rgba = pixels}}))
+				}
+				worker_stop(&app.worker, drain = true)
+			}
+			testing.expect(t, logged)
+			testing.expect(t, tracker.current_memory_allocated == 0 && tracker.bad_free_array.count == 0)
+			leaks, tracking_error := memory.tracking_allocator_leaks(&refused, context.temp_allocator)
+			testing.expect(t, tracking_error == .None && len(leaks) == 0 && len(memory.tracking_allocator_bad_frees(&refused)) == 0)
+			old, error := os.read_entire_file(old_path, context.temp_allocator)
+			testing.expect(t, error == .None && string(old) == old_text)
+		}, t)
+}
+
+@(test)
+workflow_shutdown_discards_partial_serialization :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t    := (^testing.T)(data)
+			path := path_join(testkit.temp_folder(t), "workflows.json")
+			app  := App {workflows_path = path, workflows = workflows_default(), workflows_loaded = true}
+			defer workflows_stop(&app)
+			original := workflows_text(&app.workflows)
+			defer memory.free(original, context.allocator)
+			if !testing.expect(t, os.write_entire_file(path, transmute([]u8) original) == .None) do return
+			if !testing.expect(t, worker_start(&app.worker, nil, nil)) do return
+			defer worker_stop(&app.worker)
+			if !testing.expect(t, workflow_rename(&app, &app.workflows.set.list.data[0], "New workflow name")) do return
+
+			Probe :: struct { backing: Allocator, refused: int }
+			refuse_resize :: proc(data: rawptr, mode: memory.Allocator_Mode, size, alignment: int, old: rawptr, old_size: int, location: Source_Place) -> ([]u8, memory.Allocator_Error) {
+				probe := (^Probe)(data)
+				attempts :: 2 // The builder tries its growth capacity, then the exact size.
+				if probe.refused < attempts && (mode == .Resize || mode == .Resize_Non_Zeroed) {
+					probe.refused += 1
+					return nil, .Out_Of_Memory
+				}
+				backing := transmute(memory.Allocator_Proc) probe.backing.procedure
+				return backing(probe.backing.data, mode, size, alignment, old, old_size, location)
+			}
+			probe := Probe {backing = context.allocator}
+			{
+				ctx := context
+				ctx.allocator = {procedure = transmute(rawptr) refuse_resize, data = &probe}
+				context       = ctx
+				workflows_save(&app, shutting_down = true)
+			}
+			testing.expect(t, probe.refused > 0 && app.workflows_save_due && app.desk.write_failed)
+			worker_stop(&app.worker, drain = true)
+			old, error := os.read_entire_file(path, context.temp_allocator)
+			testing.expect(t, error == .None && string(old) == original)
+		}, t)
+}

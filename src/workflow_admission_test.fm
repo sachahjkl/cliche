@@ -1,0 +1,120 @@
+#module cliche
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "trame:tasks"
+#import "trame:testkit"
+#import "trame:ui"
+
+@(test)
+workflow_admission_keeps_a_refused_workflow_edit_until_retry :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			app: App
+			defer workflows_stop(&app)
+			app.workflows_path   = path_join(testkit.temp_folder(t), "workflows.json")
+			app.workflows        = workflows_default()
+			app.workflows_loaded = true
+			app.announcer.mode   = .Window
+			path     := app.workflows_path
+			original := workflows_text(&app.workflows)
+			defer memory.free(original, context.allocator)
+			if !testing.expect(t, os.write_entire_file(path, transmute([]u8) original) == .None) do return
+			wf    := &app.workflows.set.list.data[0]
+			label := "Changed workflow"
+			if !testing.expect(t, workflow_rename(&app, wf, label)) do return
+			workflows_after_frame(&app)
+			testing.expect(t, app.workflows_save_due && app.desk.write_refused)
+			before, _ := os.read_entire_file(path, context.temp_allocator)
+			testing.expect_value(t, string(before), original)
+
+			if !testing.expect(t, worker_start(&app.worker, nil, nil)) do return
+			workflows_retry_admission(&app)
+			testing.expect(t, !app.workflows_save_due && !app.desk.write_refused)
+			worker_stop(&app.worker, drain = true)
+			saved, problem := workflows_load_from(path)
+			defer workflows_free(&saved)
+			defer memory.free(problem, context.allocator)
+			testing.expect_value(t, problem, "")
+			testing.expect_value(t, saved.set.list.data[0].name, label)
+		}, t)
+}
+
+@(test)
+workflow_admission_disk_failure_waits_for_retry :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			app: App
+			defer workflows_stop(&app)
+			app.workflows        = workflows_default()
+			app.workflows_loaded = true
+			app.announcer.mode   = .Window
+			// A directory at the destination refuses atomic replacement, even for a privileged test runner.
+			path := path_join(testkit.temp_folder(t), "workflows.json")
+			if !testing.expect(t, os.make_directory_all(path) == .None) do return
+			app.workflows_path = path
+			if !testing.expect(t, worker_start(&app.worker, nil, nil)) do return
+			defer worker_stop(&app.worker)
+			workflows_changed(&app, now = true)
+			workflows_after_frame(&app)
+			bound :: 5 * time.Second // Fail if the isolated worker cannot deliver this one disk result.
+			if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, bound)) do return
+			app_results(&app)
+			testing.expect(t, app.workflows_save_due && app.desk.write_failed)
+			testing.expect(t, app.desk.writes_pending == 0)
+			info, status := os.stat(path, context.temp_allocator)
+			testing.expect(t, status == .None && info.is_dir)
+			if !testing.expect(t, os.remove(path) == .None) do return
+			workflows_after_frame(&app)
+			testing.expect_value(t, app.desk.writes_pending, 0)
+			testing.expect(t, !os.exists(path))
+
+			app.desk.save_request = .After_Frame
+			workflows_after_frame(&app)
+			if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, bound)) do return
+			app_results(&app)
+			testing.expect(t, os.exists(path) && !app.workflows_save_due && !app.desk.write_failed)
+		}, t)
+}
+
+@(test)
+workflow_admission_keeps_uploader_draft_and_confirmation :: proc(t: ^testing.T) {
+	app: App
+	app.announcer.mode = .Window
+	defer settings_mode_free(&app)
+	mode       := &app.history_window.settings_mode
+	editor     := &mode.uploader_edit
+	editor.open = true
+	editor.existing_file = strings.clone("fixture.sxcu", context.allocator) or_else ""
+	editor.body = .Json
+	url        := "https://example.invalid/upload"
+	ui.line_edit_set(&editor.request_url, url)
+	mode.confirm_delete = strings.clone(editor.existing_file, context.allocator) or_else ""
+
+	// Neither mutation can reach the filesystem or consume UI state while the worker is stopped.
+	mode.request = Settings_Save_Uploader {}
+	settings_after_frame(&app)
+	testing.expect(t, editor.open && editor.problem != "" && mode.uploader_pending == .None)
+	testing.expect_value(t, ui.line_edit_string(&editor.request_url), url)
+	mode.uploader_pending = .Save
+	settings_uploader_result(&app, {mutation = .Save, import_problem = "fixture error"})
+	settings_uploader_result(&app, {})
+	testing.expect_value(t, editor.problem, "fixture error")
+	testing.expect(t, editor.open && mode.uploader_pending == .None)
+	mode.request = Settings_Delete_Uploader {}
+	settings_after_frame(&app)
+	testing.expect(t, editor.open && mode.confirm_delete == editor.existing_file && mode.uploader_pending == .None)
+
+	// A refresh does not complete the pending delete. A failed delete leaves the selection for retry.
+	mode.uploader_pending = .Delete
+	settings_uploader_result(&app, {})
+	testing.expect(t, editor.open && mode.uploader_pending == .Delete)
+	settings_uploader_result(&app, {mutation = .Delete, import_problem = "fixture error"})
+	testing.expect(t, editor.open && mode.confirm_delete == editor.existing_file && mode.uploader_pending == .None)
+	mode.uploader_pending = .Delete
+	settings_uploader_result(&app, {mutation = .Delete})
+	testing.expect(t, !editor.open && mode.confirm_delete == "" && mode.uploader_pending == .None)
+}

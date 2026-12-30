@@ -7,6 +7,23 @@ time :: #import "std:temporal"
 #import "trame:fsx"
 #import "trame:testkit"
 
+@(test)
+record_terminal_failure_does_not_notify_an_unrelated_editor :: proc(t: ^testing.T) {
+	app := memory.new(App, os.heap_allocator()) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, os.heap_allocator())
+	defer app_free(app)
+	ed := memory.new(Editor, os.heap_allocator()) or { testing.expect(t, false, "allocate the editor"); return }
+	defer memory.free(ed, os.heap_allocator())
+	app.shared.main = &ed.host
+	defer app.shared.main = nil
+	app.announcer.mode = .Window
+	app.record         = Record_Failed {format = .Mp4, error = .Denied}
+	app_record_told(app, "", 0, 0)
+	testing.expect(t, !record_busy(app.record) && app.announcer.state == nil)
+
+	for toast in ed.host.state.toasts { testing.expect(t, !toast.alive) }
+}
+
 @(private = "file")
 step :: proc(t: ^testing.T, r: Record_Flow, e: Record_Event, want: Record_Flow, loc := #caller_location) -> Record_Flow {
 	next, ok := record_step(r, e)
@@ -32,11 +49,17 @@ record_goes_from_choosing_to_done :: proc(t: ^testing.T) {
 
 @(test)
 record_the_same_keys_walk_the_flow :: proc(t: ^testing.T) {
-	// the shortcut chooses the region, then starts, then stops
 	r: Record_Flow = Record_Idle {}
 	r = step(t, r, Record_Trigger {.Mp4}, Record_Choosing {.Mp4})
 	r = step(t, r, Record_Chosen {}, Record_Ready {.Mp4})
-	r = step(t, r, Record_Trigger {.Mp4}, Record_Starting {.Mp4})
+	#if RECORD_CONTROLS_REQUIRED {
+		next, ok := record_step(r, Record_Trigger {.Mp4})
+		testing.expect(t, !ok)
+		testing.expect_value(t, next, r)
+		r = step(t, r, Record_Start {}, Record_Starting {.Mp4})
+	} else {
+		r = step(t, r, Record_Trigger {.Mp4}, Record_Starting {.Mp4})
+	}
 	r = step(t, r, Record_Started {}, Record_Recording {.Mp4, 0})
 	step(t, r, Record_Trigger {.Mp4}, Record_Stopping {.Mp4})
 }

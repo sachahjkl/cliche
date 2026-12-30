@@ -1,17 +1,18 @@
 #module cliche
 
 // The scrolling capture: one tall picture of a page that scrolls, stitched from its screens (src/md/features/
-// scrolling-capture.md). The page is a rectangle chosen on the region's overlay; the wheel turns over it a step at a
-// time (platform.send_wheel); after each step the worker takes the rectangle again, waits for the page to settle and
-// adds the frame to trame:image's stitcher. The picture runs the region's workflow.
+// scrolling-capture.md). The region's overlay selects the page. Windows and X11 take a frame after each wheel step.
+// macOS reads the selected display's stream while the user scrolls. The picture runs the region's workflow.
 //
 // Scroll_Run is the run's state machine, pure and tested without a desktop. Each
 // transition gives one act, which the app does where it must be done: the overlay and the wheel on the interface thread
-// (X11 wants the window's own thread for the wheel), the capture and the stitch on the worker, which answers in order.
+// (X11 wants the window's own thread for the wheel), the capture and stitch on the worker, which answers in order.
 //
 //   Idle -> Choosing -> Capturing <-> Wheeling
 //                         \______________\____> Ending (Keep | Drop) -> Idle
 
+#import "base:intrinsics"
+#import "base:target"
 #import "std:math"
 #import "std:memory"
 #import "std:slice"
@@ -35,6 +36,12 @@ SCROLL_ESCAPE_HOTKEY :: 0xBFFF
 SCROLL_BAR_DEFAULT_PX :: 20
 // Added to the system's width: a program may draw its bar wider than the system's metric, or with a border beside it.
 SCROLL_BAR_MARGIN_PX :: 4
+// Allow the native stream to open (up to five seconds) and deliver the first frame.
+SCROLL_FIRST_FRAME_MS :: 6000
+// Release the stream if the user leaves the page idle without finishing or cancelling.
+SCROLL_IDLE_LIMIT :: 2 * time.Minute
+// Give the worker time to drain its queue without spinning the interface thread.
+SCROLL_QUEUE_RETRY_MS :: 50
 
 // Why a run ended.
 Scroll_End :: enum u8 {
@@ -55,19 +62,27 @@ Scroll_State :: union #no_nil { Scroll_Idle, Scroll_Choosing, Scroll_Capturing, 
 Scroll_Run :: struct {
 	state:      Scroll_State,
 	notches:    int, // the step now: capture.scroll_notches, halved once by a frame that does not join
-	max_frames: int, // capture.scroll_screens
+	max_frames: int, // capture.scroll_screens; manual capture uses this many screen heights
 	frames:     int, // the frames that added rows
 	retried:    bool, // the step was made smaller since the last frame added
+	manual:     bool,
+	gap:        bool, // the newest manual frame did not join
+	display:    Scroll_Display,
+	expires:    time.Monotonic_Instant,
+	pending:    Scroll_Act, // a deferred submission, with no second sample in flight
+	stop_sampling: bool, // atomic: an accepted worker job can observe Finish or Cancel
 }
 
-Scroll_Start :: struct { notches, max_frames: int, can_wheel: bool } // can_wheel: send_wheel(w, 0)
+Scroll_Start :: struct { notches, max_frames: int, can_wheel, manual: bool }
 Scroll_Chosen :: struct {} // the rectangle is taken
 Scroll_Frame :: struct { result: pic.Stitch_Result, error: Flow_Error } // the worker added a frame (or failed)
 Scroll_Wheeled :: struct { ok: bool } // send_wheel's answer
 Scroll_Cancel :: struct {}
+Scroll_Finish :: struct {}
+Scroll_Expired :: struct {}
 Scroll_Ended :: struct {} // the worker ended the stitch
 
-Scroll_Event :: union { Scroll_Start, Scroll_Chosen, Scroll_Frame, Scroll_Wheeled, Scroll_Cancel, Scroll_Ended }
+Scroll_Event :: union { Scroll_Start, Scroll_Chosen, Scroll_Frame, Scroll_Wheeled, Scroll_Cancel, Scroll_Finish, Scroll_Expired, Scroll_Ended }
 
 Scroll_Act_Kind :: enum u8 {
 	None,
@@ -93,8 +108,8 @@ scroll_step :: proc(r: ^Scroll_Run, e: Scroll_Event) -> (act: Scroll_Act, ok: bo
 	case Scroll_Idle:
 		v, start := e.(Scroll_Start)
 		if !start do break
-		if !v.can_wheel do return { kind = .Unavailable }, true
-		r^ = {state = Scroll_Choosing {}, notches = max(v.notches, 1), max_frames = max(v.max_frames, 1)}
+		if !v.manual && !v.can_wheel do return { kind = .Unavailable }, true
+		r^ = {state = Scroll_Choosing {}, notches = max(v.notches, 1), max_frames = max(v.max_frames, 1), manual = v.manual}
 		return {kind = .Choose}, true
 	case Scroll_Choosing:
 		#partial switch _ in e {
@@ -109,6 +124,13 @@ scroll_step :: proc(r: ^Scroll_Run, e: Scroll_Event) -> (act: Scroll_Act, ok: bo
 		#partial switch v in e {
 		case Scroll_Frame: return scroll_frame(r, v), true
 		case Scroll_Cancel: return scroll_ending(r, .Cancelled), true
+		case Scroll_Finish:
+			if app_scroll_can_finish(r) do return scroll_ending(r, .Done), true
+		case Scroll_Expired:
+			if r.manual {
+				if r.frames > 0 do return scroll_ending(r, .Done), true
+				return scroll_ending(r, .Failed, .Empty), true
+			}
 		}
 	case Scroll_Wheeling:
 		#partial switch v in e {
@@ -123,9 +145,17 @@ scroll_step :: proc(r: ^Scroll_Run, e: Scroll_Event) -> (act: Scroll_Act, ok: bo
 		case Scroll_Cancel: return scroll_ending(r, .Cancelled), true
 		}
 	case Scroll_Ending:
-		if _, ended := e.(Scroll_Ended); ended {
+		#partial switch value in e {
+		case Scroll_Ended:
 			r.state = Scroll_Idle {}
 			return {}, true
+		case Scroll_Frame:
+			// A pending sample can report loss of access after Finish was accepted.
+			ending := r.state.(Scroll_Ending)
+			if r.manual && ending.why == .Done && ending.error == .None && value.error != .None {
+				r.state = Scroll_Ending {.Done, value.error}
+				return {}, true
+			}
 		}
 	}
 	return {}, false
@@ -134,6 +164,7 @@ scroll_step :: proc(r: ^Scroll_Run, e: Scroll_Event) -> (act: Scroll_Act, ok: bo
 // What a frame added to the stitch decides.
 @(private = "file")
 scroll_frame :: proc(r: ^Scroll_Run, f: Scroll_Frame) -> Scroll_Act {
+	if r.manual do return scroll_manual_frame(r, f)
 	if f.error != .None { return scroll_ending(r, .Failed, f.error) }
 	switch f.result {
 	case .Added:
@@ -162,6 +193,24 @@ scroll_frame :: proc(r: ^Scroll_Run, f: Scroll_Frame) -> Scroll_Act {
 		return {kind = .Wheel, notches = back}
 	}
 	return scroll_ending(r, .Done)
+}
+
+@(private = "file")
+scroll_manual_frame :: proc(r: ^Scroll_Run, f: Scroll_Frame) -> Scroll_Act {
+	error := f.error
+	if error == .None && f.result == .Refused { error = .Gone }
+	if error != .None {
+		return scroll_ending(r, r.frames > 0 ?Scroll_End.Done: .Failed, error)
+	}
+	switch f.result {
+	case .Added, .Full:
+		r.frames += 1
+		r.gap     = false
+		if f.result == .Full do return scroll_ending(r, .Done)
+	case .No_Overlap: r.gap = true
+	case .Same, .Refused:
+	}
+	return {kind = .Capture}
 }
 
 @(private = "file")
@@ -206,7 +255,38 @@ scroll_settle :: proc(last: []u8, first: bool, bound: time.Duration, grab: Scrol
 // A frame of the run: the rectangle (logical) taken again, settled within settle_ms, added to the worker's stitch.
 // bar_px: the logical width at the right edge left out of the comparison (capture.scroll_bar_px; 0: automatic, read
 // here on the worker: scroll_bar_auto_px may ask the system).
-Job_Scroll_Frame :: struct { rect: Rect, settle_ms: int, bar_px: int }
+Scroll_Display :: struct { id: u64, bounds: Rect, scale: f32 }
+
+@(private)
+scroll_display_of :: proc(outputs: []capture.Output, rect: Rect) -> (selected: Scroll_Display) {
+	if rect_empty(rect) do return {}
+
+	for display in outputs {
+		if rect_clamp(rect, display.rect) != rect do continue
+		if selected.id != 0 do return {}
+		selected = {display.id, display.rect, display.scale}
+	}
+
+	return
+}
+
+@(private)
+scroll_display_status :: proc(expected: Scroll_Display, outputs: []capture.Output, access: capture.Error) -> Flow_Error {
+	if access != .None do return flow_error_of(access)
+
+	for display in outputs {
+		if display.id == expected.id && display.rect == expected.bounds && display.scale == expected.scale do return .None
+	}
+
+	return .Gone
+}
+
+Job_Scroll_Frame :: struct {
+	rect: Rect,
+	settle_ms, bar_px, max_screens: int,
+	display:       Scroll_Display, // manual: selected in the frozen desktop, never inferred again
+	stop_sampling: ^bool,
+}
 // The run's end: the stitched picture handed back (`keep`), or freed.
 Job_Scroll_End :: struct { keep: bool }
 
@@ -219,6 +299,9 @@ Scroll_Stitch :: struct {
 	stitcher: pic.Stitcher,
 	last:     []u8, // the last frame taken: the next settle waits for the page to differ from it
 	scale:    f32,
+	rows, max_rows: int,
+	stream:         ^capture.Stream,
+	session:        ^capture.Session,
 }
 
 // The frame's columns left out of the comparison for `logical` pixels at the frame's `scale` (rounded up: a column
@@ -232,6 +315,9 @@ scroll_ignore_columns :: proc(logical: int, scale: f32) -> int {
 // A frame: the first one begins the stitch, once its scale says how many columns the scroll bar takes. The session's
 // pointer is off (a pointer stays where the page moves).
 scroll_frame_work :: proc(st: ^Scroll_Stitch, s: ^capture.Session, job: Job_Scroll_Frame) -> Result_Scroll_Frame {
+	#if target.OS == .Darwin {
+		if job.stop_sampling != nil do return scroll_manual_work(st, job)
+	}
 	first := !st.active
 	if first { thread.sleep(time.Duration(SCROLL_OVERLAY_GONE_MS) * time.Millisecond) }
 	Grab :: struct { s: ^capture.Session, rect: Rect }
@@ -244,25 +330,40 @@ scroll_frame_work :: proc(st: ^Scroll_Stitch, s: ^capture.Session, job: Job_Scro
 	capture.set_cursor(s, false)
 	shot, err := scroll_settle(st.last, first, time.Duration(job.settle_ms) * time.Millisecond, grab, &g)
 	if err != .None do return { error = err }
-	if first {
-		bar        := job.bar_px > 0 ?job.bar_px: scroll_bar_auto_px()
-		st.stitcher = pic.stitch_begin({ignore_right = scroll_ignore_columns(bar, shot.scale)})
-		st.active   = true
-	}
-	moved, result := pic.stitch_add(&st.stitcher, {pixels = shot.rgba, width = shot.size.x, height = shot.size.y})
+	result := scroll_stitch_add(st, shot, job.bar_px)
 	memory.free(st.last, context.allocator)
 	st.last, st.scale = shot.rgba, shot.scale
+	return result
+}
+
+@(private)
+scroll_stitch_add :: proc(st: ^Scroll_Stitch, shot: Shot, bar_px: int, max_screens: int = 0) -> Result_Scroll_Frame {
+	if !st.active {
+		bar    := bar_px > 0 ?bar_px: scroll_bar_auto_px()
+		height := pic.STITCH_MAX_HEIGHT
+		if max_screens > 0 {
+			// Count screen heights on macOS: smooth motion can contribute one row per sample.
+			height = min(height, min(max_screens, height) * shot.size.y)
+		}
+		st.stitcher = pic.stitch_begin({ignore_right = scroll_ignore_columns(bar, shot.scale), max_height = height})
+		st.active   = true
+		st.scale    = shot.scale
+		st.max_rows = height
+	}
+	moved, result := pic.stitch_add(&st.stitcher, {pixels = shot.rgba, width = shot.size.x, height = shot.size.y})
+	st.rows       += moved
+	if max_screens > 0 && st.rows >= st.max_rows { result = .Full }
 	return {.result, .moved}
 }
 
 // The end: the picture (keep), else nothing; the stitch is freed either way.
 scroll_end_work :: proc(st: ^Scroll_Stitch, keep: bool) -> Result_Scroll_Done {
 	defer scroll_stitch_free(st)
-	if !st.active do return {}
+	if !st.active || !keep do return {}
 	img, ok  := pic.stitch_end(&st.stitcher)
 	st.active = false // (stitch_end freed the stitch: the deferred free must not end it again)
 	if !ok do return {}
-	if !keep {
+	if img.width <= 0 || img.height <= 0 || img.height != st.rows || len(img.pixels) != img.width * img.height * 4 {
 		pic.destroy(&img)
 		return {}
 	}
@@ -271,12 +372,20 @@ scroll_end_work :: proc(st: ^Scroll_Stitch, keep: bool) -> Result_Scroll_Done {
 
 // What the stitch holds, freed (also at the worker's end: a run still going at quit).
 scroll_stitch_free :: proc(st: ^Scroll_Stitch) {
+	scroll_stream_close(st)
 	if st.active {
 		img, ok := pic.stitch_end(&st.stitcher)
 		if ok { pic.destroy(&img) }
 	}
 	memory.free(st.last, context.allocator)
 	st^ = {}
+}
+
+@(private)
+scroll_stream_close :: proc(st: ^Scroll_Stitch) {
+	capture.stream_close(st.stream)
+	capture.close(st.session)
+	st.stream, st.session = nil, nil
 }
 
 // The app's part
@@ -290,11 +399,15 @@ app_scroll_toggle :: proc(app: ^App) {
 		app_scroll_cancel(app)
 		return
 	}
-	// (0 notches turns nothing: the answer says whether the wheel can be turned here)
-	can := platform.send_wheel(app.anchor, 0)
-	app.scroll_wheel_known, app.scroll_wheel_ok = true, can
+	manual :: target.OS == .Darwin
+	can := false
+	#if !manual {
+		// (0 notches turns nothing: the answer says whether the wheel can be turned here)
+		can = platform.send_wheel(app.anchor, 0)
+		app.scroll_wheel_known, app.scroll_wheel_ok = true, can
+	}
 	s      := &app.settings
-	act, _ := scroll_step(&app.scroll, Scroll_Start {notches = s.scroll_notches, max_frames = s.scroll_screens, can_wheel = can})
+	act, _ := scroll_step(&app.scroll, Scroll_Start {notches = s.scroll_notches, max_frames = s.scroll_screens, can_wheel = can, .manual})
 	if act.kind == .Unavailable {
 		app_announce(app, .Bad, i18n.tr("No scrolling capture"), i18n.tr(SCROLL_UNAVAILABLE_TEXT))
 		return
@@ -302,6 +415,29 @@ app_scroll_toggle :: proc(app: ^App) {
 	if !app_capture_start(app, .Region, { trigger = .Region }, .Scroll) {
 		// (another capture is being taken: refused, as a second press is)
 		scroll_step(&app.scroll, Scroll_Cancel {})
+	}
+}
+
+app_scroll_can_finish :: proc(run: ^Scroll_Run) -> bool {
+	_, capturing := run.state.(Scroll_Capturing)
+	return run.manual && capturing && run.frames > 0
+}
+
+app_scroll_finish :: proc(app: ^App) {
+	if act, ok := scroll_step(&app.scroll, Scroll_Finish {}); ok { app_scroll_act(app, act) }
+}
+
+app_scroll_status :: proc(run: ^Scroll_Run) -> string {
+	if !run.manual || !scroll_busy(run) do return ""
+	if _, ending := run.state.(Scroll_Ending); ending do return ""
+	if run.frames == 0 do return i18n.tr("Preparing scrolling capture…")
+	if run.gap do return i18n.tr("Scroll back to the last captured part.")
+	return i18n.tr("Scroll down slowly, then choose Finish.")
+}
+
+app_scroll_select_display :: proc(app: ^App, rect: Rect) {
+	#if target.OS == .Darwin {
+		app.scroll.display = scroll_display_of(app.desktop.outputs, rect)
 	}
 }
 
@@ -317,7 +453,14 @@ app_scroll_cancel :: proc(app: ^App) {
 // The rectangle chosen on the overlay (hidden already): the pointer goes over it, Escape is taken, the first frame.
 app_scroll_chosen :: proc(app: ^App, r: Rect) {
 	app.scroll_rect = r
-	placed         := pointer_place({r.x + r.w / 2, r.y + r.h / 2})
+	if app.scroll.manual {
+		act, _ := scroll_step(&app.scroll, Scroll_Chosen {})
+		if act.kind != .Capture do return
+		app.scroll.expires = time.monotonic_advance(time.monotonic_now(), SCROLL_FIRST_FRAME_MS * time.Millisecond)
+		app_scroll_defer(app, act, SCROLL_OVERLAY_GONE_MS)
+		return
+	}
+	placed := pointer_place({r.x + r.w / 2, r.y + r.h / 2})
 	app.scroll_escape = platform.hotkey_register(app.anchor, SCROLL_ESCAPE_HOTKEY, {key = .Escape})
 	if !placed {
 		// (the toolkit moves no pointer, and cliche can only on Windows: the person holds it there)
@@ -341,7 +484,19 @@ app_scroll_act :: proc(app: ^App, act: Scroll_Act) {
 		case .None, .Unavailable, .Choose:
 			return
 		case .Capture:
-			worker_send(&app.worker, Job_Scroll_Frame {rect = app.scroll_rect, settle_ms = app.settings.scroll_settle_ms, bar_px = app.settings.scroll_bar_px})
+			stop_sampling := app.scroll.manual ? & app.scroll.stop_sampling: nil
+			if worker_send(&app.worker, Job_Scroll_Frame {
+					rect = app.scroll_rect, settle_ms = app.settings.scroll_settle_ms, bar_px = app.settings.scroll_bar_px,
+					display = app.scroll.display, max_screens = app.scroll.max_frames, .stop_sampling,
+				}) {
+				if app.scroll.manual {
+					left    := time.monotonic_diff(time.monotonic_now(), app.scroll.expires)
+					wait_ms := max(int(math.ceiling(time.duration_milliseconds(left))), 1)
+					app_scroll_defer(app, {}, wait_ms)
+				}
+				return
+			}
+			if app.worker.started { app_scroll_defer(app, act, SCROLL_QUEUE_RETRY_MS) }
 			return
 		case .Wheel:
 			ok := platform.send_wheel(app.anchor, act.notches)
@@ -350,10 +505,39 @@ app_scroll_act :: proc(app: ^App, act: Scroll_Act) {
 			act = next
 		case .Keep, .Drop:
 			app_scroll_escape_release(app)
-			worker_send(&app.worker, Job_Scroll_End {keep = act.kind == .Keep})
+			intrinsics.atomic_store(&app.scroll.stop_sampling, true)
+			platform.wait_deadline_clear(app)
+			app.scroll.pending = {}
+			if worker_send(&app.worker, Job_Scroll_End { keep = act.kind == .Keep }) do return
+			if app.worker.started { app_scroll_defer(app, act, SCROLL_QUEUE_RETRY_MS) }
 			return
 		}
 	}
+}
+
+@(private = "file")
+app_scroll_defer :: proc(app: ^App, act: Scroll_Act, delay_ms: int) {
+	app.scroll.pending = act
+	platform.wait_deadline_set(delay_ms, app_scroll_due, app)
+}
+
+@(private = "file")
+app_scroll_due :: proc(user: rawptr) {
+	app        := (^App)(user)
+	run        := &app.scroll
+	act        := run.pending
+	run.pending = {}
+	#if target.OS == .Darwin {
+		if app.resident.quit_requested && act.kind == .Capture {
+			app_scroll_cancel(app)
+			return
+		}
+	}
+	if run.manual && (act.kind == .None || (act.kind == .Capture && time.monotonic_diff(run.expires, time.monotonic_now()) >= 0)) {
+		if expired, ok := scroll_step(run, Scroll_Expired {}); ok { app_scroll_act(app, expired) }
+		return
+	}
+	app_scroll_act(app, act)
 }
 
 @(private = "file")
@@ -364,7 +548,17 @@ app_scroll_escape_release :: proc(app: ^App) {
 
 // A frame from the worker.
 app_scroll_frame :: proc(app: ^App, r: Result_Scroll_Frame) {
-	if act, ok := scroll_step(&app.scroll, Scroll_Frame { r.result, r.error }); ok { app_scroll_act(app, act) }
+	act, ok := scroll_step(&app.scroll, Scroll_Frame {r.result, r.error})
+	if !ok do return
+	if app.scroll.manual && act.kind == .Capture {
+		now := time.monotonic_now()
+		if r.result == .Added {
+			app.scroll.expires = time.monotonic_advance(now, SCROLL_IDLE_LIMIT)
+		} else if time.monotonic_diff(app.scroll.expires, now) >= 0 {
+			act, _ = scroll_step(&app.scroll, Scroll_Expired {})
+		}
+	}
+	app_scroll_act(app, act)
 }
 
 // The worker ended the stitch: the picture to the region's workflow, or what went wrong said.
@@ -384,6 +578,8 @@ app_scroll_done :: proc(app: ^App, r: Result_Scroll_Done) {
 		}
 		if !workflow_capture(app, { trigger = .Region }, r.shot) {
 			app_announce(app, .Bad, i18n.tr("No scrolling capture"), i18n.tr(FLOW_ERROR_TEXT[.No_Workflow]))
+		} else if ending.error != .None {
+			app_announce(app, .Info, i18n.tr("Scrolling capture stopped early"), i18n.tr(FLOW_ERROR_TEXT[ending.error]))
 		}
 		return
 	case .Cancelled:

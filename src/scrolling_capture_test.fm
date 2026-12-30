@@ -5,6 +5,7 @@
 #import "std:slice"
 #import "std:testing"
 time :: #import "std:temporal"
+capture :: #import "trame:capture"
 pic :: #import "trame:image"
 
 // A tall page seen through a window of `view` rows, which a fake wheel scrolls `rows_per_notch` rows a notch. Each row
@@ -347,4 +348,152 @@ scrolling_capture_failure_keeps_nothing :: proc(t: ^testing.T) {
 	act, _ := scroll_step(&run, Scroll_Frame {error = .Gone})
 	e      := run.state.(Scroll_Ending)
 	testing.expect(t, act.kind == .Drop && e.why == .Failed && e.error == .Gone)
+}
+
+@(test)
+scroll_manual_joins_after_pause_and_gap :: proc(t: ^testing.T) {
+	view\ _rows :: 100 // Longer than the minimum overlap, with room for two movements.
+	step\ _rows :: 30 // Leaves 70 shared rows.
+	gap\  _rows :: view_rows + step_rows // Skips every row in the initial frame.
+	page := page_make(view_rows + gap_rows, view_rows, step_rows)
+	defer page_destroy(&page)
+	run: Scroll_Run
+	act, _ := scroll_step(&run, Scroll_Start {manual = true, max_frames = 10})
+	testing.expect_value(t, act.kind, Scroll_Act_Kind.Choose)
+	act, _ = scroll_step(&run, Scroll_Chosen {})
+	testing.expect_value(t, act.kind, Scroll_Act_Kind.Capture)
+	testing.expect(t, !app_scroll_can_finish(&run))
+
+	stitch: Scroll_Stitch
+	defer scroll_stitch_free(&stitch)
+	// No movement, gap, then return to the last frame and take a shorter step.
+	offsets := []int {0, 0, gap_rows, step_rows}
+
+	for offset in offsets {
+		page.offset = offset
+		shot, _    := page_grab(&page)
+		defer shot_free(&shot)
+		// One ignored column leaves the frame's other columns for comparison.
+		result := scroll_stitch_add(&stitch, shot, 1)
+		act, _  = scroll_step(&run, Scroll_Frame {result.result, result.error})
+		testing.expect_value(t, act.kind, Scroll_Act_Kind.Capture)
+		testing.expect_value(t, run.gap, offset == gap_rows)
+	}
+
+	testing.expect_value(t, run.frames, 2)
+	testing.expect(t, app_scroll_can_finish(&run))
+	act, _ = scroll_step(&run, Scroll_Finish {})
+	testing.expect_value(t, act.kind, Scroll_Act_Kind.Keep)
+	// A pending sample fails even though the user already pressed Finish.
+	scroll_step(&run, Scroll_Frame {error = .Denied})
+	testing.expect_value(t, run.state.(Scroll_Ending).error, Flow_Error.Denied)
+	done := scroll_end_work(&stitch, true)
+	defer shot_free(&done.shot)
+	testing.expect(t, done.has_shot)
+	testing.expect(t, page_top(&page, {pixels = done.shot.rgba, width = done.shot.size.x, height = done.shot.size.y}, view_rows + step_rows))
+	testing.expect(t, !stitch.active)
+}
+
+@(test)
+scroll_manual_limits_height_not_samples :: proc(t: ^testing.T) {
+	screens :: 2 // Reaching the limit takes more than two small moves.
+	view_rows :: 60 // Three 20-row moves fill a second screen height.
+	step_rows :: view_rows / 3
+	limit := screens * view_rows
+	page  := page_make(limit + view_rows, view_rows, step_rows)
+	defer page_destroy(&page)
+	run: Scroll_Run
+	scroll_step(&run, Scroll_Start {manual = true, max_frames = screens})
+	scroll_step(&run, Scroll_Chosen {})
+	stitch: Scroll_Stitch
+	defer scroll_stitch_free(&stitch)
+
+	for offset := 0; offset <= limit - view_rows; offset += step_rows {
+		page.offset = offset
+		shot, _    := page_grab(&page)
+		defer shot_free(&shot)
+		result   := scroll_stitch_add(&stitch, shot, 1, screens)
+		act, _   := scroll_step(&run, Scroll_Frame {result.result, result.error})
+		expected := offset == limit - view_rows ?Scroll_Act_Kind.Keep: .Capture
+		testing.expect_value(t, act.kind, expected)
+	}
+
+	done := scroll_end_work(&stitch, true)
+	defer shot_free(&done.shot)
+	testing.expect(t, done.has_shot)
+	testing.expect(t, page_top(&page, {pixels = done.shot.rgba, width = done.shot.size.x, height = done.shot.size.y}, limit))
+}
+
+@(test)
+scroll_incomplete_stitch_is_not_delivered :: proc(t: ^testing.T) {
+	view_rows :: 2 * pic.STITCH_MIN_OVERLAP
+	page := page_make(view_rows, view_rows, 1)
+	defer page_destroy(&page)
+	shot, _ := page_grab(&page)
+	defer shot_free(&shot)
+	stitch: Scroll_Stitch
+	defer scroll_stitch_free(&stitch)
+	scroll_stitch_add(&stitch, shot, 1)
+	// Model an append that reports one row but does not store it.
+	stitch.rows += 1
+	done        := scroll_end_work(&stitch, true)
+	defer shot_free(&done.shot)
+	testing.expect(t, !done.has_shot && !stitch.active)
+}
+
+@(test)
+scroll_manual_finish_cancel_and_denial :: proc(t: ^testing.T) {
+	causes := []Scroll_Event {
+		Scroll_Cancel {}, Scroll_Finish {}, Scroll_Expired {}, Scroll_Frame {error = .Denied},
+	}
+
+	for cause in causes {
+		run: Scroll_Run
+		// Allow one joined prefix without reaching the frame limit.
+		scroll_step(&run, Scroll_Start {manual = true, max_frames = 2})
+		scroll_step(&run, Scroll_Chosen {})
+		scroll_step(&run, Scroll_Frame {result = .Added})
+		act, ok := scroll_step(&run, cause)
+		testing.expect(t, ok)
+		_, cancelled := cause.(Scroll_Cancel)
+		testing.expect_value(t, act.kind, cancelled ?Scroll_Act_Kind.Drop: .Keep)
+		ending    := run.state.(Scroll_Ending)
+		_, denied := cause.(Scroll_Frame)
+		testing.expect_value(t, ending.error, denied ?Flow_Error.Denied: .None)
+		_, accepted := scroll_step(&run, Scroll_Frame {result = .Added})
+		testing.expect(t, !accepted, "A pending frame cannot restart a finished run.")
+		scroll_step(&run, Scroll_Ended {})
+		testing.expect(t, !scroll_busy(&run))
+	}
+
+	before_first := []Scroll_Event {Scroll_Expired {}, Scroll_Frame {error = .Denied}}
+
+	for cause in before_first {
+		run: Scroll_Run
+		scroll_step(&run, Scroll_Start {manual = true})
+		scroll_step(&run, Scroll_Chosen {})
+		act, _ := scroll_step(&run, cause)
+		testing.expect_value(t, act.kind, Scroll_Act_Kind.Drop)
+	}
+}
+
+@(test)
+scroll_display_does_not_follow_replacement :: proc(t: ^testing.T) {
+	// Two adjacent logical displays. The selected display is left of the primary and has twice its pixel density.
+	primary   := capture.Output {id = 1, rect = {0, 0, 800, 600}, scale = 1}
+	selected  := capture.Output {id = 2, rect = {-800, 0, 800, 600}, scale = 2}
+	selection := Rect {-700, 100, 500, 300}
+	display   := scroll_display_of([]capture.Output {primary, selected}, selection)
+	testing.expect_value(t, display.id, selected.id)
+	testing.expect_value(t, scroll_display_status(display, []capture.Output {selected}, .None), Flow_Error.None)
+	testing.expect_value(t, scroll_display_status(display, []capture.Output {selected}, .Denied), Flow_Error.Denied)
+	testing.expect_value(t, scroll_display_status(display, []capture.Output {primary}, .None), Flow_Error.Gone)
+	replacement   := selected
+	replacement.id = primary.id
+	testing.expect_value(t, scroll_display_status(display, []capture.Output {replacement}, .None), Flow_Error.Gone)
+	selected.scale = primary.scale
+	testing.expect_value(t, scroll_display_status(display, []capture.Output {selected}, .None), Flow_Error.Gone)
+	// A rectangle that crosses the shared edge has no exact stream source.
+	crossing := Rect {-100, 100, 200, 300}
+	testing.expect_value(t, scroll_display_of([]capture.Output {primary, selected}, crossing).id, u64(0))
 }

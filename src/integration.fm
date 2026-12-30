@@ -1,5 +1,7 @@
 #module cliche
 
+#import "base:target"
+
 // cliche on the user's desktop (trame:desktop): its launcher in the application menu with its icons (general.menu), and its
 // start with the session, in the notification area (general.autostart). The desktop knows a program by its launcher: the
 // shortcuts' portal keeps cliche's keys under that name, and KWin gives the windows' places to a program that names its
@@ -10,6 +12,7 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:sync"
 desktop :: #import "trame:desktop"
+i18n :: #import "trame:i18n"
 setup :: #import "trame:setup"
 
 ICON_PNGS := [5]desktop.Icon {
@@ -80,6 +83,12 @@ setup_options :: proc() -> setup.Setup_Options {
 // The install's view in the main window (cliche --setup, Settings > Apps' Uninstall): asked outside a build, it opens in
 // the window's next build (a view opens in the window being built).
 setup_show :: proc(app: ^App) {
+	#if target.OS == .Darwin {
+		history_window_show(app)
+		app_announce(app, .Info, i18n.tr("Manage Cliche.app in Finder"),
+			i18n.tr("To start Cliche at login, add it in System Settings > General > Login Items."))
+		return
+	}
 	history_window_show(app)
 	if app.history_window.opened { app.history_window.setup_due = true }
 }

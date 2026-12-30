@@ -1,0 +1,313 @@
+#module cliche
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+host :: #import "trame:host"
+i18n :: #import "trame:i18n"
+#import "trame:platform"
+#import "trame:ui"
+
+@(private = "file")
+History_Menu_Entry :: struct { menu: platform.Menu_Group, action: History_Action }
+
+// AppKit supplies Close, Quit, Copy and Select All through the responder chain.
+@(private = "file")
+HISTORY_NATIVE_ACTIONS := History_Menu_Entry.[
+	{.Application, .Settings},
+	{.File, .Capture_Region},
+	{.File, .Edit}, {.File, .Reveal}, {.File, .Open_Url},
+	{.Edit, .Copy_Path}, {.Edit, .Copy_Url}, {.Edit, .Copy_Text},
+	{.Edit, .Combine_Side}, {.Edit, .Combine_Stack}, {.Edit, .Delete_File}, {.Edit, .Remove},
+	{.View, .Search}, {.View, .Preview}, {.View, .Grid}, {.View, .List},
+	{.Go, .Open_Folder}, {.Go, .Workflows},
+	{.Help, .Keys},
+]
+
+@(private = "file")
+HISTORY_CAPTURE_ACTIONS := Settings_Action.[
+	.Capture_Screen, .Capture_Window, .Capture_All_Screens, .Capture_Last_Region, .Capture_Edit,
+	.Pick_Color, .Ruler, .Read_Qr, .Read_Text, .Record, .Record_Gif, .Auto_Capture, .Scrolling_Capture, .Finish_Scrolling,
+]
+
+HISTORY_SHOW_COMMAND :: "show_history"
+HISTORY_RECORD_START\ _COMMAND :: "record_start"
+HISTORY_RECORD_STOP\  _COMMAND :: "record_stop"
+
+// Open an image and restore History even when there is no key window.
+@(private = "file") HISTORY_IDLE_MENU_ITEMS :: 4
+Darwin_History_Menu :: struct {
+	items: [HISTORY_IDLE_MENU_ITEMS + len(HISTORY_NATIVE_ACTIONS) + len(HISTORY_CAPTURE_ACTIONS)]platform.Menu_Command,
+}
+
+@(private = "file")
+history_menu_item_darwin :: proc(app: ^App, group: platform.Menu_Group, command: ui.Command, enabled: bool) -> (item: platform.Menu_Command) {
+	item = {menu = group, command = command.id, title = i18n.tr(command.label), disabled = !enabled}
+	item.key, item.mods = ui.command_menu_key(command, &app.keymap)
+	return
+}
+
+@(private = "file")
+history_menu_blocked_darwin :: proc(app: ^App) -> bool {
+	hw := &app.history_window
+	return app.resident.quit_requested || app.quit || hw.hide_due ||
+	app.resident.native_panel != nil || len(app.resident.panel_result.paths) > 0 ||
+	ui.file_dialog_shown(&hw.host.state) || history_views_open(app)
+}
+
+history_menu_model_darwin :: proc(app: ^App) -> (model: Darwin_History_Menu) {
+	hw        := &app.history_window
+	available := hw.visible && !history_menu_blocked_darwin(app)
+	model.items[0] = history_menu_item_darwin(app, .File, EDITOR_OPEN_DARWIN, available)
+	model.items[1] = {menu = .Window, title = i18n.tr("Capture desk"), command = HISTORY_SHOW_COMMAND, disabled = !available}
+	model.items[2] = {menu = .File, separator = true}
+	model.items[3] = {menu = .Edit, separator = true}
+
+	for entry, index in HISTORY_NATIVE_ACTIONS {
+		item := history_menu_item_darwin(app, entry.menu, HISTORY_ACTIONS[entry.action],
+			available && entry.action in hw.enabled && history_menu_history_ready_darwin(app, entry.action))
+		switch entry.action {
+		case .Grid: item.checked = app.settings.history_view == .Grid
+		case .List: item.checked = app.settings.history_view == .List
+		case .Preview: item.checked = ui.view_is_open(&app.views, PREVIEW_VIEW)
+		case:
+		}
+		model.items[HISTORY_IDLE_MENU_ITEMS + index] = item
+	}
+
+	for action, index in HISTORY_CAPTURE_ACTIONS {
+		command    := SETTINGS_ACTIONS[action]
+		identifier := command.id
+		enabled    := history_menu_capture_ready_darwin(app, action)
+		#partial switch action {
+		case .Record:
+			if record_ready(app.record) {
+				command.label, identifier = i18n.later("Start recording"), HISTORY_RECORD_START_COMMAND
+				enabled = app_record_can_start(app)
+			} else if record_running(app.record) {
+				command.label, identifier = i18n.later("Stop and save"), HISTORY_RECORD_STOP_COMMAND
+				enabled = app_record_can_stop(app)
+			}
+		case .Auto_Capture:
+			if auto_capture_running(&app.auto_capture) { command.label = i18n.later("Stop auto capture") }
+		case .Scrolling_Capture:
+			if scroll_busy(&app.scroll) { command.label = i18n.later("Cancel scrolling capture") }
+		}
+		item := history_menu_item_darwin(app, .File, command, available && enabled)
+		// The phase changes the action, but the menu keeps the user's Record key.
+		item.command = identifier
+		model.items[HISTORY_IDLE_MENU_ITEMS + len(HISTORY_NATIVE_ACTIONS) + index] = item
+	}
+
+	return
+}
+
+history_menu_publish_darwin :: proc(app: ^App) {
+	hw := &app.history_window
+	if hw.host.win == nil || platform.is_offscreen(hw.host.win) do return
+	next := history_menu_model_darwin(app)
+
+	for item, index in next.items {
+		if item == app.resident.history_menu.items[index] do continue
+		if platform.set_menu_commands(hw.host.win, next.items) { app.resident.history_menu = next }
+		return
+	}
+}
+
+darwin_resident_menu_publish :: proc(app: ^App) {
+	// The resident's model has only app-wide actions. A key window supplies its own model.
+	items := [HISTORY_IDLE_MENU_ITEMS]platform.Menu_Command {
+		history_menu_item_darwin(app, .File, EDITOR_OPEN_DARWIN, true),
+		history_menu_item_darwin(app, .Application, HISTORY_ACTIONS[.Settings], true),
+		history_menu_item_darwin(app, .Go, HISTORY_ACTIONS[.Workflows], true),
+		{menu = .Window, title = i18n.tr("Capture desk"), command = HISTORY_SHOW_COMMAND},
+	}
+	_ = platform.set_menu_commands(app.anchor, items)
+}
+
+darwin_resident_menu_input :: proc(app: ^App) {
+	for {
+		command := platform.take_menu_command(app.anchor, context.temp_allocator)
+		if command == "" do break
+		if app.resident.quit_requested || app.quit do continue
+		switch command {
+		case EDITOR_OPEN_ID_DARWIN: history_window_show(app); app.resident.open_due = true
+		case HISTORY_ACTIONS[.Settings].id: settings_show(app)
+		case HISTORY_ACTIONS[.Workflows].id: workflows_show(app)
+		case HISTORY_SHOW_COMMAND: history_window_show(app)
+		}
+	}
+}
+
+// Called in the target history build, after Trame has handled close and text input.
+@(active, nonblocking)
+history_menu_input_darwin :: proc(app: ^App) {
+	hw := &app.history_window
+
+	for {
+		command := platform.take_menu_command(hw.host.win, context.temp_allocator)
+		if command == "" do break
+		history_menu_command_darwin(app, command)
+	}
+}
+
+history_menu_command_darwin :: proc(app: ^App, command: string) {
+	hw := &app.history_window
+	if !hw.visible || history_menu_blocked_darwin(app) do return
+	switch command {
+	case EDITOR_OPEN_ID_DARWIN: app.resident.open_due = true; return
+	case HISTORY_RECORD_START_COMMAND:
+		if app_record_can_start(app) { hw.settings_mode.request = Record_Overlay_Decision.Start }
+		return
+	case HISTORY_RECORD_STOP_COMMAND:
+		if app_record_can_stop(app) { hw.settings_mode.request = Record_Overlay_Decision.Stop }
+		return
+	case:
+	}
+
+	for entry in HISTORY_NATIVE_ACTIONS {
+		if HISTORY_ACTIONS[entry.action].id == command && history_menu_action_allowed_darwin(app, entry.action) {
+			history_action(app, entry.action)
+			return
+		}
+	}
+
+	for action in HISTORY_CAPTURE_ACTIONS {
+		if SETTINGS_ACTIONS[action].id == command && history_menu_capture_ready_darwin(app, action) {
+			hw.settings_mode.request = action
+			return
+		}
+	}
+}
+
+history_menu_action_allowed_darwin :: proc(app: ^App, action: History_Action) -> bool {
+	hw := &app.history_window
+	return hw.visible && !history_menu_blocked_darwin(app) && action in history_enabled(app) &&
+	history_menu_history_ready_darwin(app, action)
+}
+
+@(private = "file")
+history_menu_history_ready_darwin :: proc(app: ^App, action: History_Action) -> bool {
+	return action != .Capture_Region || !flow_busy(app.flow) && !scroll_busy(&app.scroll)
+}
+
+@(private = "file")
+history_menu_capture_ready_darwin :: proc(app: ^App, action: Settings_Action) -> bool {
+	#partial switch action {
+	case .Auto_Capture: return true
+	case .Scrolling_Capture: if scroll_busy(&app.scroll) do return true
+	case .Finish_Scrolling: return app_scroll_can_finish(&app.scroll)
+	case .Record, .Record_Gif: return settings_action_enabled(app, action)
+	}
+	return !flow_busy(app.flow) && !scroll_busy(&app.scroll)
+}
+
+history_panel_take_darwin :: proc(app: ^App) {
+	if pending, ok := app.resident.folder_request.?; ok {
+		app.resident.folder_request = nil
+		defer memory.free(pending.start, context.allocator)
+		history_panel_open_darwin(app, .Save_Folder, .Folder, {
+				title = i18n.tr("The folder of the screenshots"), start_dir = pending.start,
+			}, pending.workflow, pending.node)
+	}
+	if !app.resident.open_due do return
+	app.resident.open_due = false
+	hw := &app.history_window
+	if !hw.visible || history_menu_blocked_darwin(app) || platform.is_offscreen(hw.host.win) do return
+	patterns := ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"]
+	history_panel_open_darwin(app, .Image, .Open, {
+			title = i18n.tr("Open an image"), filters = {{i18n.tr("Pictures"), patterns[:]}}, multiple = true,
+		})
+}
+
+Darwin_Folder_Request :: struct { start: string, workflow, node: u64 }
+
+history_folder_request_darwin :: proc(app: ^App, start: string, workflow, node: u64) {
+	if app.resident.folder_request != nil do return
+	app.resident.folder_request = Darwin_Folder_Request {
+		start = strings.clone(start, context.allocator) or_else "", .workflow, .node,
+	}
+}
+
+Darwin_History_Panel :: enum { Image, Save_Folder, Uploader, Upload_Files }
+
+history_panel_open_darwin :: proc(app: ^App, purpose: Darwin_History_Panel, kind: platform.File_Dialog_Kind,
+	options: platform.File_Dialog, workflow, node: u64 = 0) {
+	hw := &app.history_window
+	if !hw.visible || hw.hide_due || app.resident.quit_requested || app.quit || platform.is_offscreen(hw.host.win) do return
+	if app.resident.native_panel != nil || len(app.resident.panel_result.paths) > 0 {
+		app_announce(app, .Bad, i18n.tr("A file panel is already open"), i18n.tr("Finish or close the current panel and try again."))
+		return
+	}
+	app.resident.panel_purpose, app.resident.panel_workflow, app.resident.panel_node = purpose, workflow, node
+	options         := options
+	options.owner    = hw.host.win
+	request, status := platform.darwin_file_panel_request(kind, options, history_panel_result_darwin, app)
+	app.resident.native_panel = request
+	if request == nil { history_panel_result_darwin(app, { .status }) }
+}
+
+@(private = "file")
+history_panel_result_darwin :: proc(data: rawptr, result: platform.Dialog_Result) {
+	app    := (^App)(data)
+	result := result
+	app.resident.native_panel = nil
+	if result.status == .Chosen && len(result.paths) > 0 && app.history_window.visible &&
+	!app.history_window.hide_due && !app.resident.quit_requested && !app.quit {
+		platform.dialog_result_destroy(&app.resident.panel_result, os.heap_allocator())
+		app.resident.panel_result = result
+	} else {
+		if result.status != .Cancelled && !app.resident.quit_requested && !app.quit && !app.history_window.hide_due {
+			app_announce(app, .Bad, i18n.tr("The file panel could not open"), i18n.tr("Close other file panels, then try again."))
+		}
+		platform.dialog_result_destroy(&result, os.heap_allocator())
+	}
+	host.host_settle(&app.history_window.host)
+	platform.wake(app.anchor)
+}
+
+// Invoked outside the AppKit callback. The result remains owned by the caller.
+history_panel_files_darwin :: proc(app: ^App, paths: []string) {
+	if len(paths) == 0 do return
+	switch app.resident.panel_purpose {
+	case .Image: darwin_open_image(app, paths[0])
+	case .Save_Folder:
+		if node := app.resident.panel_node; node != 0 {
+			workflow_folder_chosen(app, app.resident.panel_workflow, node, paths[0])
+		} else {
+			apply_save_folder(app, paths[0])
+		}
+	case .Uploader:
+		settings_import_uploader(app, paths[0])
+	case .Upload_Files: history_upload_selected_darwin(app)
+	}
+}
+
+@(private = "file")
+history_upload_selected_darwin :: proc(app: ^App) {
+	wf := workflows_for(&app.workflows, .Upload_File)
+	if wf == nil { workflow_no_workflow(app); return }
+	// The panel used the heap allocator, as does the workflow worker.
+	paths := app.resident.panel_result.paths
+	app.resident.panel_result.paths = nil
+	workflow_submit_input(app, Job_Run_Input {workflow = wf.id, origin = .File, .paths})
+}
+
+darwin_upload_files :: proc(app: ^App) {
+	if workflows_for(&app.workflows, .Upload_File) == nil { workflow_no_workflow(app); return }
+	history_window_show(app)
+	history_panel_open_darwin(app, .Upload_Files, .Open, {title = i18n.tr("Files to upload"), multiple = true})
+}
+
+history_panel_discard_darwin :: proc(app: ^App) {
+	request := app.resident.native_panel
+	app.resident.native_panel = nil
+	app.resident.open_due     = false
+	app.resident.panel_index  = 0
+	if pending, ok := app.resident.folder_request.?; ok {
+		memory.free(pending.start, context.allocator)
+		app.resident.folder_request = nil
+	}
+	if request != nil { platform.darwin_file_panel_discard(request) }
+	platform.dialog_result_destroy(&app.resident.panel_result, os.heap_allocator())
+}

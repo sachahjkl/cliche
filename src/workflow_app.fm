@@ -30,10 +30,18 @@ Annotate_Ask :: struct {
 	node: int,
 }
 
+Workflow_Save_Request :: enum { None, After_Frame, After_Gesture }
+
 // What the runs need beside them, on the interface's thread (but what `files` points to): the Ask nodes' questions, the
 // clipboard's read in flight, the files the dialog gave, what a click on the last notification opens.
 Workflow_Desk :: struct {
-	questions:     Questions,
+	load_queued:       bool,
+	save_request:      Workflow_Save_Request,
+	write_refused:     bool,
+	write_failed:      bool,
+	writes_pending:    int,
+	preview_requested: u64,
+	questions:         Questions,
 	clip_id:       u64, // the clipboard_request answered next (0: none in flight)
 	clip_workflow: u64, // the workflow it is read for
 	clip_formats:  platform.Clipboard_Formats, // what the clipboard said it holds when asked
@@ -49,8 +57,10 @@ Files_Box :: struct {
 	lock:     sync.Mutex,
 	refs:     i32, // (atomic)
 	closed:   bool, // guarded by `lock`: the app is ending; nothing is kept, no one is woken
-	choosing: bool, // guarded by `lock`: the dialog is open
-	chosen:   collections.Array(string), // guarded by `lock`: the files the dialog gave (owned)
+	choosing: bool, // atomic: the chore has not published the result
+	ready:    bool, // atomic: publishes the status and transfers the paths to the owner
+	status:   platform.Dialog_Status,
+	chosen:   []string,
 	app:      ^App, // woken under `lock` while not closed
 }
 
@@ -58,16 +68,23 @@ Files_Box :: struct {
 files_box_release :: proc(b: ^Files_Box) {
 	if intrinsics.atomic_sub(&b.refs, 1) > 1 do return
 
-	for p in collections.to_slice(&b.chosen) { memory.free(p, context.allocator) }
+	for p in b.chosen { memory.free(p, context.allocator) }
 
-	collections.destroy(&b.chosen)
+	memory.free(b.chosen, context.allocator)
 	memory.free(b, context.allocator)
 }
 
 // The workflows of the app, from the start: the defaults until the file is read (a capture at once runs them).
 workflows_start :: proc(app: ^App) {
 	app.workflows = workflows_default()
-	worker_send(&app.worker, Job_Workflows_Load {})
+	workflows_queue_load(app)
+}
+
+@(private = "file")
+workflows_queue_load :: proc(app: ^App) {
+	if !app.workflows_loaded && !app.desk.load_queued {
+		app.desk.load_queued = worker_send(&app.worker, Job_Workflows_Load {})
+	}
 }
 
 workflows_stop :: proc(app: ^App) {
@@ -101,12 +118,8 @@ workflows_loaded :: proc(app: ^App, r: Result_Workflows) {
 	memory.free(app.workflows_problem, context.allocator)
 	app.workflows_problem = r.problem
 	app.workflows_loaded  = true
+	app.desk.load_queued  = false
 	workflow_view_reset(app)
-	// (the defaults that stand for a broken file are written: the next start reads them)
-	if r.problem != "" {
-		app.workflows_save_due = true
-		workflows_save(app)
-	}
 }
 
 // The workflows changed: what is made from them is made again; the file is written when the gesture ends (`now`), or a
@@ -114,14 +127,94 @@ workflows_loaded :: proc(app: ^App, r: Result_Workflows) {
 workflows_changed :: proc(app: ^App, now: bool) {
 	app.workflows.version += 1
 	app.workflows_save_due = true
-	if now { workflows_save(app) }
+	app.desk.save_request  = now ? .After_Frame: .After_Gesture
 }
 
-// The file written on the worker. Its text is made here, once per change (a few kilobytes), not per frame.
-workflows_save :: proc(app: ^App) {
-	if !app.workflows_save_due do return
-	app.workflows_save_due = false
-	worker_send(&app.worker, Job_Write {path = (strings.clone(app.workflows_path, context.allocator) or_else ""), text = workflows_text(&app.workflows)})
+// Snapshot the latest edit outside the frame. The worker writes snapshots in admission order.
+workflows_save :: proc(app: ^App, shutting_down := false) {
+	if shutting_down { worker_close_admission(&app.worker) }
+	desk      := &app.desk
+	requested := desk.save_request != .None || desk.write_refused
+	desk.save_request = .None
+	if !requested || !app.workflows_save_due || !app.workflows_loaded || app.workflows_problem != "" do return
+	path := strings.clone(app.workflows_path, context.allocator) or_else ""
+	text := path == "" ?"": workflow_snapshot_text(&app.workflows)
+	if text == "" {
+		memory.free(path, context.allocator)
+		desk.write_failed  = true
+		desk.write_refused = false
+		if shutting_down {
+			log.errorf("{} cannot be serialized during shutdown", app.workflows_path)
+			return
+		}
+	} else {
+		write    := Job_Write {.path, .text}
+		accepted := shutting_down ?worker_write_on_close(&app.worker, write): worker_send(&app.worker, write)
+		if accepted {
+			app.workflows_save_due = false
+			desk.write_refused     = false
+			if !shutting_down { desk.writes_pending += 1 }
+			return
+		}
+		desk.write_refused = true
+	}
+	if shutting_down {
+		log.errorf("{} cannot be queued for writing", app.workflows_path)
+	} else if !app.history_window.workflow_mode.open {
+		app_announce(app, .Bad, i18n.tr("The workflows cannot be written"), app.workflows_path)
+	}
+}
+
+@(private = "file")
+workflow_snapshot_text :: proc(workflows: ^Workflows) -> string {
+	// set_text does not propagate builder errors. One failed allocation can leave nonempty, incomplete text.
+	Allocation :: struct { backing: Allocator, failed: bool }
+	allocate :: proc(data: rawptr, mode: memory.Allocator_Mode, size, alignment: int, old: rawptr, old_size: int, location: Source_Place) -> ([]u8, memory.Allocator_Error) {
+		state        := (^Allocation)(data)
+		backing      := transmute(memory.Allocator_Proc) state.backing.procedure
+		bytes, error := backing(state.backing.data, mode, size, alignment, old, old_size, location)
+		if mode != .Query_Features && mode != .Query_Info && error != .None { state.failed = true }
+		return bytes, error
+	}
+	allocation := Allocation {backing = context.allocator}
+	text: string
+	{
+		ctx := context
+		ctx.allocator = {procedure = transmute(rawptr) allocate, data = &allocation}
+		context       = ctx
+		text = workflows_text(workflows)
+	}
+	if !allocation.failed do return text
+	memory.free(text, context.allocator)
+	return ""
+}
+
+workflows_written :: proc(app: ^App, result: Result_Written) {
+	desk := &app.desk
+	if result.path != app.workflows_path || desk.writes_pending == 0 do return
+	desk.writes_pending -= 1
+	if desk.writes_pending != 0 do return
+	desk.write_failed = !result.ok
+	if !result.ok {
+		app.workflows_save_due = true
+		app_announce(app, .Bad, i18n.tr("The workflows cannot be written"), app.workflows_path)
+	}
+}
+
+// A batch just released admission slots. Retry at most once for the batch.
+workflows_retry_admission :: proc(app: ^App) {
+	workflows_queue_load(app)
+	if app.desk.write_refused && app.desk.save_request != .After_Gesture { workflows_save(app) }
+	if app.history_window.settings_mode.uploader_refresh_refused { settings_refresh_uploaders(app) }
+}
+
+workflows_after_frame :: proc(app: ^App) {
+	desk := &app.desk
+	if desk.save_request == .After_Frame { workflows_save(app) }
+	if desk.preview_requested == 0 do return
+	id := desk.preview_requested
+	desk.preview_requested = 0
+	if workflow := workflows_find(&app.workflows, id); workflow != nil { workflow_preview(app, workflow) }
 }
 
 // Whether an editor is opened ahead (app_prewarm): a screenshot's workflow opens one.
@@ -187,6 +280,9 @@ workflow_run_find :: proc(app: ^App, id: u64) -> ^Run {
 // nothing is left to run.
 @(private = "file")
 workflow_pump :: proc(app: ^App, run: ^Run) {
+	if run.pumping do return
+	run.pumping = true
+
 	for {
 		ready := run_tasks(run)
 		if len(ready) == 0 do break
@@ -194,15 +290,16 @@ workflow_pump :: proc(app: ^App, run: ^Run) {
 		for task in ready {
 			switch Node_Place(CATALOG.nodes[task.kind].place) {
 			case .Worker:
-				n := &run.flow.graph.nodes.data[task.node]
-				if notice := workflow_task_notice(Node_Kind(n.kind), run.preview); notice != "" {
-					app_announce(app, .Info, i18n.tr(notice))
-				}
+				n        := &run.flow.graph.nodes.data[task.node]
 				input, _ := flowgraph.task_input(task, 0)
-				worker_send(&app.worker, Job_Node {
+				if !worker_send(&app.worker, Job_Node {
 						run = run.flow.id, node = task.node, n = flowgraph.node_clone(n^), input = flowgraph.value_hold(input),
 						source = run.source, defaults = workflow_defaults(app, n), thumbnail = workflow_view_wants(app, run),
-					})
+					}) {
+					flowgraph.run_finish(&run.flow, task.node, {outcome = .Failed, message = i18n.tr(WORKER_BUSY_TEXT)})
+				} else if notice := workflow_task_notice(Node_Kind(n.kind), run.preview); notice != "" {
+					app_announce(app, .Info, i18n.tr(notice))
+				}
 			case .Interface:
 				// (its message is a constant: run_finish keeps a copy)
 				flowgraph.run_finish(&run.flow, task.node, workflow_interface_task(app, run, task))
@@ -216,8 +313,9 @@ workflow_pump :: proc(app: ^App, run: ^Run) {
 		}
 	}
 
-	workflow_view_follow(app, run)
+	run.pumping = false
 	if flowgraph.run_over(&run.flow) { workflow_run_end(app, run) }
+	else { workflow_view_follow(app, run) }
 }
 
 // In-progress notice shown while a slow worker step runs (replaced by the run's final notification). Empty in preview.
@@ -370,18 +468,23 @@ workflow_run_end :: proc(app: ^App, run: ^Run) {
 }
 
 // The preview of the Workflows mode: `wf` run on the newest picture of the history, with its effects off. The picture
-// is read and decoded on the worker (Result_Picture). False: the history holds no picture.
-workflow_preview :: proc(app: ^App, wf: ^flowgraph.Graph_Entry) -> bool {
+// is read and decoded on the worker (Result_Picture).
+@(private = "file")
+workflow_preview :: proc(app: ^App, wf: ^flowgraph.Graph_Entry) {
 	h := &app.history_window.history
 
 	for i := h.entries.count - 1; i >= 0; i -= 1 {
 		e := h.entries.data[i]
 		if e.path == "" || e.missing || !history_kind_picture(e.kind) do continue
-		worker_send(&app.worker, Job_Picture_Load {path = (strings.clone(e.path, context.allocator) or_else ""), workflow = wf.id})
-		return true
+		if worker_send(&app.worker, Job_Picture_Load { path = (strings.clone(e.path, context.allocator) or_else ""), workflow = wf.id }) {
+			workflow_view_status(app, i18n.tr("Running on the newest capture…"))
+		} else {
+			workflow_view_status(app, i18n.tr(WORKER_BUSY_TEXT))
+		}
+		return
 	}
 
-	return false
+	workflow_view_status(app, i18n.tr("The history holds no picture to run the workflow on."))
 }
 
 workflow_preview_picture :: proc(app: ^App, r: Result_Picture) {
@@ -466,9 +569,7 @@ workflow_no_workflow :: proc(app: ^App) {
 ////////////////////////////////
 // Ask: a question in a notification
 
-// An Ask node asks its question in a notification of its own, Yes and No its buttons; the run waits for the answer
-// (workflow_anchor_event). The question is noted before the notification is sent: on Windows the system answers
-// before notify_async returns.
+// Register the question before queuing the notification so a refusal can finish the same node.
 @(private = "file")
 workflow_ask :: proc(app: ^App, run: ^Run, task: flowgraph.Task) {
 	q := flowgraph.param_text(&CATALOG, &run.flow.graph.nodes.data[task.node], "question")
@@ -479,14 +580,22 @@ workflow_ask :: proc(app: ^App, run: ^Run, task: flowgraph.Task) {
 	// (Critical: a server does not take it away by itself, and the run waits for the person)
 	n     := platform.Notification {title = q, body = i18n.tr("Cliche waits for your answer."), actions = actions[:], urgency = .Critical}
 	shown := (memory.new(Shown, context.allocator) or_else nil)
+	if shown == nil {
+		workflow_question_shown(app, key, 0, false)
+		return
+	}
 	shown^ = {app, key}
-	sent := platform.notify_async(app.anchor, n, proc(user: rawptr, id: platform.Notification_Id, ok: bool) {
+	sent := platform.notify_later(app.anchor, n, proc(user: rawptr, id: platform.Notification_Id, ok: bool) {
 			s := (^Shown)(user)
 			defer memory.free(s, context.allocator)
 			workflow_question_shown(s.app, s.key, id, ok)
-		}, shown)
+		}, proc(user: rawptr, _: platform.Notification, key: u64) {
+			s := (^Shown)(user)
+			defer memory.free(s, context.allocator)
+			workflow_question_shown(s.app, key, 0, false)
+		}, shown, key)
 	if !sent {
-		// (no notification server: its `done` may have run, or not; the question fails once)
+		memory.free(shown, context.allocator)
 		workflow_question_shown(app, key, 0, false)
 	}
 }
@@ -598,7 +707,13 @@ workflow_clipboard_answer :: proc(app: ^App, r: platform.Clipboard_Reply) {
 	case .Text:
 		j.text = (strings.clone(r.text, context.allocator) or_else "")
 	}
-	worker_send(&app.worker, j)
+	workflow_submit_input(app, j)
+}
+
+workflow_submit_input :: proc(app: ^App, input: Job_Run_Input) {
+	if !worker_send(&app.worker, input) {
+		app_announce(app, .Bad, i18n.tr("Nothing to upload"), i18n.tr(WORKER_BUSY_TEXT))
+	}
 }
 
 // `cliche --upload-file`: the system's dialog for files, on a chore (it waits for the person); each file chosen runs
@@ -607,27 +722,37 @@ workflow_from_files :: proc(app: ^App) {
 	d := &app.desk
 	if workflows_for(&app.workflows, .Upload_File) == nil { workflow_no_workflow(app); return }
 	if d.files == nil {
-		d.files  = (memory.new(Files_Box, context.allocator) or_else nil)
+		d.files = (memory.new(Files_Box, context.allocator) or_else nil)
+		if d.files == nil {
+			app_announce(app, .Bad, i18n.tr("Nothing to upload"), i18n.tr(WORKER_BUSY_TEXT))
+			return
+		}
 		d.files^ = {refs = 1, .app}
 	}
 	box := d.files
-	sync.mutex_lock(&box.lock)
-	busy        := box.choosing
-	box.choosing = true
-	sync.mutex_unlock(&box.lock)
-	if busy do return // (one dialog at a time)
+	if intrinsics.atomic_load(&box.choosing) || intrinsics.atomic_load(&box.ready) do return
 	Pick :: struct { box: ^Files_Box, title: string }
 	pick := (memory.new(Pick, context.allocator) or_else nil)
+	if pick == nil {
+		app_announce(app, .Bad, i18n.tr("Nothing to upload"), i18n.tr(WORKER_BUSY_TEXT))
+		return
+	}
 	pick^ = {box, (strings.clone(i18n.tr("Files to upload"), context.allocator) or_else "")}
+	intrinsics.atomic_store(&box.choosing, true)
 	intrinsics.atomic_add(&box.refs, 1)
 	work :: proc(user: rawptr) {
 		pick := (^Pick)(user)
 		box  := pick.box
 		r    := platform.open_file_dialog({title = pick.title, multiple = true, remember_id = "cliche-upload"})
 		sync.mutex_lock(&box.lock)
-		box.choosing = false
 		if !box.closed {
-			if r.status == .Chosen { for p in r.paths { _ = collections.append(&box.chosen, (strings.clone(p, context.allocator) or_else "")) } }
+			box.status = r.status
+			if r.status == .Chosen {
+				box.chosen = r.paths
+				r.paths    = nil
+			}
+			intrinsics.atomic_store(&box.ready, true)
+			intrinsics.atomic_store(&box.choosing, false)
 			app_wake(box.app)
 		}
 		sync.mutex_unlock(&box.lock)
@@ -639,26 +764,27 @@ workflow_from_files :: proc(app: ^App) {
 	if !tasks.add(ui.chores(), work, pick) {
 		memory.free(pick.title, context.allocator)
 		memory.free(pick, context.allocator)
-		sync.mutex_lock(&box.lock)
-		box.choosing = false
-		sync.mutex_unlock(&box.lock)
+		intrinsics.atomic_store(&box.choosing, false)
 		files_box_release(box)
+		app_announce(app, .Bad, i18n.tr("Nothing to upload"), i18n.tr(WORKER_BUSY_TEXT))
 	}
 }
 
 // Once a turn: the files the dialog gave, to the worker (each is looked at there, then runs the workflow).
 workflow_files_take :: proc(app: ^App) {
 	box := app.desk.files
-	if box == nil do return
-	sync.mutex_lock(&box.lock)
-	if box.chosen.count == 0 {
-		sync.mutex_unlock(&box.lock)
+	if box == nil || !intrinsics.atomic_load(&box.ready) do return
+	status    := box.status
+	paths     := box.chosen
+	box.chosen = nil
+	intrinsics.atomic_store(&box.ready, false)
+	if status == .Failed || status == .Unsupported {
+		app_announce(app, .Bad, i18n.tr("Nothing to upload"), i18n.tr("The file dialog cannot open."))
+	}
+	if len(paths) == 0 {
+		memory.free(paths, context.allocator)
 		return
 	}
-	paths := (memory.make_slice(string, box.chosen.count, context.allocator) or_else nil)
-	copy(paths, collections.to_slice(&box.chosen)) // (the strings move to the job)
-	collections.clear(&box.chosen)
-	sync.mutex_unlock(&box.lock)
 	wf := workflows_for(&app.workflows, .Upload_File)
 	if wf == nil {
 		for p in paths { memory.free(p, context.allocator) }
@@ -667,7 +793,7 @@ workflow_files_take :: proc(app: ^App) {
 		workflow_no_workflow(app)
 		return
 	}
-	worker_send(&app.worker, Job_Run_Input {workflow = wf.id, origin = .File, .paths})
+	workflow_submit_input(app, {workflow = wf.id, origin = .File, .paths})
 }
 
 // The values made on the worker: a run of the workflow for each (gone meanwhile: freed), or why there are none.

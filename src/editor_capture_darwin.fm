@@ -5,7 +5,6 @@
 #import "std:os"
 threads :: #import "std:threads"
 capture :: #import "trame:capture"
-host :: #import "trame:host"
 i18n :: #import "trame:i18n"
 #import "trame:render"
 #import "trame:ui"
@@ -15,7 +14,6 @@ Editor_Darwin_Capture :: struct {
 	displays: Editor_Capture_Displays,
 	selected: int,
 	action:   Editor_Capture_Action,
-	ready:    bool,
 	problem:  string,
 }
 
@@ -23,17 +21,17 @@ Editor_Darwin_Capture :: struct {
 Editor_Capture_Action :: enum { None, List, Capture, Cancel }
 
 Editor_Capture_Work :: struct {
-	owner:     ^Editor, // Only the delivery callback can use this pointer.
 	link:      ^ui.Task_Box,
 	display:   Maybe(u64),
 	space:     render.Blend_Space,
-	refs:      int, // The editor and the launcher, worker or queued answer each own a reference.
+	refs:      int, // The editor and the worker each own a reference.
 	cancelled: bool,
+	ready:     bool, // published after the worker finishes the payload
 	result:    Editor_Capture_Result,
 	photo:     Editor_Metal_Work,
 }
 
-// Submission transfers one reference to the worker or queued answer. The editor keeps the other.
+// Submission reserves one reference for the worker and keeps the editor's reference.
 EDITOR_CAPTURE_INITIAL_REFS :: 2
 
 @(private = "file")
@@ -55,31 +53,36 @@ editor_capture_cancel_darwin :: proc(ed: ^Editor) {
 }
 
 @(private = "file")
-editor_capture_release :: proc(data: rawptr) {
-	work := (^Editor_Capture_Work)(data)
+editor_capture_release :: proc(work: ^Editor_Capture_Work) {
 	if intrinsics.atomic_sub(&work.refs, 1) != 1 do return
 	editor_capture_displays_free(&work.result.displays)
 	render.metal_prepared_release(work.photo.prepared)
-	editor_metal_source_release(work.photo.source)
+	editor_pixels_release(work.photo.source)
 	heap := os.heap_allocator()
 	memory.free(work.result.shot.rgba, heap)
 	memory.free(work, heap)
 }
 
-@(private = "file")
 editor_capture_start :: proc(ed: ^Editor, display: Maybe(u64)) {
 	state := &ed.screen_capture
 	editor_capture_cancel_darwin(ed)
 	work := memory.new(Editor_Capture_Work, os.heap_allocator()) or_else nil
 	if work == nil { state.problem = editor_capture_problem(.Failed, display != nil); return }
-	work^      = {owner = ed, link = ui.task_link(&ed.host.state), .display, space = render.blend_space(&ed.app.shared.r), refs = EDITOR_CAPTURE_INITIAL_REFS}
-	state.work = work
+	link := ui.task_link(&ed.host.state)
+	if link == nil {
+		memory.free(work, os.heap_allocator())
+		state.problem = editor_capture_problem(.Failed, display != nil)
+		return
+	}
+	work^ = {.link, .display, space = render.blend_space(&ed.app.shared.r), refs = EDITOR_CAPTURE_INITIAL_REFS}
 	if !ui.chore_submit(editor_capture_launch, work) {
 		ui.task_link_release(work.link)
 		editor_capture_release(work)
-		editor_capture_cancel_darwin(ed)
+		editor_capture_release(work)
 		state.problem = editor_capture_problem(.Failed, display != nil)
+		return
 	}
+	state.work = work
 }
 
 // Launch off the interface thread. The chores pool must not wait for ScreenCaptureKit when the app exits.
@@ -101,9 +104,8 @@ editor_capture_run :: proc(data: rawptr) {
 	work       := (^Editor_Capture_Work)(data)
 	work.result = editor_capture_read(DARWIN_DISPLAY_BACKEND, work.display, &work.cancelled)
 	if work.result.shot.rgba != nil && !intrinsics.atomic_load(&work.cancelled) {
-		source := memory.new(Editor_Metal_Source, os.heap_allocator()) or_else nil
+		source := editor_pixels_own(work.result.shot, os.heap_allocator())
 		if source != nil {
-			source^ = {shot = work.result.shot, refs = 1}
 			work.result.shot = {}
 			work.photo       = {.source, space = work.space}
 			editor_metal_prepare(&work.photo)
@@ -113,22 +115,14 @@ editor_capture_run :: proc(data: rawptr) {
 	editor_capture_post(work)
 }
 
-@(private = "file")
 editor_capture_post :: proc(work: ^Editor_Capture_Work) {
 	link := work.link
 	defer ui.task_link_release(link)
-	if intrinsics.atomic_load(&work.cancelled) { editor_capture_release(work); return }
-	ui.task_link_post(link, editor_capture_ready, work, editor_capture_release)
-}
-
-editor_capture_ready :: proc(data: rawptr, _: u64) {
-	work := (^Editor_Capture_Work)(data)
 	defer editor_capture_release(work)
 	if intrinsics.atomic_load(&work.cancelled) do return
-	state := &work.owner.screen_capture
-	if state.work != work do return
-	state.ready = true
-	host.host_settle(&work.owner.host)
+	// A terminal answer already has storage, even if the UI post queue is full.
+	intrinsics.atomic_store(&work.ready, true)
+	ui.task_link_wake(link)
 }
 
 editor_capture_follow_darwin :: proc(ed: ^Editor) {
@@ -152,9 +146,9 @@ editor_capture_follow_darwin :: proc(ed: ^Editor) {
 		return
 	}
 	// A native panel keeps focus until the user finishes choosing its path.
-	if !state.ready || ed.file_panel != nil do return
 	work := state.work
-	state.work, state.ready = nil, false
+	if work == nil || !intrinsics.atomic_load(&work.ready) || ed.file_panel != nil do return
+	state.work = nil
 	defer editor_capture_release(work)
 	if work.result.backend != .None { ed.app.backend = work.result.backend }
 	if work.result.error != .None {
@@ -184,15 +178,21 @@ editor_capture_show :: proc(ed: ^Editor, photo: ^Editor_Metal_Work) {
 			return
 		}
 	}
-	editor_metal_accept(destination, photo)
-	editor_show(destination)
+	if editor_metal_accept(destination, photo) {
+		editor_show(destination)
+	} else if destination != ed {
+		ed.screen_capture.problem = destination.load_problem
+		editor_dispose(destination)
+	} else {
+		ed.screen_capture.problem = ed.load_problem
+	}
 }
 
 editor_capture_problem :: proc(error: capture.Error, taking: bool) -> string {
 	switch error {
 	case .None: return ""
-	case .Denied: return i18n.tr("Cliche needs Screen Recording access in System Settings under Privacy & Security.")
-	case .Unsupported: return i18n.tr("Screen capture is unavailable. It requires macOS 14 or later.")
+	case .Denied: return i18n.tr(CAPTURE_DENIED_TEXT)
+	case .Unsupported: return i18n.tr("ScreenCaptureKit is unavailable on this Mac.")
 	case .Gone: return i18n.tr("The selected display is no longer available.")
 	case .Failed:
 		if taking do return i18n.tr("The display could not be captured.")

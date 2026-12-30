@@ -1,0 +1,205 @@
+#module cliche
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+capture :: #import "trame:capture"
+#import "trame:fsx"
+#import "trame:gif"
+#import "trame:testkit"
+
+// Two distinct one-pixel frames let playback verify every frame without a capture device or a codec install.
+@(private = "file") FIXTURE_COLORS := [2][4]u8 {{0, 0, 255, 255}, {255, 0, 0, 255}}
+@(private = "file") FIXTURE_INTERVAL :: 100 * time.Millisecond
+@(private = "file") FIXTURE_RESULT_LIMIT :: 5 * time.Second // Bounds a failed handoff in the test.
+@(private = "file") FIXTURE_FILENAME :: "fixture.gif"
+
+@(private = "file")
+Record_Fixture :: struct {
+	recorder:      Recorder,
+	frames, index: int,
+	hold, waited:  bool,
+	end: capture.Error,
+}
+
+@(private = "file")
+record_fixture_next :: proc(data: rawptr, _: time.Duration) -> (capture.Stream_Frame, bool, capture.Error) {
+	fixture := (^Record_Fixture)(data)
+	if fixture.index == fixture.frames {
+		if !fixture.waited {
+			fixture.waited = true
+			return {}, false
+		}
+		if fixture.hold {
+			_ = testkit.await(&fixture.recorder, proc(r: ^Recorder) -> bool {
+					return intrinsics.atomic_load(&r.request) != .Run
+				}, FIXTURE_RESULT_LIMIT)
+		}
+		return {}, false, fixture.end
+	}
+	index         := fixture.index
+	fixture.index += 1
+	return {
+		frame     = {width = 1, height = 1, stride = len(FIXTURE_COLORS[index]), pixels = FIXTURE_COLORS[index][:]},
+		timestamp = i64(FIXTURE_INTERVAL) * i64(index), .index,
+	}, true
+}
+
+@(private = "file")
+record_fixture_start :: proc(fixture: ^Record_Fixture, folder: string, frames: int, failure: capture.Error, hold: bool = false) -> bool {
+	fixture.frames, fixture.index, fixture.end, fixture.hold = frames, 0, failure, hold
+	fixture.waited = false
+	job := Record_Job {
+		format = .Gif, kind = .Region,
+		fps = int(time.Second / FIXTURE_INTERVAL), folder = strings.clone(folder, context.allocator) or_else "",
+		pattern = strings.clone("fixture", context.allocator) or_else "",
+	}
+	return recorder_start(&fixture.recorder, job, nil, nil, proc(data: rawptr) {
+			// Recorder is the fixture's first field, so the pool still receives its normal owner pointer.
+			fixture := (^Record_Fixture)(data)
+			r       := &fixture.recorder
+			recorder_finish(r, record_stream(r, r.job.fps, fixture, record_fixture_next))
+		})
+}
+
+@(private = "file")
+Record_Fixture_Result :: struct {
+	recorder:     ^Recorder,
+	opened, done: bool,
+	ended:        Record_Ended,
+}
+
+@(private = "file")
+record_fixture_take :: proc(result: ^Record_Fixture_Result) -> bool {
+	pending: Record_Messages
+
+	for message in recorder_take(result.recorder, &pending) {
+		#partial switch value in message {
+		case Record_Opened: result.opened = true
+		case Record_Ended: result.ended, result.done = value, true
+		}
+	}
+
+	return result.done
+}
+
+@(test)
+record_partial_gif_reopens_every_frame :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t      := (^testing.T)(data)
+			folder := testkit.temp_folder(t, "partial-recording")
+			fixture: Record_Fixture
+			recorder_init(&fixture.recorder)
+			defer recorder_join(&fixture.recorder)
+			result := Record_Fixture_Result {recorder = &fixture.recorder}
+			if !testing.expect(t, record_fixture_start(&fixture, folder, len(FIXTURE_COLORS), .Denied)) do return
+			if !testing.expect(t, testkit.await(&result, record_fixture_take, FIXTURE_RESULT_LIMIT)) do return
+			ended := result.ended
+			defer memory.free(ended.path, context.allocator)
+			testing.expect(t, result.opened && !fixture.recorder.busy)
+			testing.expect_value(t, ended.error, Record_Error.None)
+			testing.expect_value(t, ended.interrupted, Record_Error.Denied)
+			testing.expect_value(t, ended.size, [2]int {1, 1})
+			testing.expect_value(t, ended.path, path_join(folder, FIXTURE_FILENAME))
+			testing.expect(t, !os.exists(path_join(folder, FIXTURE_FILENAME + ".part")))
+			bytes, read := fsx.read_all(ended.path, context.temp_allocator)
+			if !testing.expect(t, read && i64(len(bytes)) == ended.bytes) do return
+			decoder: gif.Decoder
+			defer gif.decoder_destroy(&decoder)
+			if !testing.expect(t, gif.decoder_init(&decoder, bytes)) do return
+
+			for color, index in FIXTURE_COLORS {
+				pixels, delay, decoded := gif.next_frame(&decoder)
+				if !testing.expect(t, decoded && len(pixels) == len(color)) do return
+				testing.expect_value(t, [4]u8 {pixels[0], pixels[1], pixels[2], pixels[3]}, [4]u8 {color[2], color[1], color[0], color[3]})
+				if index == 0 { testing.expect_value(t, delay, int(FIXTURE_INTERVAL / time.Millisecond)) }
+			}
+
+			_, _, more := gif.next_frame(&decoder)
+			gif_trailer :: u8(0x3B) // The decoder reports both the trailer and damaged data as the end.
+			testing.expect(t, !more && bytes[len(bytes) - 1] == gif_trailer)
+		}, t)
+}
+
+@(test)
+record_refusal_cancel_restart_and_join :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t      := (^testing.T)(data)
+			folder := testkit.temp_folder(t, "recording-lifecycle")
+			fixture: Record_Fixture
+			recorder_init(&fixture.recorder)
+			defer recorder_join(&fixture.recorder)
+			result   := Record_Fixture_Result {recorder = &fixture.recorder}
+			failures := [3]capture.Error {.Denied, .Gone, .Failed}
+
+			for failure in failures {
+				if !testing.expect(t, record_fixture_start(&fixture, folder, 0, failure)) do return
+				if !testing.expect(t, testkit.await(&result, record_fixture_take, FIXTURE_RESULT_LIMIT)) do return
+				ended := result.ended
+				defer memory.free(ended.path, context.allocator)
+				testing.expect(t, !result.opened && !fixture.recorder.busy && ended.path == "")
+				testing.expect_value(t, ended.error, record_error_of(failure))
+				result.done = false
+			}
+
+			if !testing.expect(t, record_fixture_start(&fixture, folder, 1, .Denied, hold = true)) do return
+			if !testing.expect(t, testkit.await(&result, proc(result: ^Record_Fixture_Result) -> bool {
+						return record_fixture_take(result) || result.opened
+					}, FIXTURE_RESULT_LIMIT)) do return
+			part := path_join(folder, FIXTURE_FILENAME + ".part")
+			testing.expect(t, result.opened && !result.done && os.exists(part))
+			testing.expect(t, !recorder_start(&fixture.recorder, {}, nil, nil))
+			testing.expect(t, recorder_cancel(&fixture.recorder))
+			if !testing.expect(t, testkit.await(&result, record_fixture_take, FIXTURE_RESULT_LIMIT)) do return
+			discarded := result.ended
+			defer memory.free(discarded.path, context.allocator)
+			testing.expect_value(t, discarded, Record_Ended {})
+			testing.expect(t, !os.exists(part) && !os.exists(path_join(folder, FIXTURE_FILENAME)))
+
+			result = {recorder = &fixture.recorder}
+			if !testing.expect(t, record_fixture_start(&fixture, folder, 1, .Gone)) do return
+			if !testing.expect(t, testkit.await(&result, record_fixture_take, FIXTURE_RESULT_LIMIT)) do return
+			restarted := result.ended
+			defer memory.free(restarted.path, context.allocator)
+			testing.expect(t, result.opened && restarted.error == .None && !fixture.recorder.busy)
+			testing.expect_value(t, restarted.interrupted, Record_Error.Gone)
+			testing.expect(t, os.exists(restarted.path) && !os.exists(part))
+
+			if !testing.expect(t, record_fixture_start(&fixture, folder, 0, .None, hold = true)) do return
+			recorder_join(&fixture.recorder)
+			testing.expect(t, !fixture.recorder.busy && fixture.recorder.job.folder == "" && fixture.recorder.messages.count == 0)
+			testing.expect(t, !recorder_start(&fixture.recorder, {}, nil, nil))
+			testing.expect(t, !os.exists(part) && os.exists(restarted.path))
+		}, t)
+}
+
+@(test)
+record_cancel_and_publish_are_exclusive :: proc(t: ^testing.T) {
+	recorder: Recorder
+	testing.expect(t, recorder_cancel(&recorder))
+	recorder_stop(&recorder)
+	testing.expect(t, !recorder_commit(&recorder))
+
+	recorder.request = .Run
+	testing.expect(t, recorder_commit(&recorder))
+	testing.expect(t, !recorder_cancel(&recorder))
+
+	recorder.request = .Run
+	recorder_stop(&recorder)
+	testing.expect(t, recorder_commit(&recorder))
+	testing.expect(t, !recorder_cancel(&recorder))
+}
+
+@(test)
+record_stream_with_no_first_frame_fails :: proc(t: ^testing.T) {
+	// Use a short deadline for a source that never delivers its first frame. The test only checks the outcome.
+	first_frame_limit :: time.Nanosecond
+	recorder: Recorder
+	ended := record_stream(&recorder, 0, nil, proc(_: rawptr, _: time.Duration) -> (capture.Stream_Frame, bool, capture.Error) {
+			return {}, false
+		}, first_frame_limit)
+	testing.expect_value(t, ended, Record_Ended {error = .Failed})
+}

@@ -99,8 +99,11 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 	}
 
 	sticker := make_test_rgba(24, 24, 20, 190, 90)
-	defer memory.free(sticker, context.allocator)
-	editor_image_add(ed, sticker, {24, 24}, {48, 32})
+	if !editor_image_add(ed, sticker, { 24, 24 }, { 48, 32 }) {
+		memory.free(sticker, context.allocator)
+		testing.expect(t, false, "attach an inserted picture")
+		return
+	}
 
 	blur_style := ed.model.styles[.Blur]
 	blur_px    := edit_blur_px(&ed.model.doc, blur_style)
@@ -108,8 +111,7 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 	_ = collections.append(&ed.blurs, Edit_Blur {
 			radius = blur_px,
 			cell   = max(blur_px / EDIT_BLUR_DOWN, 1),
-			size   = {24, 16},
-			rgba   = make_test_rgba(24, 16, 40, 80, 190),
+			source = editor_pixels_own({size = {24, 16}, rgba = make_test_rgba(24, 16, 40, 80, 190)}),
 		})
 
 	for _ in 0..<4 { ed.host.settle = 1; host.host_frame(&ed.host) }
@@ -168,7 +170,7 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 
 	// 5. Same-size pixel mutation (editor_picture_show) releases Kept_Texture and uploads new pixels.
 	mutated := make_test_rgba(96, 64, 180, 170, 20)
-	editor_picture_show(ed, mutated, {96, 64}, nil)
+	editor_picture_show(ed, editor_pixels_own({rgba = mutated, size = {96, 64}}), nil)
 	testing.expect_value(t, ed.tex.texture, render.Texture(0))
 
 	for _ in 0..<3 { ed.host.settle = 1; host.host_frame(&ed.host) }

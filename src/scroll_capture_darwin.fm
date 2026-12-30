@@ -1,0 +1,53 @@
+#+build darwin
+#module cliche
+
+#import "base:intrinsics"
+time :: #import "std:temporal"
+capture :: #import "trame:capture"
+
+// Leave the common worker available on a still page. A changed page wakes the native wait sooner.
+SCROLL_SAMPLE_WAIT :: 100 * time.Millisecond
+
+@(private)
+scroll_manual_work :: proc(stitch: ^Scroll_Stitch, job: Job_Scroll_Frame) -> (result: Result_Scroll_Frame) {
+	defer if result.error != .None || intrinsics.atomic_load(job.stop_sampling) {
+		scroll_stream_close(stitch)
+	}
+	if intrinsics.atomic_load(job.stop_sampling) do return { result = .Same }
+	if stitch.stream == nil {
+		if job.display.id == 0 do return { error = .Gone }
+		session, open_error := capture.open()
+		if open_error != .None do return { error = flow_error_of(open_error) }
+		stitch.session = session
+		error         := scroll_live_display(session, job.display)
+		if error != .None do return { .error }
+		if intrinsics.atomic_load(job.stop_sampling) do return { result = .Same }
+		stream, stream_error := capture.stream_open(session, capture.Stream_Output {job.display.id})
+		if stream_error != .None do return { error = flow_error_of(stream_error) }
+		stitch.stream = stream
+	}
+
+	if intrinsics.atomic_load(job.stop_sampling) do return { result = .Same }
+	frame, ready, stream_error := capture.stream_next(stitch.stream, SCROLL_SAMPLE_WAIT)
+	if stream_error != .None do return { error = flow_error_of(stream_error) }
+	if intrinsics.atomic_load(job.stop_sampling) do return { result = .Same }
+	if error := scroll_live_display(stitch.session, job.display); error != .None do return { .error }
+	if !ready do return { result = .Same }
+	origin := [2]i32 {job.display.bounds.x, job.display.bounds.y}
+	if frame.origin != origin || frame.scale != job.display.scale {
+		return {error = .Gone}
+	}
+
+	cropped, ok := capture.crop(frame.frame, job.rect)
+	if !ok do return { error = .Failed }
+	shot := shot_of_frame(&cropped, .Region)
+	defer shot_free(&shot)
+	if intrinsics.atomic_load(job.stop_sampling) do return { result = .Same }
+	return scroll_stitch_add(stitch, shot, job.bar_px, job.max_screens)
+}
+
+@(private = "file")
+scroll_live_display :: proc(session: ^capture.Session, expected: Scroll_Display) -> Flow_Error {
+	outputs := capture.outputs(session)
+	return scroll_display_status(expected, outputs, capture.access_status())
+}

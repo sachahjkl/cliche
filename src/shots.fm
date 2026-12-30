@@ -39,7 +39,7 @@ SHOTS_CAPTURE\ _FRAMES :: 20
 SHOTS_MOSAIC_WAIT :: 10 * time.Second
 
 shots_run :: proc(folder: string, which: string) -> cli.Exit {
-	app := (memory.new(App, context.allocator) or_else nil)
+	app := memory.new(App) or { return .Failed }
 	defer memory.free(app, context.allocator)
 	app.prefs = config.prefs_make()
 	prefs_register(&app.prefs)
@@ -163,6 +163,8 @@ shots_editor :: proc(app: ^App, folder: string) -> bool {
 		editor_after_frame(ed) // (what the program's loop does after a frame: it takes the task's mosaic)
 		thread.sleep(10 * time.Millisecond)
 	}
+
+	if ed.mosaics.count == 0 { fmt.eprintln("shots: the editor's mosaic could not be made"); return false }
 
 	if !shots_write(app, &ed.host, folder, "editor") do return false
 

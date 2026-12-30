@@ -9,6 +9,39 @@
 #import "trame:testkit/session"
 
 @(test)
+workflow_admission_save_refusal_can_retry_and_drain :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			app: App
+			defer saves_destroy(&app.saves)
+			path     := path_join(testkit.temp_folder(t), "photo.png")
+			previous := "original bytes"
+			if !testing.expect(t, os.write_entire_file(path, transmute([]u8) previous) == .None) do return
+			job :: proc(path: string) -> Job_Save_As {
+				// A single opaque pixel is enough to test the encoder and destination commit.
+				rgba   := memory.make_slice(u8, 4, context.allocator) or_else nil
+				rgba[3] = 255
+				return {path = strings.clone(path) or_else "", format = .Png_Fast, shot = {.rgba, size = {1, 1}, scale = 1}}
+			}
+			refused    := save_submit(&app, job(path))
+			refused_id := app.saves.next
+			testing.expect_value(t, refused.id, u64(0))
+			testing.expect_value(t, app.saves.ops.active.count, 0)
+			op := tasks.operation_find(&app.saves.ops, refused_id)
+			if testing.expect(t, op != nil) { testing.expect_value(t, op.phase, tasks.Operation_Phase.Failed) }
+			before, _ := os.read_entire_file(path, context.temp_allocator)
+			testing.expect_value(t, string(before), previous)
+
+			if !testing.expect(t, worker_start(&app.worker, nil, nil)) do return
+			retry := save_submit(&app, job(path))
+			testing.expect(t, retry.id != 0 && retry.id != refused_id)
+			worker_stop(&app.worker, drain = true)
+			after, error := os.read_entire_file(path, context.temp_allocator)
+			testing.expect(t, error == .None && strings.has_prefix(string(after), "\x89PNG"))
+		}, t)
+}
+
+@(test)
 history_cancels_the_oldest_remaining_save :: proc(t: ^testing.T) {
 	saves: Saves
 	defer saves_destroy(&saves)

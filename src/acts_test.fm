@@ -86,6 +86,9 @@ rename_the_workflow_takes_its_name_from_the_palette :: proc(t: ^testing.T) {
 	wf     := &app.workflows.set.list.data[0]
 	m.shown = wf.id
 	v      := app.workflows.version
+	workflow_action(app, .Rename, []string {"Temporary name"})
+	testing.expect_value(t, app.workflows.version, v)
+	app.workflows_loaded = true
 	workflow_action(app, .Rename, []string {"  Harbour at dusk  "})
 	testing.expect_value(t, wf.name, "Harbour at dusk")
 	testing.expect(t, app.workflows.version > v, "a change of the workflows")

@@ -2,8 +2,8 @@
 
 // The recording in the running cliche. A command, the tray or a shortcut asks for one; its region is chosen on the
 // frozen desktop as a screenshot's. Then nothing records yet: the record overlay frames the
-// region over the other programs, with a Record button. The user starts the recording there, or with the same keys, or
-// with a click on the tray's icon; the same again stops it. Cancel before the start gives it up; Cancel while it runs
+// region over the other programs, with a Record button. On macOS, the button or explicit Start menu command
+// confirms the recording. Cancel before the start gives it up; Cancel while it runs
 // deletes its file. The recorder's messages are shown by the overlay and the tray, and the end by a
 // notification.
 //
@@ -11,19 +11,48 @@
 // to stop it.
 
 fmt :: #import "std:format"
+#import "base:target"
 #import "std:log"
 #import "std:strings"
 capture :: #import "trame:capture"
+host :: #import "trame:host"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
 timefmt :: #import "trame:timefmt"
 #import "trame:ui"
 
-// `cliche --record`, `--record-gif`, their shortcuts: a region to choose; again, the recording starts; again, it stops.
+app_record_actions_paused :: proc(app: ^App) -> bool {
+	#if target.OS == .Darwin { return app.resident.quit_requested || app.quit }
+	return false
+}
+
+app_record_can_choose :: proc(app: ^App) -> bool {
+	return !app_record_actions_paused(app) && !record_busy(app.record) && !flow_busy(app.flow) && !scroll_busy(&app.scroll)
+}
+
+app_record_can_start :: proc(app: ^App) -> bool {
+	if !record_ready(app.record) || app_record_actions_paused(app) do return false
+	#if target.OS == .Darwin {
+		ro := &app.record_overlay
+		return ro.visible && ro.outline.visible && ro.bar_set[2] > 0
+	}
+	return true
+}
+
+app_record_can_stop :: proc(app: ^App) -> bool {
+	if app_record_actions_paused(app) do return false
+	#partial switch _ in app.record {
+	case Record_Starting, Record_Recording: return true
+	}
+	return false
+}
+
+// On macOS repeated launch requests can arrive together. Only the explicit Start command confirms the region.
 app_record_trigger :: proc(app: ^App, format: Record_Format) {
+	if app_record_actions_paused(app) do return
 	#partial switch _ in app.record {
 	case Record_Ready:
-		app_record_start(app)
+		#if !RECORD_CONTROLS_REQUIRED { app_record_start(app) }
 		return
 	case Record_Starting, Record_Recording:
 		app_record_stop(app)
@@ -39,7 +68,14 @@ app_record_trigger :: proc(app: ^App, format: Record_Format) {
 
 app_record_step :: proc(app: ^App, e: Record_Event) -> bool {
 	next, ok := record_step(app.record, e)
-	if ok { app.record = next }
+	if ok {
+		app.record = next
+		#if target.OS == .Darwin {
+			_, progress := e.(Record_Progress)
+			_, format   := e.(Record_Format_Set)
+			if app.history_window.visible && !progress && !format { host.host_settle(&app.history_window.host) }
+		}
+	}
 	return ok
 }
 
@@ -47,65 +83,113 @@ app_record_step :: proc(app: ^App, e: Record_Event) -> bool {
 // the region on the live screen and waits for Record.
 app_record_chosen :: proc(app: ^App, r: Rect) {
 	app_step(app, Flow_Cancelled {})
-	app.record_output = overlay_output_at(app, {r.x, r.y}) // (a recording's rectangle stays on one output)
+	#if target.OS == .Darwin {
+		selection        := darwin_record_selection(app.desktop.outputs, r)
+		app.record_output = selection.output
+		app.record_region = selection.region
+		app.record_overlay.selection = selection
+	} else {
+		app.record_output = overlay_output_at(app, {r.x, r.y})
+		app.record_region = r
+	}
 	app_desktop_drop(app)
 	if !app_record_step(app, Record_Chosen {}) do return
-	app.record_region = r
+	if rect_empty(app.record_region) {
+		app_record_step(app, Record_Fail {.Gone})
+		app_record_end(app)
+		app_record_told(app, "", 0, 0)
+		return
+	}
 	app_tray_menu(app)
 	if record_overlay_show(app) do return
+	#if RECORD_CONTROLS_REQUIRED {
+		app_record_step(app, Record_Fail {.Controls})
+		app_record_end(app)
+		app_record_told(app, "", 0, 0)
+		return
+	}
 	app_record_start(app)
 	if !record_running(app.record) || !app.settings.record_notify do return
 	keys := app.tray_keys[record_format(app.record) == .Gif ? .Record_Gif: .Record]
 	body := keys != "" ?fmt.temp(i18n.tr("Press {} again, or click Cliche's icon, to stop it."), keys): i18n.tr("Click Cliche's icon in the notification area to stop it.")
-	app_announce(app, .Info, i18n.tr("Recording"), body)
+	app_announce(app, .Info, i18n.tr("Recording"), body, fallback_editor = false)
 }
 
-// The Record button, the same keys, the tray: the recorder starts on the live screen.
-app_record_start :: proc(app: ^App) {
-	if !app_record_step(app, Record_Start {}) do return
+// A recording request and an explicit confirmation are different actions on macOS.
+app_record_start :: proc(app: ^App, confirmed: bool = false, submit: proc(app: ^App) -> Record_Error = nil) -> bool {
+	#if RECORD_CONTROLS_REQUIRED { if !confirmed do return false }
+	if !app_record_can_start(app) || !app_record_step(app, Record_Start {}) do return false
+	if error := (submit == nil ?app_record_submit(app): submit(app)); error != .None {
+		app_record_step(app, Record_Fail {error})
+		app_record_end(app)
+		app_record_told(app, "", 0, 0)
+		return false
+	}
+	app_tray_icon(app, recording = true)
+	app_tray_menu(app)
+	record_overlay_redraw(app)
+	return true
+}
+
+@(private = "file")
+app_record_submit :: proc(app: ^App) -> Record_Error {
+	#if target.OS == .Darwin {
+		selection := darwin_record_windows(app)
+		if !darwin_record_exclusions_valid(selection.excluded) do return .Controls
+	}
 	s := &app.settings
 	job := Record_Job {
 		format = record_format(app.record), source = capture.Stream_Region {app.record_region}, kind = .Region,
 		fps = s.record_fps, gif_fps = s.gif_fps, gif_width = s.gif_width, cursor = s.record_cursor,
 		max_ms = i64(s.record_max_s) * 1000, folder = (strings.clone(s.folder, context.allocator) or_else ""), pattern = (strings.clone(s.name_pattern, context.allocator) or_else ""),
 	}
-	app_tray_icon(app, recording = true)
-	app_tray_menu(app)
-	record_overlay_redraw(app)
-	if !recorder_start(&app.recorder, job, app_wake, app) {
-		app_record_step(app, Record_Fail {.Failed})
-		app_record_end(app)
-		app_record_told(app, "", 0, 0)
-	}
+	#if target.OS == .Darwin { job.selection = selection }
+	return recorder_start(&app.recorder, job, app_wake, app) ? .None: .Failed
 }
 
 // The Stop button, the same keys, the tray: the recorder writes its file and ends.
-app_record_stop :: proc(app: ^App) {
-	if app_record_step(app, Record_Stop {}) {
-		recorder_stop(&app.recorder)
-		record_overlay_redraw(app)
-	}
+app_record_stop :: proc(app: ^App, user_action: bool = true) -> bool {
+	if user_action && !app_record_can_stop(app) do return false
+	if !app_record_step(app, Record_Stop {}) do return false
+	recorder_stop(&app.recorder)
+	record_overlay_redraw(app)
+	return true
 }
 
 // Cancel: before the start, the recording is given up; while it runs, its file is deleted. Nothing is told.
 app_record_cancel :: proc(app: ^App) {
+	if app_record_actions_paused(app) do return
 	#partial switch _ in app.record {
 	case Record_Ready:
-		app_record_step(app, Record_Cancelled {})
-		app_record_end(app)
+		app_record_drop_selection(app)
 	case Record_Starting, Record_Recording:
-		if app_record_step(app, Record_Discard {}) {
-			recorder_cancel(&app.recorder)
+		if recorder_cancel(&app.recorder) && app_record_step(app, Record_Discard {}) {
 			record_overlay_redraw(app)
 		}
 	}
 }
 
-// The region's overlay gave up, or the desktop could not be read: no recording.
+app_record_drop_selection :: proc(app: ^App) {
+	if record_ready(app.record) && app_record_step(app, Record_Cancelled {}) { app_record_end(app) }
+}
+
+// The recording owns the notice when it asked the capture flow to choose a region.
+record_selection_error :: proc(flow: Flow) -> Record_Error {
+	if failure, failed := flow.(Flow_Failed); failed {
+		#partial switch failure.error {
+		case .Denied: return .Denied
+		case .Unsupported: return .Unsupported
+		case .Gone: return .Gone
+		case .Empty: return .Empty
+		}
+	}
+	return .Failed
+}
+
 app_record_abandoned :: proc(app: ^App, failed: bool) {
 	if _, choosing := app.record.(Record_Choosing); !choosing { return }
 	if failed {
-		app_record_step(app, Record_Fail {.Failed})
+		app_record_step(app, Record_Fail {record_selection_error(app.flow)})
 		app_record_told(app, "", 0, 0)
 	} else {
 		app_record_step(app, Record_Cancelled {})
@@ -114,7 +198,9 @@ app_record_abandoned :: proc(app: ^App, failed: bool) {
 
 // The recorder's messages, in order.
 app_record_messages :: proc(app: ^App) {
-	for message in recorder_take(&app.recorder) {
+	pending: Record_Messages
+
+	for message in recorder_take(&app.recorder, &pending) {
 		m := message
 		defer record_message_free(&m)
 		switch v in m {
@@ -128,39 +214,53 @@ app_record_messages :: proc(app: ^App) {
 		case Record_Ended:
 			_, discarding := app.record.(Record_Discarding)
 			if v.error == .None { app_record_step(app, Record_Finished {}) } else { app_record_step(app, Record_Fail { v.error }) }
-			recorder_join(&app.recorder)
 			app_record_end(app)
 			if discarding do continue // (the file is deleted: nothing to tell)
-			app_record_told(app, v.path, v.bytes, v.length_ms)
+			app_record_told(app, v.path, v.bytes, v.length_ms, v.interrupted, v.size)
 			if v.error == .None && v.path != "" && app.settings.record_reveal { ui.open(v.path, .Reveal) }
 		}
 	}
 }
 
 // The recording is over or given up: the overlay goes, the tray is as at rest.
-@(private = "file")
+@(private)
 app_record_end :: proc(app: ^App) {
-	record_overlay_close(app)
+	#if target.OS == .Darwin {
+		// The resident owns the remaining hosts until their tasks and storage are detached.
+		if !app.quit { record_overlay_close(app) }
+		app.record_overlay.selection = {}
+	} else {
+		record_overlay_close(app)
+	}
 	app_tray_icon(app, recording = false)
 	if app.tray != nil { platform.tray_set_tooltip(app.tray, APP_TITLE) }
 	app_tray_menu(app)
 }
 
 // Done or Failed: told to the user, then Idle.
-app_record_told :: proc(app: ^App, path: string, bytes, length_ms: i64) {
+app_record_told :: proc(app: ^App, path: string, bytes, length_ms: i64, interrupted: Record_Error = .None, size: [2]int = {}) {
 	title, body: string
 	failed := false
 	#partial switch s in app.record {
 	case Record_Done:
 		title = s.format == .Gif ?i18n.tr("GIF saved"): i18n.tr("Recording saved")
-		size := [2]int {int(app.record_region.w), int(app.record_region.h)}
 		app.notice_entry = history_note(app, {kind = s.format == .Gif ? .Gif: .Video, .path, .size, .bytes, .length_ms})
+		#if target.OS == .Darwin {
+			if app.quit && app.notice_entry == 0 { log.errorf("The recording cannot be added to History: {}", path) }
+		}
 		body = record_notice_body(path, bytes, length_ms)
+		if interrupted != .None {
+			title  = i18n.tr("Partial recording saved")
+			body   = fmt.temp("{}\n{}", i18n.tr(RECORD_ERROR_TEXT[interrupted]), body)
+			failed = true
+		}
 	case Record_Failed:
 		title, body = i18n.tr("No recording"), i18n.tr(RECORD_ERROR_TEXT[s.error])
 		failed      = true
 		log.warn(body)
 	}
-	if title != "" && (app.settings.record_notify || failed) { app_announce(app, failed ? .Bad: .Good, title, body) }
+	if title != "" && (app.settings.record_notify || failed) {
+		app_announce(app, failed ? .Bad: .Good, title, body, fallback_editor = false)
+	}
 	app_record_step(app, Record_Reset {})
 }

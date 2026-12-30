@@ -1,0 +1,58 @@
+#+build darwin
+#module cliche
+
+#import "std:memory"
+capture :: #import "trame:capture"
+i18n :: #import "trame:i18n"
+
+// Screen Recording access can change while the desk is idle. Check it on each explicit request.
+CAPTURE_KEEP_SESSION :: false
+// A crop can include other windows. Respect the scope of a ScreenCaptureKit window request.
+CAPTURE_CROP_WINDOW :: false
+// The user must have a way to confirm and stop the recording on this display.
+RECORD_CONTROLS_REQUIRED :: true
+
+CAPTURE_DENIED\ _TEXT :: #run i18n.later("Allow Cliche to record the screen in System Settings > Privacy & Security > Screen Recording.")
+RECORD_DENIED\  _TEXT :: CAPTURE_DENIED_TEXT
+CAPTURE_OCR\    _TEXT :: #run i18n.later("Text recognition is unavailable. Check the recognition language in Settings.")
+RECORD_ENCODER\ _TEXT :: #run i18n.later("VideoToolbox cannot encode this recording. Select GIF or try a smaller region.")
+
+// An empty list can mean that the user changed Screen Recording access after the session opened.
+grab_missing_source :: proc() -> Flow_Error {
+	if status := capture.access_status(); status != .None do return flow_error_of(status)
+	return .Empty
+}
+
+// ScreenCaptureKit rejects overlapping displays. With disjoint displays the sum proves full coverage.
+darwin_grab_displays :: proc(outputs: []capture.Output, region: Maybe(Rect), allocator: Allocator) -> ([]u64, capture.Error) {
+	if len(outputs) == 0 do return nil, .Gone
+	ids   := memory.make_slice(u64, len(outputs), allocator) or { return nil, .Failed }
+	count := 0
+	covered: i64
+
+	for output in outputs {
+		if requested, limited := region.?; limited {
+			visible := rect_clamp(requested, output.rect)
+			if rect_empty(visible) do continue
+			covered += i64(visible.w) * i64(visible.h)
+		}
+		ids[count] = output.id
+		count     += 1
+	}
+
+	if requested, limited := region.?; limited {
+		if count == 0 || covered != i64(requested.w) * i64(requested.h) do return nil, .Gone
+	}
+	return ids[:count]
+}
+
+grab_display_frame :: proc(s: ^capture.Session, outputs: []capture.Output = nil, region: Maybe(Rect) = nil) -> (capture.Frame, capture.Error) {
+	current := outputs
+	if current == nil { current = capture.outputs(s) }
+	ids, error := darwin_grab_displays(current, region, context.temp_allocator)
+	if error != .None {
+		if status := capture.access_status(); status != .None do return {}, status
+		return {}, error
+	}
+	return capture.selected_desktop(s, ids)
+}

@@ -1,0 +1,122 @@
+#module cliche
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "trame:host"
+#import "trame:i18n"
+#import "trame:platform"
+#import "trame:ui"
+
+Editor_Print_Image :: proc(owner_id: u64, title: string, rgba: []u8, size: [2]int) -> platform.Print_Status
+
+Editor_Print_Work :: struct {
+	owner_id: u64,
+	document: u64,
+	link:     ^ui.Task_Box,
+	source:   ^Editor_Pixel_Source, // Retained original, or an owned composition in shot.
+	shot:     Shot,
+	title:    string,
+	send:     Editor_Print_Image,
+	status:   platform.Print_Status,
+	state:    Load_State,
+}
+
+editor_print_export_darwin :: proc(ed: ^Editor) -> bool {
+	if ed.export_wait do return ed.export_wait_for == .Print
+	if !ed.exporting do return false
+	if work := ed.export_join; work != nil do return work.purpose == .Print
+	return ed.export.purpose == .Print
+}
+
+editor_print_enabled_darwin :: proc(ed: ^Editor) -> bool {
+	_, typing := ed.model.mode.(Edit_Typing)
+	return ed.visible && ed.host.win != nil && !platform.is_closed(ed.host.win) &&
+	!platform.is_offscreen(ed.host.win) &&
+	ed.print_work == nil && !ed.exporting && !ed.open_due && ed.color_target == .None && (typing || edit_idle(&ed.model))
+}
+
+editor_print_start_darwin :: proc(ed: ^Editor, shot: Shot, source: ^Editor_Pixel_Source = nil, send: Editor_Print_Image = platform.print_image_for) {
+	owner_id      := ed.print_owner
+	ed.print_owner = 0
+	owned         := shot
+	defer shot_free(&owned)
+	if owner_id == 0 || ed.app.quit || ed.print_work != nil || ed.file_panel != nil || !ed.visible ||
+	editor_closing_darwin(ed) do return
+
+	heap := os.heap_allocator()
+	work := memory.new(Editor_Print_Work, heap) or {
+		editor_print_problem(ed)
+		return
+	}
+	work^ = {.owner_id, document = ed.id, shot = owned, source = editor_pixels_retain(source), .send,
+		title = strings.clone(i18n.tr("Screenshot"), heap) or_else ""}
+	owned = {}
+	if work.title != "" { work.link = ui.task_link(&ed.host.state) }
+	if work.link == nil || !ui.chore_submit(editor_print_run_darwin, work) {
+		ui.task_link_release(work.link)
+		editor_print_free_darwin(work)
+		editor_print_problem(ed)
+		return
+	}
+	ed.print_work = work
+	host.host_settle(&ed.host)
+}
+
+@(private = "file")
+editor_print_run_darwin :: proc(data: rawptr) {
+	work := (^Editor_Print_Work)(data)
+	link := work.link
+	defer ui.task_link_release(link)
+	if intrinsics.atomic_load(&work.state) == .Running {
+		shot       := work.source != nil ?work.source.shot: work.shot
+		work.status = work.send(work.owner_id, work.title, shot.rgba, shot.size)
+	}
+	if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
+		ui.task_link_wake(link)
+	} else {
+		editor_print_free_darwin(work)
+	}
+}
+
+editor_print_follow_darwin :: proc(ed: ^Editor) {
+	work := ed.print_work
+	if work == nil || intrinsics.atomic_load(&work.state) != .Done do return
+	ed.print_work = nil
+	defer editor_print_free_darwin(work)
+	if ed.visible && ed.id == work.document {
+		editor_print_report(ed.app, work.status, &ed.host)
+	}
+	host.host_settle(&ed.host)
+}
+
+// Cancel outside the frame so AppKit can end a sheet without re-entering the build.
+editor_print_cancel_darwin :: proc(ed: ^Editor) {
+	owner_id      := ed.print_owner
+	ed.print_owner = 0
+	if editor_print_export_darwin(ed) { editor_export_cancel_darwin(ed, announce = false) }
+	work := ed.print_work
+	if work != nil {
+		ed.print_work = nil
+		owner_id      = work.owner_id
+		if _, abandoned := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); !abandoned {
+			editor_print_free_darwin(work)
+		}
+	}
+	window := ed.host.win
+	// A native close already retired this generation, even if the host has registered a new one.
+	if platform.darwin_file_panel_owner_live(window, owner_id) {
+		platform.darwin_request_close(window)
+		platform.cancel_close(window)
+	}
+}
+
+@(private = "file")
+editor_print_free_darwin :: proc(work: ^Editor_Print_Work) {
+	editor_pixels_release(work.source)
+	shot_free(&work.shot)
+	heap := os.heap_allocator()
+	memory.free(work.title, heap)
+	memory.free(work, heap)
+}

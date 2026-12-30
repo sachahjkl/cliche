@@ -160,6 +160,7 @@ EDIT_TEXT_BOX\ _PAD :: 0.25 // the room around a text on a box, in its text size
 EDIT_BALLOON\  _PAD :: 0.5 // the room around a balloon's text, in its text size
 EDIT_BALLOON_TAIL :: 16 // the least a new balloon's tail reaches below its box, logical pixels
 EDIT_PASTE_FIT :: 0.9 // a pasted picture larger than this share of the picture is made smaller to fit it
+EDIT_PASTE_TEXT_BYTES :: 16 * 1024 // Bound the text that one paste can add and measure in one annotation.
 EDIT_SCALE_MIN :: 0.02 // the least a pen's drawing or a pointer is scaled to, of its size
 EDIT_STICKER\ _SIZE :: 48 // an emoji's size when it comes, logical pixels
 EDIT_CURSOR\  _SIZE :: Edit_Vec {23, 36} // a pointer's box when it comes, logical pixels
@@ -219,6 +220,7 @@ Edit_Doc :: struct {
 	shapes:       collections.Array(Edit_Shape), // drawn in order: the last one on top
 	selected:     int, // the shape picked whose style the bar shows; -1: none picked
 	picked_count: int, // how many shapes are picked, and of which kinds (made again when the picks change)
+	picked_first, picked_last: int, // range for command availability without visiting every shape
 	picked_kinds: bit_set[Edit_Kind; u32],
 	crop:         Edit_Box, // what the picture keeps when it is done (has_crop), in its pixels
 	has_crop:     bool,
@@ -435,15 +437,20 @@ edit_view_centre :: proc(m: ^Edit_Model) -> Edit_Vec {
 // Shapes
 
 @(private = "file")
-shape_clone :: proc(s: Edit_Shape) -> Edit_Shape {
+shape_clone :: proc(s: Edit_Shape) -> (Edit_Shape, bool) {
 	out       := s
 	out.points = {}
 	if s.points.count > 0 {
 		s_pts := s.points
-		_      = collections.append_slice(&out.points, collections.to_slice(&s_pts))
+		if collections.append_slice(&out.points, collections.to_slice(&s_pts)) != .None do return {}, false
 	}
-	out.text = (strings.clone(s.text, context.allocator) or_else "")
-	return out
+	text, error := strings.clone(s.text, context.allocator)
+	if error != .None {
+		collections.destroy(&out.points)
+		return {}, false
+	}
+	out.text = text
+	return out, true
 }
 
 @(private = "file")
@@ -806,16 +813,17 @@ select_only :: proc(doc: ^Edit_Doc, i: int) {
 @(private = "file")
 picks_update :: proc(doc: ^Edit_Doc) {
 	doc.picked_count, doc.picked_kinds = 0, {}
-	last := -1
+	doc.picked_first, doc.picked_last  = -1, -1
 
 	for s, i in collections.to_slice(&doc.shapes) {
 		if !s.picked do continue
+		if doc.picked_count == 0 { doc.picked_first = i }
 		doc.picked_count += 1
 		doc.picked_kinds += {s.kind}
-		last = i
+		doc.picked_last   = i
 	}
 
-	if doc.selected < 0 || doc.selected >= doc.shapes.count || !doc.shapes.data[doc.selected].picked { doc.selected = last }
+	if doc.selected < 0 || doc.selected >= doc.shapes.count || !doc.shapes.data[doc.selected].picked { doc.selected = doc.picked_last }
 }
 
 // Shape `i` alone selected (-1: none): what a click on it does.
@@ -929,7 +937,7 @@ edit_picture_change :: proc(m: ^Edit_Model, op: Edit_Op) -> bool {
 	doc := &m.doc
 	if !edit_idle(m) do return false
 	o := op_fit(op, doc.size) or_return
-	change_begin(doc)
+	if collections.reserve(&doc.ops, doc.ops.count + 1) != .None || !change_begin(doc) do return false
 	before  := doc.size
 	doc.size = edit_op_size(o, before)
 	if o.kind == .Resize { doc.scale *= math.sqrt(doc.size.x / before.x * doc.size.y / before.y) }
@@ -979,19 +987,32 @@ edit_selecting_shown :: proc(m: ^Edit_Model) -> (box: Edit_Box, ok: bool) {
 // Undo and redo
 
 @(private = "file")
-snapshot_take :: proc(doc: ^Edit_Doc) -> Edit_Snapshot {
+snapshot_take :: proc(doc: ^Edit_Doc) -> (Edit_Snapshot, bool) {
+	shapes := memory.make_slice(Edit_Shape, doc.shapes.count) or { return {}, false }
 	out := Edit_Snapshot {
-		shapes   = (memory.make_slice(Edit_Shape, doc.shapes.count, context.allocator) or_else nil),
+		.shapes,
 		crop     = doc.crop,
 		has_crop = doc.has_crop,
-		ops      = (slice.clone(collections.to_slice(&doc.ops), context.allocator) or_else nil),
 		size     = doc.size,
 		scale    = doc.scale,
 	}
+	ops, error := slice.clone(collections.to_slice(&doc.ops), context.allocator)
+	if error != .None {
+		snapshot_free(&out)
+		return {}, false
+	}
+	out.ops = ops
 
-	for s, i in collections.to_slice(&doc.shapes) { out.shapes[i] = shape_clone(s) }
+	for s, i in collections.to_slice(&doc.shapes) {
+		shape, ok := shape_clone(s)
+		if !ok {
+			snapshot_free(&out)
+			return {}, false
+		}
+		out.shapes[i] = shape
+	}
 
-	return out
+	return out, true
 }
 
 @(private = "file")
@@ -1020,9 +1041,12 @@ snapshot_restore :: proc(doc: ^Edit_Doc, s: Edit_Snapshot) {
 
 // A change begins: the document as it is now is kept, for the undo stack.
 @(private = "file")
-change_begin :: proc(doc: ^Edit_Doc) {
+change_begin :: proc(doc: ^Edit_Doc) -> bool {
+	if collections.reserve(&doc.history.undo, doc.history.undo.count + 1) != .None do return false
+	pending := snapshot_take(doc) or_return
 	if doc.has_pending { snapshot_free(&doc.pending) }
-	doc.pending, doc.has_pending = snapshot_take(doc), true
+	doc.pending, doc.has_pending = pending, true
+	return true
 }
 
 // The change ends: what was kept goes on the undo stack, unless nothing changed.
@@ -1050,14 +1074,20 @@ edit_can_redo :: proc(m: ^Edit_Model) -> bool { return undo.can_redo(&m.doc.hist
 
 edit_undo :: proc(m: ^Edit_Model) -> bool {
 	if !edit_can_undo(m) do return false
-	back, _ := undo.undo(&m.doc.history, snapshot_take(&m.doc))
+	history := &m.doc.history
+	if collections.reserve(&history.redo, history.redo.count + 1) != .None do return false
+	now     := snapshot_take(&m.doc) or_return
+	back, _ := undo.undo(history, now)
 	snapshot_restore(&m.doc, back)
 	return true
 }
 
 edit_redo :: proc(m: ^Edit_Model) -> bool {
 	if !edit_can_redo(m) do return false
-	again, _ := undo.redo(&m.doc.history, snapshot_take(&m.doc))
+	history := &m.doc.history
+	if collections.reserve(&history.undo, history.undo.count + 1) != .None do return false
+	now      := snapshot_take(&m.doc) or_return
+	again, _ := undo.redo(history, now)
 	snapshot_restore(&m.doc, again)
 	return true
 }
@@ -1079,7 +1109,11 @@ edit_selected_shape :: proc(m: ^Edit_Model) -> ^Edit_Shape {
 
 // Adds a shape (taken: its points and text are the document's now) on top, alone selected; one undo step.
 edit_add :: proc(m: ^Edit_Model, s: Edit_Shape) -> int {
-	change_begin(&m.doc)
+	if collections.reserve(&m.doc.shapes, m.doc.shapes.count + 1) != .None || !change_begin(&m.doc) {
+		unused := s
+		shape_free(&unused)
+		return -1
+	}
 	_  = collections.append(&m.doc.shapes, s)
 	i := m.doc.shapes.count - 1
 	text_measure(&m.doc, &m.doc.shapes.data[i])
@@ -1092,7 +1126,7 @@ edit_add :: proc(m: ^Edit_Model, s: Edit_Shape) -> int {
 // The shapes picked taken away; one undo step.
 edit_delete :: proc(m: ^Edit_Model) -> bool {
 	if !edit_idle(m) || !edit_has_selection(m) do return false
-	change_begin(&m.doc)
+	if !change_begin(&m.doc) do return false
 
 	#reverse for &s, i in collections.to_slice(&m.doc.shapes) {
 		if !s.picked do continue
@@ -1108,7 +1142,7 @@ edit_delete :: proc(m: ^Edit_Model) -> bool {
 // Every shape taken away (the crop stays); one undo step.
 edit_delete_all :: proc(m: ^Edit_Model) -> bool {
 	if !edit_idle(m) || m.doc.shapes.count == 0 do return false
-	change_begin(&m.doc)
+	if !change_begin(&m.doc) do return false
 	shapes_free(collections.to_slice(&m.doc.shapes))
 	collections.clear(&m.doc.shapes)
 	m.doc.selected = -1
@@ -1157,15 +1191,20 @@ order_plan :: proc(m: ^Edit_Model, o: Edit_Order) -> (order: []int, changed: boo
 }
 
 edit_can_order :: proc(m: ^Edit_Model, o: Edit_Order) -> bool {
-	_, ok := order_plan(m, o)
-	return ok
+	if !edit_idle(m) || !edit_has_selection(m) do return false
+	doc := &m.doc
+	switch o {
+	case .Front, .Forward: return doc.picked_first < doc.shapes.count - doc.picked_count
+	case .Back, .Backward: return doc.picked_last >= doc.picked_count
+	}
+	return false
 }
 
 // The shapes picked moved in the order (Home, End, Page Up, Page Down); one undo step. They stay selected.
 edit_order :: proc(m: ^Edit_Model, o: Edit_Order) -> bool {
 	order := order_plan(m, o) or_return
-	change_begin(&m.doc)
-	was   := (slice.clone(collections.to_slice(&m.doc.shapes), context.temp_allocator) or_else nil)
+	was   := slice.clone(collections.to_slice(&m.doc.shapes), context.temp_allocator) or { return false }
+	if !change_begin(&m.doc) do return false
 	shown := m.doc.selected
 
 	for v, i in order {
@@ -1182,19 +1221,29 @@ edit_order :: proc(m: ^Edit_Model, o: Edit_Order) -> bool {
 edit_duplicate :: proc(m: ^Edit_Model) -> bool {
 	if !edit_idle(m) || !edit_has_selection(m) do return false
 	doc := &m.doc
-	change_begin(doc)
+	if collections.reserve(&doc.shapes, doc.shapes.count + doc.picked_count) != .None || !change_begin(doc) do return false
 	n     := doc.shapes.count
 	shown := -1
 
 	for i in 0..<n {
 		if !doc.shapes.data[i].picked do continue
-		c := shape_clone(doc.shapes.data[i])
+		c, ok := shape_clone(doc.shapes.data[i])
+		if !ok {
+			// Until every clone exists, the original shapes and selection stay unchanged.
+			for &copy in doc.shapes.data[n:doc.shapes.count] { shape_free(&copy) }
+
+			doc.shapes.count = n
+			snapshot_free(&doc.pending)
+			doc.has_pending = false
+			return false
+		}
 		shape_translate(&c, Edit_Vec {1, 1} * (EDIT_DUPLICATE_PX * doc.scale))
 		if c.kind == .Step { c.number = edit_step_next(doc) }
-		doc.shapes.data[i].picked = false
 		if i == doc.selected { shown = doc.shapes.count }
 		_ = collections.append(&doc.shapes, c)
 	}
+
+	for &shape in doc.shapes.data[:n] { shape.picked = false }
 
 	doc.selected = shown
 	change_end(doc)
@@ -1204,7 +1253,7 @@ edit_duplicate :: proc(m: ^Edit_Model) -> bool {
 // Moves the shapes picked by `d` picture pixels (the arrow keys).
 edit_nudge :: proc(m: ^Edit_Model, d: Edit_Vec) -> bool {
 	if !edit_idle(m) || !edit_has_selection(m) do return false
-	change_begin(&m.doc)
+	if !change_begin(&m.doc) do return false
 
 	for &s in collections.to_slice(&m.doc.shapes) {
 		if !s.picked do continue
@@ -1235,13 +1284,13 @@ edit_select_all :: proc(m: ^Edit_Model) -> bool {
 // A text from the clipboard (not kept), as a text of the Text tool's style, its top left at `at` (picture pixels); one
 // undo step. Its line ends become "\n"; an empty text is no text.
 edit_paste_text :: proc(m: ^Edit_Model, text: string, at: Edit_Vec) -> bool {
-	if !edit_idle(m) do return false
-	t, _ := strings.replace_all(text, "\r\n", "\n", context.temp_allocator)
-	t, _  = strings.replace_all(t, "\r", "\n", context.temp_allocator)
-	t     = strings.trim_right(t, "\n")
+	if !edit_idle(m) || len(text) > EDIT_PASTE_TEXT_BYTES do return false
+	t := strings.replace_all(text, "\r\n", "\n", context.temp_allocator) or { return false }
+	t  = strings.replace_all(t, "\r", "\n", context.temp_allocator) or { return false }
+	t  = strings.trim_right(t, "\n")
 	if strings.trim_space(t) == "" do return false
-	edit_add(m, {kind = .Text, a = picture_clamp(&m.doc, at), text = (strings.clone(t, context.allocator) or_else ""), style = m.styles[.Text]})
-	return true
+	owned := strings.clone(t, context.allocator) or { return false }
+	return edit_add(m, {kind = .Text, a = picture_clamp(&m.doc, at), text = owned, style = m.styles[.Text]}) >= 0
 }
 
 // A picture (pasted, from a file, from the screen) of `size` pixels, held by the window as `image` (never 0): centred
@@ -1253,26 +1302,24 @@ edit_paste_image :: proc(m: ^Edit_Model, image: u32, size: [2]int, at: Edit_Vec)
 	k := min(1, m.doc.size.x * EDIT_PASTE_FIT / s.x, m.doc.size.y * EDIT_PASTE_FIT / s.y)
 	s *= k
 	a := picture_clamp(&m.doc, at) - s * 0.5
-	edit_add(m, {kind = .Image, .a, b = a + s, .image, style = m.styles[.Select]})
-	return true
+	return edit_add(m, {kind = .Image, .a, b = a + s, .image, style = m.styles[.Select]}) >= 0
 }
 
 // A mouse pointer, its tip at `at` (picture pixels); one undo step.
 edit_add_cursor :: proc(m: ^Edit_Model, at: Edit_Vec) -> bool {
 	if !edit_idle(m) do return false
 	a := picture_clamp(&m.doc, at)
-	edit_add(m, {kind = .Cursor, .a, b = a + EDIT_CURSOR_SIZE * m.doc.scale, style = m.styles[.Select]})
-	return true
+	return edit_add(m, {kind = .Cursor, .a, b = a + EDIT_CURSOR_SIZE * m.doc.scale, style = m.styles[.Select]}) >= 0
 }
 
 // An emoji (not kept) centred on `at` (picture pixels), at the Select tool's text size; one undo step.
 edit_add_sticker :: proc(m: ^Edit_Model, emoji: string, at: Edit_Vec) -> bool {
 	if !edit_idle(m) || emoji == "" do return false
-	s := Edit_Shape {kind = .Sticker, a = picture_clamp(&m.doc, at), text = (strings.clone(emoji, context.allocator) or_else ""), style = m.styles[.Select]}
+	text := strings.clone(emoji, context.allocator) or { return false }
+	s    := Edit_Shape {kind = .Sticker, a = picture_clamp(&m.doc, at), .text, style = m.styles[.Select]}
 	text_measure(&m.doc, &s)
 	shape_translate(&s, (s.a - s.b) * 0.5)
-	edit_add(m, s)
-	return true
+	return edit_add(m, s) >= 0
 }
 
 // A tool chosen: a drawing tool lets go of the selection (its properties are the tool's then).
@@ -1372,7 +1419,7 @@ edit_style_set :: proc(m: ^Edit_Model, style: Edit_Style) -> bool {
 		was   := s.style
 		field := run_field(was, style)
 		run   := field != .None && m.run_field == field && m.run_shape == m.doc.selected + 1 && m.run_undo == m.doc.history.undo.count && !undo.can_redo(&m.doc.history)
-		if !run { change_begin(&m.doc) }
+		if !run && !change_begin(&m.doc) do return false
 
 		for &x in collections.to_slice(&m.doc.shapes) {
 			if !x.picked do continue
@@ -1415,7 +1462,7 @@ edit_step_number_set :: proc(m: ^Edit_Model, n: int) -> bool {
 	if !edit_idle(m) || n < 1 do return false
 	if s := edit_selected_shape(m); s != nil && s.kind == .Step {
 		if s.number == n do return false
-		change_begin(&m.doc)
+		if !change_begin(&m.doc) do return false
 		s.number = n
 		change_end(&m.doc)
 		return true
@@ -1439,7 +1486,7 @@ edit_output_box :: proc(doc: ^Edit_Doc) -> (x, y, w, h: int) {
 // Takes the crop away (one undo step).
 edit_crop_clear :: proc(m: ^Edit_Model) -> bool {
 	if !edit_idle(m) || !m.doc.has_crop do return false
-	change_begin(&m.doc)
+	if !change_begin(&m.doc) do return false
 	m.doc.has_crop = false
 	m.doc.crop     = {}
 	change_end(&m.doc)
@@ -1454,7 +1501,7 @@ edit_crop_set :: proc(m: ^Edit_Model, box: Edit_Box) -> bool {
 	size := edit_box_size(r)
 	if size.x < 1 || size.y < 1 || (r.min == { 0, 0 } && r.max == m.doc.size) { return false }
 	if m.doc.has_crop && m.doc.crop == r do return false
-	change_begin(&m.doc)
+	if !change_begin(&m.doc) do return false
 	m.doc.crop, m.doc.has_crop = r, true
 	change_end(&m.doc)
 	return true
@@ -1504,7 +1551,7 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 			eraser_sample(doc, sh)
 			if sh.kind == .Balloon {
 				// (its words next, in the same undo step: the step began with the drawing)
-				m.mode    = Edit_Typing {index = s.index, before = (strings.clone(sh.text, context.allocator) or_else ""), fresh = true}
+				m.mode    = Edit_Typing {index = s.index, fresh = true}
 				m.typing += 1
 				return true
 			}
@@ -1614,8 +1661,9 @@ edit_step :: proc(m: ^Edit_Model, e: Edit_Event) -> bool {
 		case Edit_Typed:
 			sh := &doc.shapes.data[s.index]
 			if sh.text == v.text do return false
+			text := strings.clone(v.text, context.allocator) or { return false }
 			memory.free(sh.text, context.allocator)
-			sh.text = (strings.clone(v.text, context.allocator) or_else "")
+			sh.text = text
 			text_measure(doc, sh)
 			return true
 		case Edit_Type_End:
@@ -1658,11 +1706,11 @@ idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 	if m.tool == .Crop {
 		// (the crop's handles adjust it; a press elsewhere draws another)
 		if h := crop_handle_hit(doc, p, EDIT_HANDLE_PX / m.view.zoom); h != .None {
-			change_begin(doc)
+			if !change_begin(doc) do return false
 			m.mode = Edit_Resizing {index = -1, handle = h, start = p, a = doc.crop.min, b = doc.crop.max}
 			return true
 		}
-		change_begin(doc)
+		if !change_begin(doc) do return false
 		start := picture_clamp(doc, p)
 		m.mode = Edit_Cropping {.start}
 		doc.crop, doc.has_crop = Edit_Box {start, start}, true
@@ -1676,7 +1724,7 @@ idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 	// (the selected shape's handles first, with any tool: a shape just drawn is resized at once)
 	if h := edit_handle_hit(doc, p, EDIT_HANDLE_PX / m.view.zoom); h != .None {
 		sh := &doc.shapes.data[doc.selected]
-		change_begin(doc)
+		if !change_begin(doc) do return false
 		m.mode = Edit_Resizing {index = doc.selected, handle = h, start = p, a = sh.a, b = sh.b, c = sh.c}
 		return true
 	}
@@ -1684,8 +1732,7 @@ idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 	if hit >= 0 && !v.shift {
 		k := doc.shapes.data[hit].kind
 		if (k == .Text || k == .Balloon) && (v.double || m.tool == edit_kind_tool(k)) {
-			typing_start(m, hit, fresh = false)
-			return true
+			return typing_start(m, hit, fresh = false)
 		}
 	}
 	if m.tool == .Select && v.shift {
@@ -1701,8 +1748,8 @@ idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 	}
 	// (Select takes any shape; a drawing tool takes one of the selection, and draws over the others)
 	if hit >= 0 && (m.tool == .Select || doc.shapes.data[hit].picked) {
+		if !change_begin(doc) do return false
 		if doc.shapes.data[hit].picked { doc.selected = hit } else { select_only(doc, hit) }
-		change_begin(doc)
 		m.mode = Edit_Moving {last = p}
 		return true
 	}
@@ -1713,11 +1760,15 @@ idle_press :: proc(m: ^Edit_Model, v: Edit_Press) -> bool {
 		m.mode = Edit_Selecting {start = p, at = p}
 		return true
 	}
-	change_begin(doc)
+	if collections.reserve(&doc.shapes, doc.shapes.count + 1) != .None do return false
 	sh := Edit_Shape {.kind, a = p, b = p, c = p, style = m.styles[m.tool]}
 	#partial switch kind {
-	case .Pen: _ = collections.append(&sh.points, p)
+	case .Pen: if collections.append(&sh.points, p) != .None do return false
 	case .Step: sh.number = edit_step_next(doc)
+	}
+	if !change_begin(doc) {
+		shape_free(&sh)
+		return false
 	}
 	_  = collections.append(&doc.shapes, sh)
 	i := doc.shapes.count - 1
@@ -1795,12 +1846,20 @@ wheel :: proc(m: ^Edit_Model, v: Edit_Wheel) -> bool {
 }
 
 @(private = "file")
-typing_start :: proc(m: ^Edit_Model, index: int, fresh: bool) {
+typing_start :: proc(m: ^Edit_Model, index: int, fresh: bool) -> bool {
 	// (a new text was added inside a change already begun; an old one begins its change here)
-	if !fresh { change_begin(&m.doc) }
+	before: string
+	if !fresh {
+		before = strings.clone(m.doc.shapes.data[index].text, context.allocator) or { return false }
+		if !change_begin(&m.doc) {
+			memory.free(before, context.allocator)
+			return false
+		}
+	}
 	select_only(&m.doc, index)
-	m.mode    = Edit_Typing {.index, before = (strings.clone(m.doc.shapes.data[index].text, context.allocator) or_else ""), .fresh}
+	m.mode    = Edit_Typing {.index, .before, .fresh}
 	m.typing += 1
+	return true
 }
 
 @(private = "file")
@@ -1809,8 +1868,10 @@ typing_end :: proc(m: ^Edit_Model, s: Edit_Typing, keep: bool) {
 	sh  := &doc.shapes.data[s.index]
 	if !keep {
 		memory.free(sh.text, context.allocator)
-		sh.text = (strings.clone(s.before, context.allocator) or_else "")
+		sh.text = s.before
 		text_measure(doc, sh)
+	} else {
+		memory.free(s.before, context.allocator)
 	}
 	// (a text left empty, or only blanks, is no text; a balloon stays: its box says something by itself)
 	if sh.kind == .Text && strings.trim_space(sh.text) == "" {
@@ -1820,7 +1881,6 @@ typing_end :: proc(m: ^Edit_Model, s: Edit_Typing, keep: bool) {
 	} else {
 		select_only(doc, s.index)
 	}
-	memory.free(s.before, context.allocator)
 	change_end(doc)
 	m.mode = Edit_Idle {}
 }

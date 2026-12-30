@@ -42,6 +42,50 @@ state :: proc(run: ^Run, node: int) -> flowgraph.Node_State {
 	return run.flow.nodes[node].state
 }
 
+@(test)
+workflow_admission_refusal_finishes_the_failed_branch :: proc(t: ^testing.T) {
+	app: App
+	app.announcer.mode = .Window
+	defer workflows_stop(&app)
+	defer workflow_mode_free(&app)
+	wf := flowgraph.Graph_Entry {id = 1, graph = graph({.Capture, .Upload, .Notify}, {{0, 1}, {0, 2}})}
+	defer flowgraph.graph_destroy(&wf.graph)
+	upload := u64(2) // The second node in the fixture; the graph assigns IDs in order.
+	notify := u64(3) // The third node waits for Upload's Failed action.
+	failed_output :: 2 // Upload outputs the address, Done, then Failed.
+	_, linked := flowgraph.link(&wf.graph, &CATALOG, {upload, failed_output, notify, EFFECT_PORT_WHEN})
+	if !testing.expect(t, linked) do return
+	m      := &app.history_window.workflow_mode
+	m.shown = wf.id
+
+	// No worker is running, so Upload cannot run or access the network.
+	workflow_run_start(&app, &wf, picture(2, 2), {})
+	testing.expect_value(t, app.runs.count, 0)
+	step   := collections.get(&m.last, upload) or_else {}
+	branch := collections.get(&m.last, notify) or_else {}
+	testing.expect_value(t, step.state, flowgraph.Node_State.Failed)
+	testing.expect_value(t, step.message, WORKER_BUSY_TEXT)
+	testing.expect_value(t, branch.state, flowgraph.Node_State.Done)
+}
+
+@(test)
+workflow_admission_ask_refusal_ends_the_run :: proc(t: ^testing.T) {
+	app: App
+	app.announcer.mode = .Window
+	defer workflows_stop(&app)
+	defer workflow_mode_free(&app)
+	wf := flowgraph.Graph_Entry {id = 1, graph = graph({.Capture, .Ask}, {})}
+	defer flowgraph.graph_destroy(&wf.graph)
+	// Without an anchor, the notification request must fail before it can call back.
+	m      := &app.history_window.workflow_mode
+	m.shown = wf.id
+	workflow_run_start(&app, &wf, picture(2, 2), {})
+	testing.expect_value(t, app.runs.count, 0)
+	ask  := u64(2) // Ask follows Capture in this graph.
+	step := collections.get(&m.last, ask) or_else {}
+	testing.expect_value(t, step.state, flowgraph.Node_State.Failed)
+}
+
 // The picture that came into a task (nil: none).
 @(private = "file")
 input_shot :: proc(task: flowgraph.Task) -> ^Shot {

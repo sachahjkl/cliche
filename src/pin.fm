@@ -67,7 +67,8 @@ Pin :: struct {
 	on_top:      bool, // an overlay: over every window; false: a normal window
 	visible:     bool,
 	closed:      bool, // pins_sweep frees it
-	close_due:   bool, // asked in a frame: acted on after it
+	close\ _due: bool, // asked in a frame: acted on after it
+	save\  _due: bool,
 	shot:        Shot, // the picture (owned)
 	tex:         render.Kept_Texture,
 	place:       Pin_Place,
@@ -416,7 +417,7 @@ pin_build :: proc(h: ^host.Host, size: host.Vec2) {
 	}
 	if ui.menu(PIN_MENU) {
 		if ui.menu_item(i18n.tr("Copy the picture"), icon = lucide.CLIPBOARD_COPY).clicked { pin_copy(p) }
-		if ui.menu_item(i18n.tr("Save the picture"), icon = lucide.SAVE).clicked { pin_save(p) }
+		if ui.menu_item(i18n.tr("Save the picture"), icon = lucide.SAVE).clicked { p.save_due = true }
 		ui.menu_separator()
 		if ui.menu_item(i18n.tr("Close the pinned picture"), platform.key_text(platform.Key.Escape), icon = lucide.X).clicked { p.close_due = true }
 	}
@@ -427,6 +428,10 @@ pin_build :: proc(h: ^host.Host, size: host.Vec2) {
 // closes it); a close is acted on.
 @(private = "file")
 pin_after_frame :: proc(p: ^Pin) {
+	if p.save_due {
+		p.save_due = false
+		pin_save(p)
+	}
 	if p.close_due {
 		p.close_due = false
 		pin_close(p)
@@ -457,8 +462,9 @@ pin_copy :: proc(p: ^Pin) {
 // Its picture saved as the editor's Ctrl+S: the default folder and name.
 @(private = "file")
 pin_save :: proc(p: ^Pin) {
-	app := p.app
-	save_submit(app, Job_Save {shot = pin_shot_copy(p), folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
+	app     := p.app
+	attempt := save_submit(app, Job_Save {shot = pin_shot_copy(p), folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
+	if attempt.id == 0 { app_announce(app, .Bad, i18n.tr("Not saved"), i18n.tr(FLOW_ERROR_TEXT[.Not_Saved]), &p.host) }
 }
 
 // A copy of the picture the worker owns (the pin keeps its own while it shows).

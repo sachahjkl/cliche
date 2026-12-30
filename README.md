@@ -21,7 +21,9 @@ Uploads go to a built-in host or to any ShareX uploader (`.sxcu`).
 
 `cliche --record` records a region as an MP4 video, `cliche --record-gif` as a GIF. Once the region is chosen, a frame
 shows around it and a bar under it: nothing is recorded until you press Record. The bar then shows the time, Stop, and
-Cancel, which deletes the recording. The same command again starts, then stops it; the icon turns red meanwhile.
+Cancel, which deletes the recording. On macOS, click Record to confirm and use Stop to finish.
+A selection across displays records only the part on the display with the largest intersection.
+On Linux and Windows, the same command can start and stop recording. The icon turns red while recording.
 
 `cliche --edit` opens a region in the editor (the Annotate step of its workflow): arrows, boxes, text, step numbers, a
 pixelated part, red with a shadow by default; each one stays movable until Done, and the workflow goes on. Cancel stops
@@ -32,7 +34,7 @@ saved, save a copy when the upload failed).
 
 ## Use
 
-    cliche                      start it (in the notification area)
+    cliche                      start Cliche (opens History on macOS)
     cliche --region             choose a rectangle, a window or a screen on the frozen desktop
     cliche --screen             capture the screen under the pointer
     cliche --window             capture the window in front
@@ -44,15 +46,15 @@ saved, save a copy when the upload failed).
     cliche --scrolling-capture  one tall picture of a page that scrolls; again: cancel
     cliche --qr                 read the QR code in a region
     cliche --ocr                read the text in a region (Tesseract on Linux)
-    cliche --record             choose a region to record as an MP4 video; again: start, then stop
-    cliche --record-gif         choose a region to record as an animated GIF; again: start, then stop
+    cliche --record             choose a region to record as an MP4 video
+    cliche --record-gif         choose a region to record as an animated GIF
     cliche --edit               capture a region and open it in the editor
     cliche --history            open the main window: the captures kept
     cliche --workflows          open the main window on the workflows
     cliche --settings           open the main window on the settings
     cliche --quit               end the running cliche
 
-Shortcuts work in every program, and the icon's menu shows them:
+Shortcuts work in every program, and the icon's menu shows them. Defaults on Linux and Windows include:
 
     Print Screen                the whole screen under the pointer
     Ctrl+Print Screen           a region (a rectangle, a window or a screen)
@@ -64,7 +66,8 @@ Shortcuts work in every program, and the icon's menu shows them:
     Ctrl+Alt+R                  the last region again
     Ctrl+Alt+C                  pick a colour on the screen
 
-Change them in the settings. A workflow can have a shortcut of its own: its Capture step sets the keys, what they
+On macOS, choose Settings > Shortcuts to see the defaults. For example, Control-Shift-2 takes a region.
+Change shortcuts in Settings. A workflow can have a shortcut of its own: its Capture step sets the keys, what they
 capture (a region, the screen, the window in front, all the screens, the last region), a delay with a countdown, and
 whether the pointer is in the picture (Wayland and Windows draw it; the screenshot portal and X11 cannot). The settings'
 Shortcuts page lists every workflow's keys. On Linux the desktop portal gives them to cliche
@@ -94,6 +97,9 @@ program's wheel: there it says so. The picture runs the region's workflow. The s
 the most screens, how long to wait for the page to settle, and the width of the scroll bar at the right edge, which
 is not compared between two screens.
 
+On macOS, scroll the page yourself. Choose Finish in the status menu or run `cliche --scrolling-capture-finish`.
+Choose Cancel to discard the result.
+
 The main window shows the captures kept, as a grid or a list, with a preview you can widen. Its gear (or Ctrl+,) shows
 the settings in its place, and its graph button (Ctrl+Shift+W) the workflows; Escape goes back. Ctrl+K opens the command
 palette, F1 lists the keys.
@@ -108,6 +114,7 @@ of the history with nothing copied, saved or sent: each step shows what it made.
 
 - [Configuration](docs/configuration.md): every preference.
 - [Architecture](docs/architecture.md): the resident process, its threads, the capture flow, the workflows and the editor.
+- [Development on macOS](docs/development.md): build, package and verify the Apple Silicon application.
 - [ShareX parity](docs/sharex.md): what each ShareX feature does here, and the gaps.
 - [Intent](src/md/README.md): why the code has its shape, the decisions and the refused alternatives.
 
@@ -117,6 +124,10 @@ of the history with nothing copied, saved or sent: each step shows what it made.
     build.bat             (Windows)
 
 `./build/clichetool help` lists every step. See [AGENTS.md](AGENTS.md).
+
+On Apple Silicon, the capture desk and Finder editor run on macOS 13 or later. Capture requires macOS 14 or later and
+existing Screen Recording access. Cliche does not request access at startup. Add Cliche to Login Items in System
+Settings if you want it to start when you log in.
 
 ## Licence
 

@@ -1,0 +1,79 @@
+#module cliche
+
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+capture :: #import "trame:capture"
+#import "trame:fsx"
+#import "trame:testkit"
+
+@(test)
+capture_worker_refusal_keeps_the_requested_action :: proc(t: ^testing.T) {
+	w: Worker
+	refuse :: proc(_: Allocator) -> (^capture.Session, capture.Error) { return nil, .Denied }
+	// Each action has a different result consumer.
+	desktop, selected := worker_do(&Worker_Item {worker = &w, job = Job_Grab {source = .Region}}, refuse).(Result_Desktop)
+	shot, direct      := worker_do(&Worker_Item {worker = &w, job = Job_Grab {source = .Window}}, refuse).(Result_Shot)
+	scroll, scrolling := worker_do(&Worker_Item {worker = &w, job = Job_Scroll_Frame {}}, refuse).(Result_Scroll_Frame)
+	testing.expect(t, selected && desktop.error == .Denied)
+	testing.expect(t, direct && shot.error == .Denied)
+	testing.expect(t, scrolling && scroll.error == .Denied)
+	testing.expect(t, w.session == nil)
+}
+
+@(test)
+capture_worker_quit_keeps_writes_in_order :: proc(t: ^testing.T) {
+	testing.expect(t, worker_finish_on_quit(Job_History(History_Load {})))
+	testing.expect(t, worker_finish_on_quit(Job_History(History_Add {})))
+	testing.expect(t, !worker_finish_on_quit(Job_History(History_Upload {})))
+	testing.expect(t, !worker_finish_on_quit(Job_Grab {source = .Screen}))
+	testing.expect(t, !worker_finish_on_quit(Job_Open_Folder {}))
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t    := (^testing.T)(data)
+			path := path_join(testkit.temp_folder(t), "workflows.txt")
+			w: Worker
+			if !testing.expect(t, worker_start(&w, nil, nil)) do return
+
+			for text in ([]string { "first", "last" }) {
+				write := Job_Write {
+					path = strings.clone(path, context.allocator) or_else "",
+					text = strings.clone(text, context.allocator) or_else "",
+				}
+				testing.expect(t, worker_send(&w, write))
+			}
+
+			worker_stop(&w, drain = true)
+			bytes, ok := fsx.read_all(path, context.temp_allocator)
+			testing.expect(t, ok && string(bytes) == "last")
+			testing.expect(t, !worker_send(&w, Job_Open {}))
+		}, t)
+}
+
+@(test)
+capture_worker_record_progress_is_bounded :: proc(t: ^testing.T) {
+	recorder := Recorder { busy = true, wake = proc(_: rawptr) {} }
+	// The initial size must remain available until the window takes the opening event.
+	preview := Record_Opened {width = 640, height = 480}
+	recorder_post(&recorder, preview)
+	// More ticks than the mailbox can hold must collapse into the latest one.
+	ticks :: 1000
+
+	for tick in 1..=ticks { recorder_post(&recorder, Record_Tick { elapsed_ms = i64(tick) }) }
+
+	recorder_post(&recorder, Record_Ended {interrupted = .Denied})
+	testing.expect(t, !recorder_start(&recorder, {}, proc(_: rawptr) {}, nil))
+	pending: Record_Messages
+	sync.mutex_lock(&recorder.mutex)
+	blocked := recorder_take(&recorder, &pending)
+	sync.mutex_unlock(&recorder.mutex)
+	testing.expect(t, len(blocked) == 0 && recorder.busy)
+	messages := recorder_take(&recorder, &pending)
+	if !testing.expect(t, len(messages) == len(pending.items)) do return
+	opening, opened  := messages[0].(Record_Opened)
+	last, progressed := messages[1].(Record_Tick)
+	final, ended     := messages[2].(Record_Ended)
+	testing.expect(t, opened && opening == preview)
+	testing.expect(t, progressed && last.elapsed_ms == ticks)
+	testing.expect(t, ended && final.interrupted == .Denied && final.error == .None)
+	testing.expect(t, !recorder.busy && len(recorder_take(&recorder, &pending)) == 0)
+}

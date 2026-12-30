@@ -1,0 +1,78 @@
+#+build darwin
+#module cliche
+
+#import "std:collections"
+#import "std:math"
+time :: #import "std:temporal"
+capture :: #import "trame:capture"
+
+// ScreenCaptureKit can start without delivering a complete frame.
+@(private = "file") RECORD_FIRST_FRAME_LIMIT :: 5 * time.Second
+
+@(private)
+Darwin_Record_Stream :: struct {
+	stream:    ^capture.Stream,
+	selection: Darwin_Record_Selection,
+	pixels:    collections.Array(u8),
+}
+
+@(private)
+darwin_record_stream :: proc(r: ^Recorder, session: ^capture.Session, fps: int) -> Record_Ended {
+	selection         := r.job.selection
+	region, is_region := r.job.source.(capture.Stream_Region)
+	if !is_region do return { error = .Unsupported }
+	if region.rect != selection.region do return { error = .Gone }
+	if !darwin_record_exclusions_valid(selection.excluded) do return { error = .Controls }
+	if status := darwin_record_source_status(session, selection); status != .None {
+		return {error = record_error_of(status)}
+	}
+	// A region stream would choose an output again after the user confirmed this one.
+	stream, error := capture.stream_open(session, capture.Stream_Output {selection.display},
+		{.fps, cursor = r.job.cursor, exclude_windows = selection.excluded[:]})
+	if error != .None do return { error = record_error_of(error) }
+	defer capture.stream_close(stream)
+	input := Darwin_Record_Stream {.stream, .selection}
+	defer collections.destroy(&input.pixels)
+	return record_stream(r, fps, &input, darwin_record_next, RECORD_FIRST_FRAME_LIMIT)
+}
+
+@(private = "file")
+darwin_record_source_status :: proc(session: ^capture.Session, selection: Darwin_Record_Selection) -> capture.Error {
+	valid := darwin_record_selection_valid(selection, capture.outputs(session))
+	if status := capture.access_status(); status != .None do return status
+	return valid ? .None: .Gone
+}
+
+@(private = "file")
+darwin_record_next :: proc(data: rawptr, timeout: time.Duration) -> (capture.Stream_Frame, bool, capture.Error) {
+	input := (^Darwin_Record_Stream)(data)
+	frame, ready, error := capture.stream_next(input.stream, timeout)
+	if error != .None do return {}, false, error
+	if status := darwin_record_source_status(input.stream.session, input.selection); status != .None {
+		return {}, false, status
+	}
+	if !ready do return {}, false
+	return darwin_record_crop(input, frame)
+}
+
+@(private)
+darwin_record_crop :: proc(input: ^Darwin_Record_Stream, frame: capture.Stream_Frame) -> (capture.Stream_Frame, bool, capture.Error) {
+	selection := input.selection
+	output    := selection.output
+	scale     := f64(frame.scale)
+	origin    := [2]i32 {output.x, output.y}
+	if !(scale > 0) || frame.origin != origin ||
+	f64(frame.width) != math.floor(f64(output.w) * scale + 0.5) ||
+	f64(frame.height) != math.floor(f64(output.h) * scale + 0.5) {
+		return {}, false, .Gone
+	}
+	if selection.region == output do return frame, true
+	width, height := capture.crop_size(frame.frame, selection.region)
+	if width <= 0 || height <= 0 do return {}, false, .Gone
+	if collections.resize(&input.pixels, int(width) * int(height) * 4) != .None do return {}, false, .Failed
+	part, cropped := capture.crop_into(frame.frame, selection.region, collections.to_slice(&input.pixels))
+	if !cropped do return {}, false, .Failed
+	result      := frame
+	result.frame = part
+	return result, true
+}

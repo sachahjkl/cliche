@@ -4,8 +4,7 @@
 // set_parse) under cliche's own keys: the list is "workflows", each one's labels its "triggers". The worker reads it at
 // the start (Job_Workflows_Load); after each change the interface's thread makes its text and the worker writes it
 // (Job_Write), at the end of a gesture, not at each frame. A missing file gives the default
-// workflows; a file that cannot be read gives them too, is kept aside as workflows.json.broken, and the Workflows mode
-// says why.
+// workflows; a file that cannot be read gives them too. Workflows mode shows the error and leaves the file in place.
 //
 //   {"version": 1, "workflows": [{"id": 1, "name": "Screenshot", "triggers": ["region"], "next_id": 5,
 //     "nodes": [{"id": 1, "kind": "resize", "x": 0, "y": 120, "params": {"percent": 50, "color": "#000000ff"}}],
@@ -16,7 +15,6 @@
 
 fmt :: #import "std:format"
 #import "std:os"
-#import "std:strings"
 flowgraph :: #import "trame:flowgraph"
 fsx :: #import "trame:fsx"
 #import "trame:platform"
@@ -38,15 +36,14 @@ workflows_load :: proc() -> (ws: Workflows, problem: string) {
 workflows_load_from :: proc(path: string) -> (ws: Workflows, problem: string) {
 	data, ok := fsx.read_all(path, context.temp_allocator)
 	if !ok {
-		if os.exists(path) { return workflows_default(), fmt.to_string(i18n.tr("{} cannot be read: the default workflows are in its place."), path, allocator = context.allocator) }
-		return workflows_default(), ""
+		_, error := os.lstat(path, context.temp_allocator)
+		if error == .Not_Found do return workflows_default(), ""
+		return workflows_default(), fmt.to_string(i18n.tr("{} cannot be read. Cliche uses the default workflows and leaves the file unchanged."), path, allocator = context.allocator)
 	}
 	list, why := workflows_parse(string(data))
 	if why == "" do return list, ""
 	workflows_free(&list)
-	aside := strings.concatenate([]string {path, ".broken"}, context.temp_allocator) or_else ""
-	_      = os.rename(path, aside)
-	return workflows_default(), fmt.to_string(i18n.tr("{} cannot be read ({}): it is kept as {}, and the default workflows are in its place."), path, why, aside, allocator = context.allocator)
+	return workflows_default(), fmt.to_string(i18n.tr("{} cannot be read ({}). Cliche uses the default workflows and leaves the file unchanged."), path, why, allocator = context.allocator)
 }
 
 // The file's text (owned).

@@ -1,0 +1,31 @@
+#+build windows
+#module cliche
+
+#import "std:memory"
+win :: #import "std:sys/windows"
+#import "trame:platform"
+
+// Blocking calls need the HWND, not the Window that the interface can destroy before the worker starts.
+editor_window_handle_windows :: proc(window: ^platform.Window) -> rawptr {
+	if window == nil do return nil
+	return rawptr(window.hwnd)
+}
+
+editor_worker_window_windows :: proc(snapshot: ^platform.Window, handle: rawptr) -> ^platform.Window {
+	if handle == nil do return nil
+	snapshot.hwnd = win.HWND(handle)
+	return snapshot
+}
+
+editor_paste_windows :: proc(ed: ^Editor, at: Edit_Vec) {
+	work := memory.new(Editor_Decode_Work) or { editor_decode_problem(ed); return }
+	work.window_handle = editor_window_handle_windows(ed.host.win)
+	run :: proc(data: rawptr) {
+		work := (^Editor_Decode_Work)(data)
+		snapshot: platform.Window
+		window := editor_worker_window_windows(&snapshot, work.window_handle)
+		editor_read_clipboard(work, window)
+		editor_decode_publish(work)
+	}
+	if editor_decode_submit(ed, work, run) { ed.paste = Editor_Paste_Decoding { .work, .at } }
+}

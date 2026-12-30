@@ -43,10 +43,11 @@
 fmt :: #import "std:format"
 #import "std:log"
 #import "std:math"
+image :: #import "std:media/image"
 #import "std:memory"
+#import "std:os"
 #import "std:slice"
 #import "std:strings"
-#import "std:sync"
 time :: #import "std:temporal"
 strconv :: #import "std:text/strconv"
 config :: #import "trame:config"
@@ -83,7 +84,7 @@ Editor_Action :: enum u8 {
 	Nudge,
 }
 
-// The foreground editor offers annotation tools that do not start a picture or filter task.
+// The non-Darwin standalone entry only supports opening and saving a picture.
 EDITOR_IMAGE_ACTIONS :: bit_set[Editor_Action] {
 	.Tool_Select, .Tool_Rectangle, .Tool_Ellipse, .Tool_Arrow, .Tool_Line, .Tool_Pen,
 	.Tool_Text, .Tool_Balloon, .Tool_Highlighter, .Tool_Magnify, .Tool_Step, .Tool_Crop,
@@ -180,21 +181,18 @@ EDIT_TOOL_NAMES := [Edit_Tool]string {
 
 // What a filter of the picture makes: a mosaic (Pixelate), a blurred copy (Blur).
 Editor_Filter_Kind :: enum u8 { Mosaic, Blur }
-
-// A mosaic or a blurred copy of the picture, made by a task of the chores (it reads every pixel). The task owns this
-// until `ended`.
+// Each task retains the immutable pixels until it finishes or discards its reply.
 Editor_Filter_Work :: struct {
-	rgba:         []u8, // the editor's picture, read only
-	size:         [2]int,
+	source:       ^Editor_Pixel_Source,
 	kind:         Editor_Filter_Kind,
 	amount:       int, // picture pixels: a mosaic's cell, a blur's radius
 	mosaic:       Edit_Mosaic,
-	blurred:      []u8, // the blurred copy (owned), of blurred_size, each pixel `cell` picture pixels
+	blurred:      []u8,
 	blurred_size: [2]int,
-	cell:         int,
-	cancel:       bool, // atomic: the picture goes, the task stops early
-	ended:        sync.Futex,
-	app: ^App,
+	cell:         int, // picture pixels per blurred texel
+	cancel:       bool, // atomic; checked while accumulating the mosaic
+	state:        Load_State, // atomic
+	link:         ^ui.Task_Box,
 }
 
 // A filter asked for this picture: being made (work), or made (its mosaic in Editor.mosaics, its copy in Editor.blurs).
@@ -202,18 +200,22 @@ Editor_Filter :: struct {
 	kind:   Editor_Filter_Kind,
 	amount: int,
 	work:   ^Editor_Filter_Work, // nil once taken
+	ready:  bool,
 }
 
 // A picture of the clipboard decoded by a task of the chores (PNG, JPEG, BMP...). Who frees it is whoever comes last,
 // as for Editor_Load_Work.
 Editor_Decode_Work :: struct {
+	window_handle: rawptr, // Win32 keeps a handle instead of borrowing the interface window.
 	mime:  string, // owned
 	data:  []u8, // owned: the picture as its owner gave it
 	rgba:  []u8, // owned once decoded
 	size:  [2]int,
 	ok:    bool,
 	state: Load_State, // atomic
-	app:   ^App,
+	link:  ^ui.Task_Box,
+	text:  string, // native paste can already have decoded text
+	empty: bool,
 }
 
 // The paste (Ctrl+V) and the pictures inserted from a file or from the history: one state machine.
@@ -230,21 +232,44 @@ Editor_Paste_Decoding :: struct { work: ^Editor_Decode_Work, at: Edit_Vec }
 Editor_Paste_Reading :: struct { work: ^Editor_Load_Work, at: Edit_Vec }
 Editor_Paste :: union #no_nil { Editor_Paste_Idle, Editor_Paste_Asking, Editor_Paste_Decoding, Editor_Paste_Reading }
 
-// The picture made from the one taken through the document's operations (turned, resized...), or the box of its plain
-// edges (auto crop), by a task of the chores: each reads every pixel. The task owns this until `ended`; the editor waits
-// for it before the pixels it reads go.
+// The immutable pixels shared by an editor and its workers. The last reference frees the bytes.
+Editor_Pixel_Source :: struct {
+	shot:      Shot,
+	refs:      int,
+	allocator: Allocator,
+}
+
+editor_pixels_own :: proc(shot: Shot, allocator: Allocator = context.allocator) -> ^Editor_Pixel_Source {
+	source := memory.new(Editor_Pixel_Source, allocator) or { return nil }
+	source^ = {.shot, refs = 1, .allocator}
+	return source
+}
+
+editor_pixels_retain :: proc(source: ^Editor_Pixel_Source) -> ^Editor_Pixel_Source {
+	if source != nil { _ = intrinsics.atomic_add(&source.refs, 1) }
+	return source
+}
+
+editor_pixels_release :: proc(source: ^Editor_Pixel_Source) {
+	if source == nil || intrinsics.atomic_sub(&source.refs, 1) != 1 do return
+	allocator := source.allocator
+	if allocator.procedure == nil { allocator = os.heap_allocator() }
+	memory.free(source.shot.rgba, allocator)
+	memory.free(source, allocator)
+}
+
+// A transform or auto crop owns its input, so document replacement never waits for it.
 Editor_Picture_Work :: struct {
-	trim:     bool, // the box of the plain edges; else the picture through `ops`
-	rgba:     []u8, // read only: the picture taken (to make), the picture now (to trim)
-	size:     [2]int,
-	ops:      []Edit_Op, // owned
-	serial:   u64, // the picture it read (Editor.picture_serial): a trim of another is let go
-	out:      []u8, // owned: the picture made
+	source:   ^Editor_Pixel_Source,
+	ops:      []Edit_Op,
+	serial:   u64, // a trim of another picture is discarded
+	revision: u64, // a newer crop wins over a trim started from an older edit
+	out:      []u8,
 	out_size: [2]int,
-	box:      Edit_Box, // the trim's
+	box:      Edit_Box,
 	found:    bool,
-	ended:    sync.Futex,
-	app:      ^App,
+	state:    Load_State, // atomic
+	link:     ^ui.Task_Box,
 }
 
 // What the view of the picture's size or margins (EDITOR_SIZE_VIEW) holds while it is open.
@@ -268,19 +293,28 @@ Editor_Load_Work :: struct {
 	size:  [2]int,
 	ok:    bool,
 	state: Load_State, // atomic
-	app:   ^App,
+	link:  ^ui.Task_Box,
+	app:   ^App, // legacy file-load test and non-Darwin startup
 }
 
 Load_State :: enum i32 { Running, Done, Given_Up }
 
-#if target.OS != .Darwin { Editor_Metal_Photo :: struct {} }
+#if target.OS != .Darwin {
+	Editor_Metal_Photo :: struct {}
+	Editor_Print_Work :: struct {}
+	Editor_Metal_Texture :: struct {}
+	Editor_Metal_Assets :: struct {}
+}
 #if target.OS != .Darwin { Editor_Darwin_Capture :: struct {} }
-#if target.OS != .Darwin { Editor_Darwin_Menu :: struct {} }
+#if target.OS != .Darwin {
+	Editor_Darwin_Menu :: struct {}
+	Editor_Darwin_Menu_Request :: enum { None }
+}
 
 // The heap's (app.editors holds the pointers): its host must stay where it is while the window is open.
 Editor :: struct {
 	app:     ^App,
-	id:      u64, // stable for its life: what the worker's results for it name (never 0)
+	id:      u64, // the document identity for worker replies; the window can be reused
 	ask:     Annotate_Ask, // the run and node its picture is for (run 0: none, as for a picture of the history)
 	name:    string, // owned, stable for its life: the instance of each of its views (EDITOR_INSTANCE, its id)
 	host:    host.Host,
@@ -303,25 +337,31 @@ Editor :: struct {
 
 	model:       Edit_Model,
 	has_picture: bool,
-	shot:        Shot, // the picture as taken (owned while has_picture)
+	shot:        Shot, // borrowed from source
+	source:      ^Editor_Pixel_Source,
 	tex:         render.Kept_Texture,
 	metal_photo: Editor_Metal_Photo,
 	screen_capture: Editor_Darwin_Capture,
 	native_menu:    Editor_Darwin_Menu,
+	native_request: Editor_Darwin_Menu_Request,
 	font_bold:      font.Font_Id, // the interface's font in bold (a bold text's)
 	filters:        collections.Array(Editor_Filter),
 	mosaics:        collections.Array(Edit_Mosaic),
 	blurs: collections.Array(Edit_Blur),
-	filters_revision: u64, // the document's revision its shapes' filters were asked at
-	images:        collections.Array(Edit_Image), // the pictures pasted (their textures), for the picture's life
-	image_next:    u32,
-	paste:         Editor_Paste,
-	insert_serial: u64, // the file dialog's ask its answer must name (Ctrl+I)
+	asset_bindings_dirty: bool,
+	asset_generation:     u64,
+	metal_assets:         Editor_Metal_Assets,
+	filters_revision:     u64, // the document's revision its shapes' filters were asked at
+	images: collections.Array(Edit_Image), // the pictures pasted (their textures), for the picture's life
+	paste:  Editor_Paste,
+	insert_document: u64, // the document that owns a pending non-Darwin Insert dialog
 
 	// the picture through the document's operations: its pixels (owned; nil while there are none: the shot's), the
 	// operations it was made with, the task making the next one, the task trimming it (auto crop)
-	picture:         []u8,
-	picture_size:    [2]int,
+	picture:        ^Editor_Pixel_Source,
+	picture_failed: bool,
+	picture_failed_revision: u64,
+	metal_picture:   Editor_Metal_Texture,
 	picture_ops:     collections.Array(Edit_Op),
 	picture_serial:  u64, // counts the pictures shown (a trim names the one it read)
 	picture_work:    ^Editor_Picture_Work,
@@ -336,7 +376,14 @@ Editor :: struct {
 	save_path:       string, // owned while a foreground Save is waiting for its composition
 	png_save:        tasks.Attempt, // the worker can still read this editor's pixels
 	file_panel:      rawptr, // a Darwin panel request, valid until delivery or discard
-	open_due:        bool, // request the foreground editor's Open panel after the frame
+	insert_path:     string, // a chosen path waiting for its editor after the panel callback
+	insert_at:       Edit_Vec,
+	save_filter:     int,
+	export_join:     ^Editor_Join_Work,
+	print_work:      ^Editor_Print_Work,
+	print_owner:     u64, // Captured by the Print command and consumed by the export.
+	print_cancel_due: bool, // Cancel the print after the frame, then handle the close.
+	open\       _due: bool, // request the foreground editor's Open panel after the frame
 	drops: collections.Array(string), // the files dropped in a frame, opened after it (owned)
 	finder_documents: collections.Array(string), // Finder paths wait separately from drops (owned)
 
@@ -366,6 +413,7 @@ Editor :: struct {
 
 	export:    Edit_Export,
 	exporting: bool,
+	export_cancel_due: bool,
 
 	// what the canvas' draw needs of the interface, taken at each build (the draw runs outside it)
 	accent: draw.Color,
@@ -387,20 +435,26 @@ editor_open_shot :: proc(ed: ^Editor, shot: Shot, scale: f32 = 1) -> bool {
 }
 
 // Keep ownership with the caller if the editor refuses the shot.
-editor_set_shot :: proc(ed: ^Editor, shot: Shot, scale: f32 = 1) -> bool {
+editor_set_shot :: proc(ed: ^Editor, shot: Shot, scale: f32 = 1, source: ^Editor_Pixel_Source = nil) -> bool {
 	app := ed.app
-	editor_picture_drop(ed)
-	editor_load_stop(ed)
-	ed.load_problem = ""
+	if ed.png_save.id != 0 do return false
+	#if target.OS == .Darwin { if ed.print_work != nil do return false }
 	r    := &app.shared.r
 	w, h := shot.size.x, shot.size.y
 	most := render.max_texture_size(r)
+	bytes, valid := image.image_byte_size(w, h)
 	// Skip the fallback texture limit while resting so a wide capture wakes the device and uses the real GPU limit.
-	if w <= 0 || h <= 0 || (render.has_device(r) && (w > most || h > most)) || len(shot.rgba) < w * h * 4 {
+	if !valid || len(shot.rgba) != bytes || (render.has_device(r) && (w > most || h > most)) {
 		log.error("the editor cannot hold the picture")
 		return false
 	}
-	ed.shot, ed.has_picture = shot, true
+	source := source
+	if source == nil { source = editor_pixels_own(shot) }
+	if source == nil do return false
+	editor_picture_drop(ed)
+	editor_load_stop(ed)
+	ed.load_problem = ""
+	ed.source, ed.shot, ed.has_picture = source, shot, true
 	edit_model_init(&ed.model, shot.size, scale, editor_measure, ed, editor_sample)
 	editor_choices_load(app, &ed.model)
 	ed.field_typing = 0
@@ -417,8 +471,9 @@ editor_show :: proc(ed: ^Editor) {
 	defer memory.free(token, context.allocator)
 	if !ed.visible {
 		#if target.OS == .Darwin {
-			if ed.app.image_only && !platform.is_offscreen(ed.host.win) {
+			if !platform.is_offscreen(ed.host.win) {
 				editor_menu_publish_darwin(ed)
+				editor_devtools_attach_darwin(ed)
 			}
 		}
 		app_host_show(&ed.host, &ed.surface_state)
@@ -453,27 +508,26 @@ editor_file_loading :: proc(ed: ^Editor) -> bool {
 
 // The picture file at `path` (not kept: PNG, JPEG, WebP, BMP, by its first bytes) in an editor of its own, read and
 // decoded by a task of the chores: the window says so meanwhile, and says why when the file cannot be read.
-editor_open_file :: proc(app: ^App, path: string, headless: bool = false) {
-	ed := editor_take(app, headless)
-	if ed == nil do return
+editor_open_file :: proc(app: ^App, path: string, headless: bool = false, new_window: bool = false) -> bool {
+	if path == "" do return false
+	ed := editor_open(app, headless) if new_window else editor_take(app, headless)
+	if ed == nil do return false
 	editor_load_file(ed, path)
 	editor_show(ed)
+	return true
 }
 
 editor_load_file :: proc(ed: ^Editor, path: string) {
 	ed.ask = {}
 	ed.load_problem = ""
 	#if target.OS == .Darwin {
-		if ed.app.image_only { editor_metal_load(ed, path); return }
+		editor_metal_load(ed, path)
+		return
 	}
-	app  := ed.app
-	work := (memory.new(Editor_Load_Work, context.allocator) or_else nil)
-	work^ = {path = (strings.clone(path, context.allocator) or_else ""), .app}
-	if tasks.add(ui.chores(), editor_load_run, work) {
+	editor_load_stop(ed)
+	if work := editor_load_submit(ed, path); work != nil {
 		ed.load_work = work
 	} else {
-		memory.free(work.path, context.allocator)
-		memory.free(work, context.allocator)
 		ed.load_problem = i18n.tr("The picture cannot be read.")
 	}
 	ed.host.settle = max(ed.host.settle, 2)
@@ -481,13 +535,15 @@ editor_load_file :: proc(ed: ^Editor, path: string) {
 
 editor_load_run :: proc(data: rawptr) {
 	work := (^Editor_Load_Work)(data)
-	work.rgba, work.size, work.ok = editor_load_pixels(work.path)
-	app := work.app
+	if intrinsics.atomic_load(&work.state) == .Running {
+		work.rgba, work.size, work.ok = editor_load_pixels(work.path)
+	}
+	app, link := work.app, work.link
+	defer ui.task_link_release(link)
 	if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
-		app_wake(app)
+		if link != nil { ui.task_link_wake(link) } else { app_wake(app) }
 		return
 	}
-	// (the editor gave it up meanwhile: nobody takes it)
 	editor_load_free(work)
 }
 
@@ -509,11 +565,16 @@ editor_load_free :: proc(work: ^Editor_Load_Work) {
 // Opens a new editor's window (hidden) and adds it to app.editors. `headless`: offscreen, on the software renderer
 // (shots, tests). nil: the window cannot open.
 editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
-	ed := (memory.new(Editor, context.allocator) or_else nil)
+	ed := memory.new(Editor) or { return nil }
+	if collections.append(&app.editors, ed) != .None {
+		memory.free(ed)
+		return nil
+	}
 	app.editor_next_id += 1
 	ed.app, ed.id       = app, app.editor_next_id
 	if !host.host_open(&ed.host, &app.shared, { title = i18n.tr("Cliche editor"), size = EDITOR_SIZE, .headless, integrated_title = !app.settings.system_title }, editor_build, ed) {
 		log.error("the editor's window cannot open")
+		collections.ordered_remove(&app.editors, app.editors.count - 1)
 		memory.free(ed, context.allocator)
 		return nil
 	}
@@ -521,12 +582,21 @@ editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
 	views_window(app, &ed.host)
 	// (the editors' choices in the palette, their Recent: one file for every editor)
 	if !app.image_only {
-		ui.palette_memory_open(&ed.palette, &ed.host.state, palette_choices_path(EDITOR_PALETTE_CHOICES_FILE, headless))
+		#if target.OS == .Darwin {
+			if !headless && app.resident.palette_path != "" {
+				directory   := strings.trim_suffix(app.resident.palette_path, PALETTE_CHOICES_FILE)
+				choice_path := strings.concatenate([]string {directory, EDITOR_PALETTE_CHOICES_FILE}, context.temp_allocator) or_else ""
+				ui.palette_memory_open(&ed.palette, &ed.host.state, choice_path)
+			}
+		} else {
+			ui.palette_memory_open(&ed.palette, &ed.host.state, palette_choices_path(EDITOR_PALETTE_CHOICES_FILE, headless))
+		}
 	}
 	#if target.OS == .Darwin {
-		if app.image_only {
+		if !headless && app.anchor != nil && !app.image_only {
+			ed.host.open_batch = darwin_editor_documents
+		} else {
 			ed.host.open_documents = editor_open_documents_darwin
-			editor_devtools_attach_darwin(ed)
 		}
 	}
 	ed.name       = fmt.to_string("{}{}", EDITOR_INSTANCE, ed.id, allocator = context.allocator) // (its views' instances: two editors' dialogs side by side)
@@ -539,18 +609,17 @@ editor_open :: proc(app: ^App, headless: bool) -> ^Editor {
 	ed.font_bold = font.styled_face(&app.shared.fonts, app.shared.font, true, false)
 	if !platform.drop_target_enable(ed.host.win, true) { log.warn("the editor takes no files dropped here") }
 	#if target.OS == .Darwin {
-		if app.image_only {
-			platform.drop_target_effects(ed.host.win, {.Copy})
-			if !headless { editor_menu_publish_darwin(ed) }
-		}
+		platform.drop_target_effects(ed.host.win, {.Copy})
+		if !headless { editor_menu_publish_darwin(ed) }
 	}
-	_ = collections.append(&app.editors, ed)
 	app_wake_add(app, ed.host.win)
 	return ed
 }
 
 // The editor of id `id`; nil: it is closed and freed (a result of the worker for it comes too late).
 editor_find :: proc(app: ^App, id: u64) -> ^Editor {
+	if id == 0 do return nil
+
 	for ed in collections.to_slice(&app.editors) { if ed.id == id do return ed }
 
 	return nil
@@ -560,8 +629,27 @@ editor_find :: proc(app: ^App, id: u64) -> ^Editor {
 // close acted on. What its picture was for goes on last: that may give this editor a new picture (editor_take).
 editor_after_frame :: proc(ed: ^Editor) {
 	#if target.OS == .Darwin {
-		if ed.app.image_only && editor_closing_darwin(ed) { editor_panel_discard_darwin(ed) }
+		if ed.print_cancel_due {
+			editor_print_cancel_darwin(ed)
+			ed.print_cancel_due = false
+			editor_close_asked(ed)
+			host.host_settle(&ed.host)
+		}
+		editor_print_follow_darwin(ed)
+	}
+	if ed.close_due {
+		#if target.OS == .Darwin { editor_open_queued_paths(ed, &ed.finder_documents, finder = true) }
+		editor_close_cancel_run(ed)
+		return
+	}
+	#if target.OS == .Darwin {
+		if editor_closing_darwin(ed) { editor_panel_discard_darwin(ed) }
+		editor_insert_panel_take_darwin(ed)
+		editor_menu_resident_take_darwin(ed)
+		if ed.export_cancel_due { editor_export_cancel_darwin(ed) }
 		if ed.save_path != "" && !ed.exporting && !ed.export_wait { editor_save_ready_darwin(ed) }
+	} else {
+		editor_save_as_ready(ed)
 	}
 	editor_action_take(ed)
 	#if target.OS == .Darwin {
@@ -576,7 +664,7 @@ editor_after_frame :: proc(ed: ^Editor) {
 	}
 	editor_load_take(ed)
 	#if target.OS == .Darwin {
-		if ed.app.image_only { editor_metal_follow(ed) }
+		editor_metal_follow(ed)
 		editor_open_queued_paths(ed, &ed.finder_documents, finder = true)
 	}
 	editor_open_queued_paths(ed, &ed.drops)
@@ -587,12 +675,13 @@ editor_after_frame :: proc(ed: ^Editor) {
 		// (the picture first: the filters read the one it gives)
 		editor_picture_follow(ed)
 		editor_trim_take(ed)
-		editor_filters_want(ed)
+		if !editor_picture_pending(ed) && !ed.picture_failed { editor_filters_want(ed) }
 		editor_filters_take(ed)
 		editor_paste_take(ed)
-		if ed.export_wait && !editor_filters_busy(ed) && !editor_picture_pending(ed) && !editor_texture_pending(ed) {
+		#if target.OS == .Darwin { editor_metal_assets_follow(ed) }
+		if ed.export_wait && !editor_render_pending(ed) {
 			ed.export_wait = false
-			editor_export_start(ed, ed.export_wait_for)
+			editor_export_start(ed, ed.export_wait_for, retry_assets = false)
 		}
 	}
 	if ed.exporting { editor_export_poll(ed) }
@@ -604,21 +693,27 @@ editor_after_frame :: proc(ed: ^Editor) {
 		editor_paste_stop(ed)
 		editor_picture_stop(ed)
 		shot := ed.shot
-		ed.shot, ed.has_picture = {}, false
-		editor_choices_keep(ed.app, &ed.model)
-		edit_model_destroy(&ed.model)
+		if ed.source != nil {
+			ed.source.shot.rgba = nil // The sole reference transfers the original bytes.
+			editor_pixels_release(ed.source)
+		}
+		ed.source, ed.shot = nil, {}
 		editor_done(ed, shot)
 		return
 	}
 	if ed.close_due {
-		ed.close_due = false
-		ask         := ed.ask
-		editor_close(ed) // (the picture goes: nothing is copied, saved or told; the capture's flow was over already)
-		workflow_editor_closed(ed.app, ask) // (its run's branch stops)
+		editor_close_cancel_run(ed)
 	}
 	#if target.OS == .Darwin {
-		if ed.app.image_only && ed.visible { editor_menu_publish_darwin(ed) }
+		if ed.visible { editor_menu_publish_darwin(ed) }
 	}
+}
+
+@(private = "file")
+editor_close_cancel_run :: proc(ed: ^Editor) {
+	ask := ed.ask
+	editor_close(ed)
+	workflow_editor_closed(ed.app, ask)
 }
 
 // The editors closed since the last turn are freed, but for one kept hidden for the next picture (it shows at once)
@@ -654,6 +749,7 @@ editor_dispose :: proc(ed: ^Editor) {
 	// (no other thread wakes a window about to go)
 	app_wake_remove(app, ed.host.win)
 	editor_destroy(ed)
+	#if target.OS == .Darwin { editor_storage_flush_darwin(app) }
 	app_host_close(app, &ed.host)
 	editor_free(ed)
 	memory.free(ed, context.allocator)
@@ -709,28 +805,33 @@ editor_saved :: proc(app: ^App, r: Result_Saved) {
 		host.host_settle(&ed.host)
 	}
 	if !announce do return
-	window := ed != nil && ed.visible ? & ed.host: nil
+	window := editor_window(app, r.editor)
 	switch {
-	case r.problem != "": app_announce(app, .Bad, i18n.tr("Not saved"), r.problem, window)
-	case r.error != .None: app_announce(app, .Bad, i18n.tr("Not saved"), i18n.tr(FLOW_ERROR_TEXT[r.error]), window)
-	case: app_announce(app, .Good, i18n.tr("Saved"), r.path, window)
+	case r.problem != "": app_announce(app, .Bad, i18n.tr("Not saved"), r.problem, window, fallback_editor = false)
+	case r.error != .None: app_announce(app, .Bad, i18n.tr("Not saved"), i18n.tr(FLOW_ERROR_TEXT[r.error]), window, fallback_editor = false)
+	case: app_announce(app, .Good, i18n.tr("Saved"), r.path, window, fallback_editor = false)
 	}
 }
 
 // Where a message for editor `id` is shown: its window while it is shown; nil (cliche's usual place) once it is not.
 editor_window :: proc(app: ^App, id: u64) -> ^host.Host {
 	ed := editor_find(app, id)
-	return ed != nil && ed.visible ? & ed.host: nil
+	return ed != nil && ed.visible && !ed.close_due ? & ed.host: nil
 }
 
 // The texture goes with the renderer, and the palette before its window's State: before the windows close.
 editor_destroy :: proc(ed: ^Editor) {
 	#if target.OS == .Darwin {
+		editor_print_cancel_darwin(ed)
 		editor_panel_discard_darwin(ed)
 		editor_capture_cancel_darwin(ed)
 	}
 	editor_picture_drop(ed)
-	ui.palette_destroy(&ed.palette) // (its usage memory written)
+	#if target.OS == .Darwin {
+		ui.palette_destroy_begin(&ed.palette, &ed.app.resident.storage_close)
+	} else {
+		ui.palette_destroy(&ed.palette)
+	}
 }
 
 editor_free :: proc(ed: ^Editor) {
@@ -758,14 +859,26 @@ editor_free :: proc(ed: ^Editor) {
 // The window hidden, the picture and its shapes let go: editors_sweep frees it, or keeps it for the next picture.
 editor_close :: proc(ed: ^Editor) {
 	#if target.OS == .Darwin {
+		editor_print_cancel_darwin(ed)
 		editor_panel_discard_darwin(ed)
 		editor_capture_cancel_darwin(ed)
+
+		// Open sheet and drop paths belong to this document, even in a reusable window.
+		for path in collections.to_slice(&ed.drops) { memory.free(path, context.allocator) }
+
+		collections.clear(&ed.drops)
+		if !ed.has_picture {
+			// A queued Finder batch can still refer to this empty document.
+			ed.app.editor_next_id += 1
+			ed.id = ed.app.editor_next_id
+		}
 	}
 	// (its views go with it, wherever the user put them: the editor is kept for another picture)
 	ui.palette_close(&ed.palette, &ed.app.views)
 	ui.shortcuts_sheet_close(&ed.sheet, &ed.app.views)
 	ui.view_close(&ed.app.views, EDITOR_DROP_VIEW, ed.name)
-	ed.drop_due     = false
+	ed.drop_due, ed.close_due = false, false
+	editor_load_stop(ed)
 	ed.color_target = .None
 	ed.ask = {}
 	if ed.visible {
@@ -773,7 +886,7 @@ editor_close :: proc(ed: ^Editor) {
 		ed.visible = false
 	}
 	#if target.OS == .Darwin {
-		if ed.app.image_only && !platform.is_offscreen(ed.host.win) {
+		if !platform.is_offscreen(ed.host.win) {
 			// A kept window must not deliver choices from the document it just closed.
 			editor_menu_input_darwin(ed)
 		}
@@ -783,7 +896,12 @@ editor_close :: proc(ed: ^Editor) {
 
 @(private = "file")
 editor_picture_drop :: proc(ed: ^Editor) {
-	if ed.has_picture { editor_choices_keep(ed.app, &ed.model) }
+	if ed.has_picture {
+		editor_choices_keep(ed.app, &ed.model)
+		ed.app.editor_next_id += 1
+		ed.id = ed.app.editor_next_id
+	}
+	ed.action_due, ed.open_due, ed.size_unchanged_due = nil, false, false
 	editor_filters_stop(ed)
 	editor_paste_stop(ed)
 	editor_picture_stop(ed)
@@ -791,16 +909,26 @@ editor_picture_drop :: proc(ed: ^Editor) {
 	render.kept_release(&ed.tex)
 	ui.view_close(&ed.app.views, EDITOR_SIZE_VIEW, ed.name) // (it asks about this picture)
 	editor_save_as_stop(ed)
-	#if target.OS == .Darwin { editor_export_deadline_darwin(ed, false) }
+	#if target.OS == .Darwin {
+		editor_export_deadline_darwin(ed, false)
+		editor_panel_discard_darwin(ed)
+		memory.free(ed.insert_path, context.allocator)
+		ed.insert_path = ""
+	}
+	editor_export_join_drop(ed)
 	edit_export_free(&ed.app.shared.r, &ed.export)
 	memory.free(ed.save_path, context.allocator)
 	ed.save_path = ""
 	ed.exporting, ed.export_wait, ed.close_after_export = false, false, false
-	#if target.OS == .Darwin { editor_metal_drop(ed) }
+	ed.export_cancel_due = false
+	#if target.OS == .Darwin {
+		ed.print_owner, ed.print_cancel_due = 0, false
+		editor_metal_drop(ed)
+	}
 	if !ed.has_picture do return
 	edit_model_destroy(&ed.model)
-	shot_free(&ed.shot)
-	ed.has_picture = false
+	if ed.source != nil { editor_pixels_release(ed.source) } else { shot_free(&ed.shot) }
+	ed.source, ed.shot, ed.has_picture = nil, {}, false
 }
 
 // The size of a line of text in the window's font, or its bold face (the model's measure).
@@ -825,8 +953,13 @@ editor_sample :: proc(user: rawptr, box: Edit_Box) -> u32 {
 // The pixels of the picture shown: the one taken, or the one its operations made.
 @(private = "file")
 editor_pixels :: proc(ed: ^Editor) -> (rgba: []u8, size: [2]int) {
-	if ed.picture != nil do return ed.picture, ed.picture_size
+	if ed.picture != nil do return ed.picture.shot.rgba, ed.picture.shot.size
 	return ed.shot.rgba, ed.shot.size
+}
+
+@(private = "file")
+editor_current_pixels :: proc(ed: ^Editor) -> ^Editor_Pixel_Source {
+	return ed.picture != nil ?ed.picture: ed.source
 }
 
 ////////////////////////////////
@@ -838,80 +971,129 @@ editor_pixels :: proc(ed: ^Editor) -> (rgba: []u8, size: [2]int) {
 @(private = "file")
 editor_picture_follow :: proc(ed: ^Editor) {
 	ops := collections.to_slice(&ed.model.doc.ops)
+	if ed.picture_failed && ed.picture_failed_revision == ed.model.doc.revision do return
 	if work := ed.picture_work; work != nil {
-		if work.ended.load(.Acquire) == 0 do return
+		if intrinsics.atomic_load(&work.state) != .Done do return
 		ed.picture_work = nil
-		if slice.equal(work.ops, ops) && len(work.out) > 0 {
-			editor_picture_show(ed, work.out, work.out_size, ops)
-			work.out = nil
-		} else if slice.equal(work.ops, ops) {
-			// (no picture made, which the model's checks keep from happening: the one shown stays, not made again and again)
-			collections.clear(&ed.picture_ops)
-			_ = collections.append_slice(&ed.picture_ops, ops)
+		if slice.equal(work.ops, ops) {
+			pixels: ^Editor_Pixel_Source
+			wanted := [2]int {int(ed.model.doc.size.x), int(ed.model.doc.size.y)}
+			if work.out != nil && work.out_size == wanted && len(work.out) == wanted.x * wanted.y * EDIT_EXPORT_PIXEL_BYTES {
+				pixels = editor_pixels_own({rgba = work.out, size = work.out_size})
+			}
+			if pixels != nil {
+				work.out = nil
+				editor_picture_show(ed, pixels, ops)
+			} else {
+				editor_picture_failure(ed)
+			}
 		}
 		editor_picture_work_free(work)
 	}
-	if slice.equal(collections.to_slice(&ed.picture_ops), ops) do return
-	if len(ops) == 0 {
-		editor_picture_show(ed, nil, ed.shot.size, ops)
+	if ed.picture_failed && ed.picture_failed_revision == ed.model.doc.revision do return
+	if slice.equal(collections.to_slice(&ed.picture_ops), ops) {
+		ed.picture_failed = false
 		return
 	}
-	work := (memory.new(Editor_Picture_Work, context.allocator) or_else nil)
-	work^ = {rgba = ed.shot.rgba, size = ed.shot.size, ops = (slice.clone(ops, context.allocator) or_else nil), app = ed.app}
-	run :: proc(data: rawptr) {
-		work := (^Editor_Picture_Work)(data)
-		work.out, work.out_size = edit_picture_make(work.rgba, work.size, work.ops)
-		app := work.app // (read first: once ended, the editor may free the work)
-		work.ended.store(1, .Release)
-		sync.futex_broadcast(&work.ended)
-		app_wake(app)
+	if len(ops) == 0 {
+		editor_picture_show(ed, nil, ops)
+		return
 	}
-	if !tasks.add(ui.chores(), run, work) {
+	work := memory.new(Editor_Picture_Work) or {
+		editor_picture_failure(ed)
+		return
+	}
+	work.ops = slice.clone(ops, context.allocator) or_else nil
+	if work.ops == nil {
 		editor_picture_work_free(work)
+		editor_picture_failure(ed)
+		return
+	}
+	work.source = editor_pixels_retain(ed.source)
+	if !editor_picture_submit(ed, work) {
+		editor_picture_failure(ed)
 		return
 	}
 	ed.picture_work = work
-	ed.host.settle  = max(ed.host.settle, 2)
+	host.host_settle(&ed.host)
 }
 
-// `pixels` (taken; nil: the picture taken) shown, made with `ops`: its texture, and the filters made again from it.
-editor_picture_show :: proc(ed: ^Editor, pixels: []u8, size: [2]int, ops: []Edit_Op) {
-	// (what reads the picture shown stops first: its pixels go)
-	editor_trim_stop(ed)
-	editor_filters_reset(ed)
-	memory.free(ed.picture, context.allocator)
-	ed.picture, ed.picture_size = pixels, size
+@(private = "file")
+editor_picture_failure :: proc(ed: ^Editor) {
+	ed.picture_failed = true
+	ed.picture_failed_revision = ed.model.doc.revision
+	app_announce(ed.app, .Bad, i18n.tr("The picture could not be made"), i18n.tr("Undo the picture change or try a smaller size."), &ed.host)
+}
+
+editor_picture_show :: proc(ed: ^Editor, pixels: ^Editor_Pixel_Source, ops: []Edit_Op) {
+	if collections.reserve(&ed.picture_ops, len(ops)) != .None {
+		editor_pixels_release(pixels)
+		editor_picture_failure(ed)
+		return
+	}
 	collections.clear(&ed.picture_ops)
 	_ = collections.append_slice(&ed.picture_ops, ops)
+	editor_trim_stop(ed)
+	editor_filters_reset(ed)
+	#if target.OS == .Darwin { editor_metal_asset_drop(&ed.metal_picture) }
+	editor_pixels_release(ed.picture)
+	ed.picture        = pixels
+	ed.picture_failed = false
+	#if target.OS == .Darwin { ed.metal_assets.dirty = true }
 	ed.picture_serial += 1
-	// (release so same-size pixel mutations, such as a flip, upload the new pixels on the next draw)
 	render.kept_release(&ed.tex)
-	ed.host.settle = max(ed.host.settle, 2)
+	host.host_settle(&ed.host)
 }
 
-// Whether the picture shown is not yet the document's (an export waits for it).
 @(private = "file")
 editor_picture_pending :: proc(ed: ^Editor) -> bool {
+	if ed.picture_failed && ed.picture_failed_revision == ed.model.doc.revision do return false
 	return ed.picture_work != nil || !slice.equal(collections.to_slice(&ed.picture_ops), collections.to_slice(&ed.model.doc.ops))
 }
 
-// Auto crop: the plain edges of the picture shown found by a task; its answer crops (one undo step).
 @(private = "file")
-editor_trim_begin :: proc(ed: ^Editor) {
-	if ed.trim_work != nil || editor_picture_pending(ed) do return
-	rgba, size := editor_pixels(ed)
-	work       := (memory.new(Editor_Picture_Work, context.allocator) or_else nil)
-	work^       = {trim = true, .rgba, .size, serial = ed.picture_serial, app = ed.app}
+editor_picture_submit :: proc(ed: ^Editor, work: ^Editor_Picture_Work) -> bool {
+	work.link = ui.task_link(&ed.host.state)
+	if work.link == nil {
+		editor_picture_work_free(work)
+		return false
+	}
 	run :: proc(data: rawptr) {
 		work := (^Editor_Picture_Work)(data)
-		work.box, work.found = edit_trim_box(work.rgba, work.size)
-		app := work.app
-		work.ended.store(1, .Release)
-		sync.futex_broadcast(&work.ended)
-		app_wake(app)
+		link := work.link
+		defer ui.task_link_release(link)
+		if work.source != nil && intrinsics.atomic_load(&work.state) == .Running {
+			shot := work.source.shot
+			if work.ops == nil {
+				work.box, work.found = edit_trim_box(shot.rgba, shot.size)
+			} else {
+				work.out, work.out_size = edit_picture_make(shot.rgba, shot.size, work.ops)
+			}
+		}
+		if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
+			ui.task_link_wake(link)
+		} else {
+			editor_picture_work_free(work)
+		}
 	}
-	if !tasks.add(ui.chores(), run, work) {
-		editor_picture_work_free(work)
+	if ui.chore_submit(run, work) do return true
+	ui.task_link_release(work.link)
+	editor_picture_work_free(work)
+	return false
+}
+
+@(private = "file")
+editor_trim_begin :: proc(ed: ^Editor) {
+	if ed.trim_work != nil || ed.picture_failed || editor_picture_pending(ed) do return
+	work := memory.new(Editor_Picture_Work) or {
+		app_announce(ed.app, .Bad, i18n.tr("The picture could not be trimmed"), "", &ed.host)
+		return
+	}
+	work.source   = editor_pixels_retain(editor_current_pixels(ed))
+	work.serial   = ed.picture_serial
+	work.revision = ed.model.doc.revision
+	if !editor_picture_submit(ed, work) {
+		app_announce(ed.app, .Bad, i18n.tr("The picture could not be trimmed"), "", &ed.host)
 		return
 	}
 	ed.trim_work = work
@@ -920,47 +1102,49 @@ editor_trim_begin :: proc(ed: ^Editor) {
 @(private = "file")
 editor_trim_take :: proc(ed: ^Editor) {
 	work := ed.trim_work
-	if work == nil || work.ended.load(.Acquire) == 0 do return
+	if work == nil || intrinsics.atomic_load(&work.state) != .Done || !edit_idle(&ed.model) do return
 	ed.trim_work = nil
 	defer editor_picture_work_free(work)
-	if work.serial != ed.picture_serial do return // (another picture since: its edges are not these)
-	if !work.found || !edit_crop_set(&ed.model, work.box) {
+	if work.serial != ed.picture_serial || work.revision != ed.model.doc.revision || editor_picture_pending(ed) do return
+	if !work.found || ed.model.doc.has_crop && ed.model.doc.crop == work.box {
 		app_announce(ed.app, .Info, i18n.tr("Nothing to trim"), i18n.tr("The picture has no plain edges."), &ed.host)
 		return
 	}
-	ed.host.settle = max(ed.host.settle, 2)
+	if !edit_crop_set(&ed.model, work.box) {
+		app_announce(ed.app, .Bad, i18n.tr("The picture could not be trimmed"), "", &ed.host)
+		return
+	}
+	host.host_settle(&ed.host)
 }
 
-// Before the pixels a trim reads go: it is waited for (one pass over the picture) and let go.
 @(private = "file")
 editor_trim_stop :: proc(ed: ^Editor) {
-	work := ed.trim_work
-	if work == nil do return
+	editor_picture_work_discard(ed.trim_work)
 	ed.trim_work = nil
-
-	for work.ended.load(.Acquire) == 0 { sync.futex_wait(&work.ended, 0) }
-
-	editor_picture_work_free(work)
 }
 
-// The picture goes: the tasks that read it are waited for, the picture made is freed.
 @(private = "file")
 editor_picture_stop :: proc(ed: ^Editor) {
 	editor_trim_stop(ed)
-	if work := ed.picture_work; work != nil {
-		ed.picture_work = nil
-
-		for work.ended.load(.Acquire) == 0 { sync.futex_wait(&work.ended, 0) }
-
-		editor_picture_work_free(work)
-	}
-	memory.free(ed.picture, context.allocator)
-	ed.picture, ed.picture_size = nil, {}
+	editor_picture_work_discard(ed.picture_work)
+	ed.picture_work = nil
+	#if target.OS == .Darwin { editor_metal_asset_drop(&ed.metal_picture) }
+	editor_pixels_release(ed.picture)
+	ed.picture, ed.picture_failed = nil, false
 	collections.clear(&ed.picture_ops)
 }
 
 @(private = "file")
+editor_picture_work_discard :: proc(work: ^Editor_Picture_Work) {
+	if work == nil do return
+	if _, abandoned := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); !abandoned {
+		editor_picture_work_free(work)
+	}
+}
+
+@(private = "file")
 editor_picture_work_free :: proc(work: ^Editor_Picture_Work) {
+	editor_pixels_release(work.source)
 	memory.free(work.ops, context.allocator)
 	memory.free(work.out, context.allocator)
 	memory.free(work, context.allocator)
@@ -994,51 +1178,88 @@ editor_filters_want :: proc(ed: ^Editor) {
 editor_filter_ask :: proc(ed: ^Editor, kind: Editor_Filter_Kind, amount: int) {
 	for f in collections.to_slice(&ed.filters) { if f.kind == kind && f.amount == amount do return }
 
-	work       := (memory.new(Editor_Filter_Work, context.allocator) or_else nil)
-	rgba, size := editor_pixels(ed)
-	work^       = {.rgba, .size, .kind, .amount, app = ed.app}
-	run :: proc(data: rawptr) {
-		work := (^Editor_Filter_Work)(data)
-		switch work.kind {
-		case .Mosaic: work.mosaic = edit_mosaic_make(work.rgba, work.size, work.amount, &work.cancel)
-		case .Blur: work.blurred, work.blurred_size, work.cell = edit_blur_make(work.rgba, work.size, work.amount, &work.cancel)
-		}
-		app := work.app // (read first: once ended, the editor may free the work)
-		work.ended.store(1, .Release)
-		sync.futex_broadcast(&work.ended)
-		app_wake(app)
-	}
-	if !tasks.add(ui.chores(), run, work) {
+	if collections.append(&ed.filters, Editor_Filter { .kind, .amount }) != .None do return
+	work := memory.new(Editor_Filter_Work) or { return }
+	link := ui.task_link(&ed.host.state)
+	if link == nil {
 		memory.free(work, context.allocator)
-		_ = collections.append(&ed.filters, Editor_Filter {.kind, .amount}) // (the chores are stopping: its box stays grey)
 		return
 	}
-	_ = collections.append(&ed.filters, Editor_Filter {.kind, .amount, .work})
+	work^ = {source = editor_pixels_retain(editor_current_pixels(ed)), .kind, .amount, .link}
+	run :: proc(data: rawptr) {
+		work := (^Editor_Filter_Work)(data)
+		link := work.link
+		defer ui.task_link_release(link)
+		if work.source != nil && !intrinsics.atomic_load(&work.cancel) {
+			shot := work.source.shot
+			switch work.kind {
+			case .Mosaic: work.mosaic = edit_mosaic_make(shot.rgba, shot.size, work.amount, &work.cancel)
+			case .Blur: work.blurred, work.blurred_size, work.cell = edit_blur_make(shot.rgba, shot.size, work.amount, &work.cancel)
+			}
+		}
+		if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
+			ui.task_link_wake(link)
+		} else {
+			editor_filter_work_free(work)
+		}
+	}
+	if !ui.chore_submit(run, work) {
+		ui.task_link_release(work.link)
+		editor_filter_work_free(work)
+		return
+	}
+	ed.filters.data[ed.filters.count - 1].work = work
 }
 
-// The filters whose tasks are done: a mosaic kept, a blurred copy made a texture.
+@(private = "file")
+editor_filter_work_free :: proc(work: ^Editor_Filter_Work) {
+	editor_pixels_release(work.source)
+	edit_mosaic_free(&work.mosaic)
+	memory.free(work.blurred, context.allocator)
+	memory.free(work, context.allocator)
+}
+
 @(private = "file")
 editor_filters_take :: proc(ed: ^Editor) {
 	for &f in collections.to_slice(&ed.filters) {
 		work := f.work
-		if work == nil || work.ended.load(.Acquire) == 0 do continue
+		if work == nil || intrinsics.atomic_load(&work.state) != .Done do continue
 		f.work = nil
 		switch work.kind {
 		case .Mosaic:
-			_ = collections.append(&ed.mosaics, work.mosaic)
+			if len(work.mosaic.colors) > 0 && collections.append(&ed.mosaics, work.mosaic) == .None {
+				work.mosaic, f.ready = {}, true
+			}
 		case .Blur:
 			w, h := work.blurred_size.x, work.blurred_size.y
 			most := render.max_texture_size(&ed.app.shared.r)
-			if w > 0 && h > 0 && w <= most && h <= most && len(work.blurred) >= w * h * 4 {
-				// (move blurred pixels without copying so Kept_Texture re-uploads them after rest or device loss)
-				_ = collections.append(&ed.blurs, Edit_Blur {radius = work.amount, cell = work.cell, size = work.blurred_size, rgba = work.blurred})
-				work.blurred = nil
-			} else {
-				memory.free(work.blurred, context.allocator)
+			if w > 0 && h > 0 && w <= most && h <= most && len(work.blurred) == w * h * EDIT_EXPORT_PIXEL_BYTES {
+				source := editor_pixels_own({rgba = work.blurred, size = work.blurred_size})
+				if source != nil {
+					work.blurred = nil
+					if collections.append(&ed.blurs, Edit_Blur { radius = work.amount, cell = work.cell, .source }) != .None {
+						editor_pixels_release(source)
+					} else {
+						f.ready = true
+						ed.asset_bindings_dirty = true
+						#if target.OS == .Darwin { ed.metal_assets.dirty = true }
+					}
+				}
 			}
 		}
-		memory.free(work, context.allocator)
-		ed.host.settle = max(ed.host.settle, 1)
+		editor_filter_work_free(work)
+		host.host_settle(&ed.host)
+	}
+}
+
+@(private = "file")
+editor_filters_retry :: proc(ed: ^Editor) {
+	ed.filters_revision = 0
+
+	#reverse for f, index in collections.to_slice(&ed.filters) {
+		if !f.ready && f.work == nil {
+			collections.unordered_remove(&ed.filters, index)
+		}
 	}
 }
 
@@ -1055,34 +1276,30 @@ editor_filters_pending :: proc(ed: ^Editor) -> bool {
 	return editor_filters_busy(ed)
 }
 
-// Before the picture goes: the tasks read it. What was made goes with it, and the pasted pictures' textures (no shape
-// of another picture names them).
+// A document owns its filters and its inserted images, including images still reachable through undo.
 @(private = "file")
 editor_filters_stop :: proc(ed: ^Editor) {
 	editor_filters_reset(ed)
 
 	for &img in collections.to_slice(&ed.images) {
 		render.kept_release(&img.kept)
-		memory.free(img.rgba, context.allocator)
+		#if target.OS == .Darwin { editor_metal_asset_drop(&img.metal) }
+		editor_pixels_release(img.source)
 	}
 
 	collections.clear(&ed.images)
 }
 
-// The filters of the picture shown let go (it goes, or its operations made another): the tasks that read it, told to
-// stop, each end within a row of cells, and are waited for. The next frame asks again for what the shapes need.
+// Stop delivery immediately. A worker can finish after the editor releases its reference.
 @(private = "file")
 editor_filters_reset :: proc(ed: ^Editor) {
 	for f in collections.to_slice(&ed.filters) {
 		work := f.work
 		if work == nil do continue
 		intrinsics.atomic_store(&work.cancel, true)
-
-		for work.ended.load(.Acquire) == 0 { sync.futex_wait(&work.ended, 0) }
-
-		edit_mosaic_free(&work.mosaic)
-		memory.free(work.blurred, context.allocator)
-		memory.free(work, context.allocator)
+		if _, abandoned := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); !abandoned {
+			editor_filter_work_free(work)
+		}
 	}
 
 	collections.clear(&ed.filters)
@@ -1093,11 +1310,13 @@ editor_filters_reset :: proc(ed: ^Editor) {
 
 	for &b in collections.to_slice(&ed.blurs) {
 		render.kept_release(&b.kept)
-		memory.free(b.rgba, context.allocator)
+		#if target.OS == .Darwin { editor_metal_asset_drop(&b.metal) }
+		editor_pixels_release(b.source)
 	}
 
 	collections.clear(&ed.blurs)
 	ed.filters_revision = 0
+	#if target.OS == .Darwin { ed.metal_assets.dirty = true }
 }
 
 ////////////////////////////////
@@ -1111,6 +1330,18 @@ editor_paste_begin :: proc(ed: ^Editor) {
 	editor_paste_stop(ed)
 	at := edit_view_centre(m)
 	if ed.has_pointer && edit_box_contains(m.view.canvas, ed.pointer) { at = edit_to_picture(m.view, ed.pointer) }
+	#if target.OS == .Darwin {
+		if ed.host.win != nil && !platform.is_offscreen(ed.host.win) {
+			editor_paste_native_darwin(ed, at)
+			return
+		}
+	}
+	#if target.OS == .Windows {
+		if ed.host.win != nil && !platform.is_offscreen(ed.host.win) {
+			editor_paste_windows(ed, at)
+			return
+		}
+	}
 	editor_paste_ask(ed, .Image, at)
 }
 
@@ -1119,38 +1350,48 @@ editor_paste_ask :: proc(ed: ^Editor, format: platform.Clipboard_Format, at: Edi
 	id := platform.clipboard_request(ed.host.win, format)
 	if id == 0 {
 		ed.paste = Editor_Paste_Idle {}
-		if format == .Image { editor_paste_ask(ed, .Text, at) } else { editor_paste_nothing(ed) }
+		editor_decode_problem(ed)
 		return
 	}
 	ed.paste = Editor_Paste_Asking {.id, .format, .at}
 }
 
 // The clipboard's answer (its text and bytes live until the next events: what is kept is copied here).
-@(private = "file")
 editor_paste_reply :: proc(ed: ^Editor, r: platform.Clipboard_Reply) {
+	if ed.close_due do return
 	s, asking := ed.paste.(Editor_Paste_Asking)
 	if !asking || r.id != s.id do return
 	ed.paste = Editor_Paste_Idle {}
 	switch s.format {
 	case .Image:
 		if !r.ok || len(r.data) == 0 { editor_paste_ask(ed, .Text, s.at); return }
-		work := (memory.new(Editor_Decode_Work, context.allocator) or_else nil)
-		work^ = {mime = (strings.clone(r.mime, context.allocator) or_else ""), data = (slice.clone(r.data, context.allocator) or_else nil), app = ed.app}
+		// The platform only lends event bytes. Bound the copy before the next event can invalidate them.
+		clipboard_image\ _limit :: 32 * 1024 * 1024 // Allow a 4K RGBA image with format headers.
+		clipboard_mime\  _limit :: 256 // Clipboard image types are short MIME names.
+		if len(r.data) > clipboard_image_limit || len(r.mime) > clipboard_mime_limit {
+			editor_decode_problem(ed)
+			return
+		}
+		work := memory.new(Editor_Decode_Work) or { editor_decode_problem(ed); return }
+		mime, mime_error    := strings.clone(r.mime, context.allocator)
+		data, data_error    := slice.clone(r.data, context.allocator)
+		work.mime, work.data = mime, data
+		if mime_error != .None || data_error != .None {
+			editor_decode_free(work)
+			editor_decode_problem(ed)
+			return
+		}
 		run :: proc(data: rawptr) {
 			work := (^Editor_Decode_Work)(data)
-			if img, ok := platform.clipboard_image_decode(work.mime, work.data); ok { work.rgba, work.size, work.ok = img.rgba, img.size, true }
-			app := work.app
-			if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
-				app_wake(app)
-				return
+			if intrinsics.atomic_load(&work.state) == .Running {
+				if img, ok := platform.clipboard_image_decode(work.mime, work.data); ok { work.rgba, work.size, work.ok = img.rgba, img.size, true }
 			}
-			// (the editor gave it up meanwhile: nobody takes it)
-			editor_decode_free(work)
+			editor_decode_publish(work)
 		}
-		if !tasks.add(ui.chores(), run, work) { editor_decode_free(work); return }
+		if !editor_decode_submit(ed, work, run) do return
 		ed.paste = Editor_Paste_Decoding {.work, at = s.at}
 	case .Text:
-		if !r.ok || !edit_paste_text(&ed.model, r.text, s.at) { editor_paste_nothing(ed) }
+		if !r.ok { editor_paste_nothing(ed) } else { editor_paste_text(ed, r.text, s.at) }
 	case .Html, .Files:
 	}
 }
@@ -1160,20 +1401,36 @@ editor_paste_nothing :: proc(ed: ^Editor) {
 	app_announce(ed.app, .Info, i18n.tr("Nothing to paste"), i18n.tr("The clipboard holds no picture and no text."), &ed.host)
 }
 
+@(private = "file")
+editor_paste_text :: proc(ed: ^Editor, text: string, at: Edit_Vec) {
+	if edit_paste_text(&ed.model, text, at) do return
+	if len(text) <= EDIT_PASTE_TEXT_BYTES && strings.trim_space(text) == "" {
+		editor_paste_nothing(ed)
+	} else {
+		app_announce(ed.app, .Bad, i18n.tr("The clipboard text could not be inserted"), "", &ed.host)
+	}
+}
+
 // The picture pasted or read, once decoded: a texture of its own, and a shape on the picture.
 @(private = "file")
 editor_paste_take :: proc(ed: ^Editor) {
+	if !edit_idle(&ed.model) do return
 	#partial switch s in ed.paste {
 	case Editor_Paste_Decoding:
 		if intrinsics.atomic_load(&s.work.state) != .Done do return
 		ed.paste = Editor_Paste_Idle {}
 		work    := s.work
 		defer editor_decode_free(work)
+		if work.empty { editor_paste_nothing(ed); return }
+		if work.text != "" {
+			editor_paste_text(ed, work.text, s.at)
+			return
+		}
 		if !work.ok {
 			app_announce(ed.app, .Bad, i18n.tr("The clipboard's picture cannot be read"), "", &ed.host)
 			return
 		}
-		editor_image_add(ed, work.rgba, work.size, s.at)
+		if editor_image_add(ed, work.rgba, work.size, s.at) { work.rgba = nil }
 	case Editor_Paste_Reading:
 		if intrinsics.atomic_load(&s.work.state) != .Done do return
 		ed.paste = Editor_Paste_Idle {}
@@ -1183,18 +1440,39 @@ editor_paste_take :: proc(ed: ^Editor) {
 			app_announce(ed.app, .Bad, i18n.tr("The picture cannot be read: it is not a PNG, JPEG, WebP or BMP file, or it is gone."), "", &ed.host)
 			return
 		}
-		editor_image_add(ed, work.rgba, work.size, s.at)
+		if editor_image_add(ed, work.rgba, work.size, s.at) { work.rgba = nil }
 	}
 }
 
-// Pixels (cloned for device recovery) on the picture: a texture of their own, and a shape centred on `at` (picture pixels).
-editor_image_add :: proc(ed: ^Editor, rgba: []u8, size: [2]int, at: Edit_Vec) {
+// On success the editor takes the decoded pixels. A failure leaves ownership with the caller.
+editor_image_add :: proc(ed: ^Editor, rgba: []u8, size: [2]int, at: Edit_Vec) -> bool {
 	most := render.max_texture_size(&ed.app.shared.r)
-	if size.x <= 0 || size.y <= 0 || size.x > most || size.y > most || len(rgba) < size.x * size.y * 4 { return }
-	ed.image_next += 1
-	_ = collections.append(&ed.images, Edit_Image {id = ed.image_next, .size, rgba = (slice.clone(rgba, context.allocator) or_else nil)})
-	edit_paste_image(&ed.model, ed.image_next, size, at)
-	ed.host.settle = max(ed.host.settle, 2)
+	if !edit_idle(&ed.model) || size.x <= 0 || size.y <= 0 || size.x > most || size.y > most || len(rgba) != size.x * size.y * EDIT_EXPORT_PIXEL_BYTES {
+		app_announce(ed.app, .Bad, i18n.tr("The image could not be inserted"), i18n.tr("The image is too large for the editor or its pixel data is incomplete."), &ed.host)
+		return false
+	}
+	source := editor_pixels_own({.rgba, .size})
+	if source == nil {
+		app_announce(ed.app, .Bad, i18n.tr("The image could not be inserted"), "", &ed.host)
+		return false
+	}
+	if collections.append(&ed.images, Edit_Image { .source }) != .None {
+		source.shot.rgba = nil
+		editor_pixels_release(source)
+		app_announce(ed.app, .Bad, i18n.tr("The image could not be inserted"), "", &ed.host)
+		return false
+	}
+	if !edit_paste_image(&ed.model, u32(ed.images.count), size, at) {
+		ed.images.count -= 1
+		source.shot.rgba = nil
+		editor_pixels_release(source)
+		app_announce(ed.app, .Bad, i18n.tr("The image could not be inserted"), "", &ed.host)
+		return false
+	}
+	ed.asset_bindings_dirty = true
+	#if target.OS == .Darwin { ed.metal_assets.dirty = true }
+	host.host_settle(&ed.host)
+	return true
 }
 
 // The paste let go (the picture goes, or a new Ctrl+V): a decoding or reading task is given up, without a wait.
@@ -1210,7 +1488,6 @@ editor_paste_stop :: proc(ed: ^Editor) {
 }
 
 // Where an inserted picture, pointer or emoji lands: under the pointer when it is on the canvas, else at its centre.
-@(private = "file")
 editor_insert_at :: proc(ed: ^Editor) -> Edit_Vec {
 	m := &ed.model
 	if ed.has_pointer && edit_box_contains(m.view.canvas, ed.pointer) { return edit_to_picture(m.view, ed.pointer) }
@@ -1218,35 +1495,98 @@ editor_insert_at :: proc(ed: ^Editor) -> Edit_Vec {
 }
 
 // The picture file at `path` (not kept) read and decoded by a task of the chores, then put on the picture at `at`.
-@(private = "file")
 editor_insert_path :: proc(ed: ^Editor, path: string, at: Edit_Vec) {
 	editor_paste_stop(ed)
-	work := (memory.new(Editor_Load_Work, context.allocator) or_else nil)
-	work^ = {path = (strings.clone(path, context.allocator) or_else ""), app = ed.app}
-	if !tasks.add(ui.chores(), editor_load_run, work) {
-		editor_load_free(work)
+	work := editor_load_submit(ed, path)
+	if work == nil {
+		app_announce(ed.app, .Bad, i18n.tr("The image could not be inserted"), "", &ed.host)
 		return
 	}
 	ed.paste = Editor_Paste_Reading {.work, .at}
 }
 
-// Ctrl+I: the system's dialog for a picture file (on the chores: it waits for the person); the file chosen is read.
-// An answer for an older ask, or for a picture gone since, is let go.
+@(private = "file")
+editor_load_submit :: proc(ed: ^Editor, path: string) -> ^Editor_Load_Work {
+	if path == "" do return nil
+	work     := memory.new(Editor_Load_Work) or { return nil }
+	work.path = strings.clone(path, context.allocator) or_else ""
+	if work.path != "" {
+		work.link = ui.task_link(&ed.host.state)
+		if work.link != nil && ui.chore_submit(editor_load_run, work) do return work
+		ui.task_link_release(work.link)
+	}
+	editor_load_free(work)
+	return nil
+}
+
+// The toolkit picker belongs to the window. An answer for an old document is discarded.
 @(private = "file")
 editor_insert_file :: proc(ed: ^Editor) {
-	Ask :: struct { app: ^App, editor, serial: u64, at: Edit_Vec }
-	ed.insert_serial += 1
-	patterns         := ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"]
-	filters := [1]platform.File_Filter {{i18n.tr("Pictures"), patterns[:]}}
-	ask     := (memory.new(Ask, context.allocator) or_else nil)
-	ask^     = {ed.app, ed.id, ed.insert_serial, editor_insert_at(ed)}
+	if (ed.insert_document != 0 && ed.insert_document == ed.id) || ui.file_dialog_shown(&ed.host.state) do return
+	if ui.file_dialogs(&ed.host.state) == .System || platform.dialog_test_hook != nil {
+		editor_insert_system(ed)
+		return
+	}
+	ed.insert_document = ed.id
+	ed.insert_at       = editor_insert_at(ed)
+	patterns := ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"]
+	filters  := [1]platform.File_Filter {{i18n.tr("Pictures"), patterns[:]}}
 	ui.file_dialog(&ed.host.state, .Open, { title = i18n.tr("Insert a picture"), filters = filters[:], remember_id = "cliche-insert" }, proc(r: platform.Dialog_Result, user: rawptr) {
-			ask := (^Ask)(user)
-			defer memory.free(ask, context.allocator)
-			ed := editor_find(ask.app, ask.editor)
-			if ed == nil || !ed.has_picture || ed.insert_serial != ask.serial do return
-			if r.status == .Chosen && len(r.paths) > 0 { editor_insert_path(ed, r.paths[0], ask.at) }
-		}, ask)
+			ed       := (^Editor)(user)
+			document := ed.insert_document
+			editor_insert_answer(ed, document, ed.insert_at, r)
+		}, ed)
+	if !ui.file_dialog_shown(&ed.host.state) && ed.insert_document == ed.id {
+		ed.insert_document = 0
+		editor_insert_problem(ed)
+	}
+}
+
+@(private = "file")
+editor_insert_answer :: proc(ed: ^Editor, document: u64, at: Edit_Vec, r: platform.Dialog_Result) {
+	if ed.insert_document != document do return
+	ed.insert_document = 0
+	if ed.close_due || !ed.has_picture || ed.id != document do return
+	if r.status == .Chosen && len(r.paths) > 0 {
+		editor_insert_path(ed, r.paths[0], at)
+	} else if r.status != .Cancelled {
+		editor_insert_problem(ed)
+	}
+}
+
+@(private = "file")
+editor_insert_system :: proc(ed: ^Editor) {
+	Ask :: struct { editor: ^Editor, document: u64, at: Edit_Vec, result: platform.Dialog_Result }
+	ask := memory.new(Ask) or { editor_insert_problem(ed); return }
+	ask^ = {editor = ed, document = ed.id, at = editor_insert_at(ed)}
+	work :: proc(data: rawptr) {
+		ask      := (^Ask)(data)
+		patterns := ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"]
+		ask.result = platform.open_file_dialog({title = i18n.tr("Insert a picture"),
+				filters = {{i18n.tr("Pictures"), patterns[:]}}, remember_id = "cliche-insert"})
+	}
+
+	free :: proc(data: rawptr) {
+		ask := (^Ask)(data)
+		platform.dialog_result_destroy(&ask.result)
+		memory.free(ask)
+	}
+
+	done :: proc(data: rawptr, _: u64) {
+		ask := (^Ask)(data)
+		defer free(data)
+		editor_insert_answer(ask.editor, ask.document, ask.at, ask.result)
+	}
+	if ui.task(&ed.host.state, work, done, ask, free) {
+		ed.insert_document = ed.id
+	} else {
+		editor_insert_problem(ed)
+	}
+}
+
+@(private = "file")
+editor_insert_problem :: proc(ed: ^Editor) {
+	app_announce(ed.app, .Bad, i18n.tr("The image could not be inserted"), "", &ed.host)
 }
 
 // Ctrl+Shift+I: the newest screenshot of the history whose file is there, read and put on the picture.
@@ -1260,11 +1600,50 @@ editor_insert_last :: proc(ed: ^Editor) {
 		return
 	}
 
+	if !ed.app.history_window.loaded {
+		message := ed.app.image_only ?i18n.tr("History is not available in this window."): i18n.tr("The capture history is still loading. Try again.")
+		app_announce(ed.app, .Info, i18n.tr("Cannot insert the last screenshot"), message, &ed.host)
+		return
+	}
 	app_announce(ed.app, .Info, i18n.tr("No screenshot"), i18n.tr("The history has no screenshot with its file."), &ed.host)
+}
+
+editor_decode_submit :: proc(ed: ^Editor, work: ^Editor_Decode_Work, run: tasks.Work) -> bool {
+	work.link = ui.task_link(&ed.host.state)
+	if work.link != nil && ui.chore_submit(run, work) do return true
+	ui.task_link_release(work.link)
+	editor_decode_free(work)
+	editor_decode_problem(ed)
+	return false
+}
+
+editor_decode_problem :: proc(ed: ^Editor) {
+	app_announce(ed.app, .Bad, i18n.tr("The clipboard's picture cannot be read"), "", &ed.host)
+}
+
+editor_read_clipboard :: proc(work: ^Editor_Decode_Work, window: ^platform.Window) {
+	if intrinsics.atomic_load(&work.state) != .Running do return
+	if image, ok := platform.clipboard_get_image(window); ok {
+		work.rgba, work.size, work.ok = image.rgba, image.size, true
+	} else {
+		work.text  = platform.get_clipboard(window)
+		work.empty = work.text == ""
+	}
+}
+
+editor_decode_publish :: proc(work: ^Editor_Decode_Work) {
+	link := work.link
+	defer ui.task_link_release(link)
+	if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
+		ui.task_link_wake(link)
+	} else {
+		editor_decode_free(work)
+	}
 }
 
 @(private = "file")
 editor_decode_free :: proc(work: ^Editor_Decode_Work) {
+	memory.free(work.text, context.allocator)
 	memory.free(work.mime, context.allocator)
 	memory.free(work.data, context.allocator)
 	memory.free(work.rgba, context.allocator)
@@ -1290,7 +1669,6 @@ editor_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 
 // The window's close (its title bar's, Alt+F4): a file being read, or one that could not be, closes at once; a picture
 // asks first when it has changes (editor_close_asked), its question drawn.
-@(private = "file")
 editor_host_close :: proc(h: ^host.Host) {
 	ed := (^Editor)(h.user)
 	editor_close_asked(ed)
@@ -1303,7 +1681,7 @@ editor_host_close :: proc(h: ^host.Host) {
 editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	ed := (^Editor)(h.user)
 	#if target.OS == .Darwin {
-		if ed.app.image_only && !platform.is_offscreen(h.win) { editor_menu_input_darwin(ed) }
+		if !platform.is_offscreen(h.win) { editor_menu_input_darwin(ed) }
 	}
 	m   := &ed.model
 	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
@@ -1315,8 +1693,9 @@ editor_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Even
 		}
 	}
 
-	if !ed.has_picture do return events
-	blocked   := editor_views_open(ed) || ed.drop_due || ed.exporting || ed.export_wait || ui.menu_any_open()
+	if !ed.has_picture || ed.close_due do return events
+	blocked := editor_views_open(ed) || ed.drop_due || ed.exporting || ed.export_wait || ed.print_work != nil || ed.picture_failed ||
+	editor_picture_pending(ed) || ui.menu_any_open()
 	_, typing := m.mode.(Edit_Typing)
 
 	for e in events {
@@ -1393,24 +1772,35 @@ editor_drop_event :: proc(ed: ^Editor, e: platform.Event) {
 		d := platform.drop_data(win, offer)
 		if d == nil do return
 		#if target.OS == .Darwin {
-			if ed.app.image_only {
-				if .Copy not_in e.drop_allowed || editor_closing_darwin(ed) do return
-				paths := collections.to_slice(&d.files)
-				open, left_out := drop_pictures(paths[:min(len(paths), EDITOR_DROP_MOST)])
-				accepted       := editor_queue_documents_darwin(&ed.drops, open)
-				if left_out { app_announce(ed.app, .Info, i18n.tr("Only pictures open here"), i18n.tr("PNG, JPEG, WebP and BMP files, each in an editor of its own."), &ed.host) }
-				if !accepted || len(paths) > EDITOR_DROP_MOST { editor_documents_left_out_darwin(ed) }
-				return
-			}
+			if .Copy not_in e.drop_allowed || editor_closing_darwin(ed) do return
 		}
-		open, left_out := drop_pictures(collections.to_slice(&d.files))
-
-		for p in open { _ = collections.append(&ed.drops, (strings.clone(p, context.allocator) or_else "")) }
-
+		paths := collections.to_slice(&d.files)
+		open, left_out := drop_pictures(paths[:min(len(paths), EDITOR_DROP_MOST)])
 		if left_out { app_announce(ed.app, .Info, i18n.tr("Only pictures open here"), i18n.tr("PNG, JPEG, WebP and BMP files, each in an editor of its own."), &ed.host) }
+		if !editor_queue_paths(&ed.drops, open) || len(paths) > EDITOR_DROP_MOST {
+			app_announce(ed.app, .Info, i18n.tr("Some images did not open"), i18n.tr("Open the remaining images in a separate request."), &ed.host)
+		}
 	case .Drop_Leave:
 		platform.drop_data_release(win, offer)
 	}
+}
+
+// Each event batch opens only a bounded number of windows.
+editor_queue_paths :: proc(queue: ^collections.Array(string), paths: []string) -> bool {
+	remaining := max(EDITOR_DROP_MOST - queue.count, 0)
+	accepted  := len(paths) <= remaining
+
+	for path in paths[:min(len(paths), remaining)] {
+		if path == "" do continue
+		copy, err := strings.clone(path, context.allocator)
+		if err != .None { accepted = false; continue }
+		if collections.append(queue, copy) != .None {
+			memory.free(copy, context.allocator)
+			accepted = false
+		}
+	}
+
+	return accepted
 }
 
 // Open queued paths after the frame, so the current picture keeps its edits.
@@ -1426,23 +1816,23 @@ editor_open_queued_paths :: proc(ed: ^Editor, queue: ^collections.Array(string),
 	}
 
 	#if target.OS == .Darwin {
-		if ed.app.image_only {
-			closing := editor_closing_darwin(ed)
-			if closing && !finder do return
+		closing := editor_closing_darwin(ed)
+		if closing && !finder do return
+		reuse := !closing && ed.file_panel == nil && !ed.has_picture && !editor_file_loading(ed)
 
-			for path in collections.to_slice(&paths) {
-				if !closing && ed.file_panel == nil && !ed.has_picture && !editor_file_loading(ed) {
-					editor_load_file(ed, path)
-				} else {
-					editor_open_file(ed.app, path, headless = platform.is_offscreen(ed.host.win))
+		for path in collections.to_slice(&paths) {
+			if reuse {
+				reuse = false
+				editor_load_file(ed, path)
+			} else {
+				if !editor_open_file(ed.app, path, headless = platform.is_offscreen(ed.host.win)) {
+					app_announce(ed.app, .Bad, i18n.tr("The image could not be opened"), path, &ed.host)
 				}
 			}
-
-			return
 		}
+	} else {
+		for p in collections.to_slice(&paths) { editor_open_file(ed.app, p, headless = platform.is_offscreen(ed.host.win)) }
 	}
-
-	for p in collections.to_slice(&paths) { editor_open_file(ed.app, p) }
 }
 
 // The cursor of the canvas where the pointer is: what a press there would do. (On a move, not at each frame.)
@@ -1506,17 +1896,25 @@ handle_cursor :: proc(h: Edit_Handle) -> platform.Cursor {
 // disabled and back at each Copy. editor_action refuses a press meanwhile.
 editor_action_enabled :: proc(ed: ^Editor, a: Editor_Action) -> bool {
 	m := &ed.model
-	if ed.app != nil && ed.app.image_only {
-		save := a == .Save
-		#if target.OS == .Darwin {
-			save = save || a == .Save_As
+	#if target.OS == .Darwin {
+		if ed.print_work != nil && a != .Close do return false
+		if ed.app != nil && editor_closing_darwin(ed) && a != .Close && a != .Keys do return false
+		if ed.file_panel != nil && a != .Close do return false
+		if a == .Save || a == .Save_As {
+			if ed.png_save.id != 0 || ed.save_path != "" || ed.exporting do return false
 		}
-		if save do return ed.has_picture && ed.png_save.id == 0 && ed.save_path == "" && !ed.exporting && !ed.export_wait &&
-		ed.file_panel == nil && !ed.close_due && !ed.drop_due && !ed.close_after_export
-		if a not_in EDITOR_IMAGE_ACTIONS do return false
+		if ed.app != nil && ed.app.image_only && a == .Done do return false
+	} else {
+		if ed.app != nil && ed.app.image_only {
+			if a == .Save do return ed.has_picture && ed.png_save.id == 0 && !ed.exporting && !ed.export_wait && !ed.close_due
+			if a not_in EDITOR_IMAGE_ACTIONS do return false
+		}
 	}
+	if a == .Done && ed.app != nil && ed.ask.run == 0 && target.OS == .Darwin do return false
 	if !ed.has_picture || ed.export_wait || ed.done_due { return a == .Close || a == .Keys }
 	#partial switch a {
+	case .Print:
+		#if target.OS == .Darwin { return editor_print_enabled_darwin(ed) }
 	case .Undo: return edit_can_undo(m)
 	case .Redo: return edit_can_redo(m)
 	case .Paste, .Insert_File, .Insert_Last, .Insert_Cursor: return edit_idle(m)
@@ -1539,13 +1937,7 @@ editor_action_enabled :: proc(ed: ^Editor, a: Editor_Action) -> bool {
 @(nonblocking)
 editor_action :: proc(ed: ^Editor, a: Editor_Action) {
 	m := &ed.model
-	if ed.app != nil && ed.app.image_only {
-		supported := a in EDITOR_IMAGE_ACTIONS
-		#if target.OS == .Darwin {
-			supported = supported || a == .Save_As
-		}
-		if !supported do return
-	}
+	if !editor_action_enabled(ed, a) do return
 	// (the export draws the document at its next frame: nothing changes it before, nothing starts another)
 	if ed.exporting && a != .Close && a != .Keys do return
 	switch a {
@@ -1574,7 +1966,12 @@ editor_action :: proc(ed: ^Editor, a: Editor_Action) {
 	case .Zoom_Fit: edit_view_fit(m)
 	case .Zoom_Actual: edit_view_zoom_to(m, 1)
 	case .Paste, .Insert_File, .Insert_Last, .Auto_Crop, .Copy, .Save, .Save_As, .Upload, .Pin, .Print, .Done:
-		if ed.action_due == nil { ed.action_due = a }
+		if ed.action_due == nil {
+			#if target.OS == .Darwin {
+				if a == .Print { ed.print_owner = platform.darwin_file_panel_owner(ed.host.win) }
+			}
+			ed.action_due = a
+		}
 	case .Close: editor_close_asked(ed)
 	case .Keys: ui.shortcuts_sheet_open(&ed.sheet, slice.enumerated_array(&EDITOR_ACTIONS), i18n.tr("The editor's keys"))
 	case .Nudge: edit_nudge(m, {1, 0})
@@ -1587,12 +1984,13 @@ editor_action_take :: proc(ed: ^Editor) {
 	if !pending do return
 	ed.action_due = nil
 	#if target.OS == .Darwin {
-		if ed.app != nil && ed.app.image_only && editor_closing_darwin(ed) do return
+		if editor_closing_darwin(ed) do return
 	}
 	if !editor_action_enabled(ed, a) do return
 	#partial switch a {
 	case .Paste: editor_paste_begin(ed)
-	case .Insert_File: editor_insert_file(ed)
+	case .Insert_File:
+		#if target.OS == .Darwin { editor_pick_insert_darwin(ed) } else { editor_insert_file(ed) }
 	case .Insert_Last: editor_insert_last(ed)
 	case .Auto_Crop: editor_trim_begin(ed)
 	case .Copy: editor_export_start(ed, .Copy)
@@ -1603,12 +2001,15 @@ editor_action_take :: proc(ed: ^Editor) {
 		editor_export_start(ed, .Save)
 	case .Save_As:
 		#if target.OS == .Darwin {
-			if ed.app.image_only { editor_pick_save_darwin(ed); break }
+			editor_pick_save_darwin(ed)
+			break
 		}
 		editor_save_as_begin(ed)
 	case .Upload: editor_export_start(ed, .Upload)
 	case .Pin: editor_export_start(ed, .Pin)
-	case .Print: editor_export_start(ed, .Print)
+	case .Print:
+		#if target.OS == .Darwin { if editor_views_open(ed) do return }
+		editor_export_start(ed, .Print)
 	case .Done: editor_export_start(ed, .Done)
 	}
 	editor_hover(ed)
@@ -1619,9 +2020,12 @@ editor_action_take :: proc(ed: ^Editor) {
 editor_close_asked :: proc(ed: ^Editor) {
 	if ed.done_due do return
 	#if target.OS == .Darwin {
-		if ed.app != nil && ed.app.image_only {
-			ed.action_due, ed.open_due = nil, false
+		ed.action_due, ed.open_due = nil, false
+		if ed.print_work != nil || editor_print_export_darwin(ed) {
+			ed.print_cancel_due = true
+			return
 		}
+		ed.print_owner = 0
 	}
 	// (a Copy, Save or Upload is waiting on filters or GPU readback: finish handing it to the worker, then close)
 	if ed.exporting || ed.export_wait || ed.png_save.id != 0 {
@@ -1638,10 +2042,16 @@ editor_close_deferred :: proc(ed: ^Editor) {
 	editor_close_asked(ed)
 }
 
+editor_original :: proc(ed: ^Editor) -> bool {
+	doc     := &ed.model.doc
+	_, idle := ed.paste.(Editor_Paste_Idle)
+	return idle && ed.trim_work == nil && !doc.has_crop && doc.shapes.count == 0 && doc.ops.count == 0
+}
+
 // The picture flattened for `purpose`. A text being typed is kept first. Done with nothing changed hands the picture as
 // it was taken: nothing to draw. While a mosaic or a blurred copy is still made, the export waits for it (its box would
 // be a grey block in the file): editor_after_frame starts it then. A Save as whose export cannot start lets its path go.
-editor_export_start :: proc(ed: ^Editor, purpose: Edit_Export_Purpose) {
+editor_export_start :: proc(ed: ^Editor, purpose: Edit_Export_Purpose, retry_assets: bool = true) {
 	m := &ed.model
 	if !ed.has_picture || ed.exporting || ed.export_wait || ed.done_due {
 		if purpose == .Save_As { editor_save_as_stop(ed) }
@@ -1652,25 +2062,33 @@ editor_export_start :: proc(ed: ^Editor, purpose: Edit_Export_Purpose) {
 		if purpose == .Save_As { editor_save_as_stop(ed) }
 		return
 	}
-	if purpose == .Done && !edit_changed(m) {
-		// (after the frame, not in this build: the run may open another editor's window)
-		ed.done_due = true
+	if ed.picture_failed && ed.picture_failed_revision == m.doc.revision {
+		ed.export.error = .Transform
+		editor_export_failed(ed, purpose)
 		return
 	}
-	if purpose == .Copy && (ed.app == nil || !ed.app.image_only) && !edit_changed(m) && len(ed.shot.rgba) > 0 {
-		// (unedited picture: skip GPU offscreen render and readback, encode directly off the main thread)
-		copy_shot := Shot {
-			rgba   = (slice.clone(ed.shot.rgba, context.allocator) or_else nil),
-			size   = ed.shot.size,
-			source = ed.shot.source,
-			scale  = ed.shot.scale,
+	if ed.source != nil && editor_original(ed) {
+		#if target.OS == .Darwin {
+			if purpose == .Print {
+				editor_print_start_darwin(ed, {}, ed.source)
+				return
+			}
 		}
-		worker_send(&ed.app.worker, Job_Copy_Encode {editor = ed.id, shot = copy_shot})
+		if purpose == .Done && intrinsics.atomic_load(&ed.source.refs) == 1 {
+			ed.done_due = true
+		} else if !editor_export_join(ed, purpose, original = ed.source) {
+			editor_export_failed(ed, purpose, i18n.tr(WORKER_BUSY_TEXT))
+		}
 		return
 	}
 	ed.color_target = .None
+	if retry_assets {
+		editor_filters_retry(ed)
+		#if target.OS == .Darwin { editor_metal_assets_retry(ed) }
+	}
 	// (the picture its operations make, then its filters: the file shows what the canvas will)
-	if editor_picture_pending(ed) || editor_filters_pending(ed) || editor_texture_pending(ed) {
+	if !editor_picture_pending(ed) && !ed.picture_failed { editor_filters_want(ed) }
+	if editor_render_pending(ed) {
 		ed.export_wait, ed.export_wait_for = true, purpose
 		ed.host.settle = max(ed.host.settle, 2)
 		return
@@ -1685,59 +2103,87 @@ editor_export_start :: proc(ed: ^Editor, purpose: Edit_Export_Purpose) {
 // The flattened picture, once read back: to the workflow, the clipboard or a file.
 @(private = "file")
 editor_export_poll :: proc(ed: ^Editor) {
-	app     := ed.app
+	app := ed.app
+	if editor_export_join_take(ed) do return
 	status  := edit_export_poll(&app.shared.r, &ed.export)
 	purpose := ed.export.purpose
 	#if target.OS == .Darwin {
-		editor_export_deadline_darwin(ed, ed.export.recorded && status == .Pending)
-	}
-	shot: Shot
-	if status == .Ready {
-		#if target.OS == .Darwin {
-			if app.image_only {
-				ed.exporting = false
-				editor_export_submit_darwin(ed)
-				return
-			}
-		}
-		shot = edit_export_shot(&ed.export, ed.shot.source)
-		if shot.rgba == nil { status = .Failed }
+		editor_export_deadline_darwin(ed, status == .Pending)
 	}
 	switch status {
-	case .Pending, .None:
-		ed.host.settle = max(ed.host.settle, 2) // (frames go on until the copy is read)
-		return
-	case .Failed:
-		edit_export_free(&app.shared.r, &ed.export)
-		ed.exporting = false
-		if app.image_only && purpose == .Save {
-			ed.close_after_export = false
-			memory.free(ed.save_path, context.allocator)
-			ed.save_path = ""
-		}
-		if purpose == .Save_As { editor_save_as_stop(ed) }
-		if app.image_only && purpose == .Save {
-			app_announce(app, .Bad, i18n.tr("Not saved"), i18n.tr("The picture could not be made"), &ed.host)
-		} else {
-			app_announce(app, .Bad, i18n.tr("The picture could not be made"), purpose == .Done ?i18n.tr("Nothing was done with it."): "", &ed.host)
-		}
-		return
 	case .Ready:
+		#if target.OS == .Darwin {
+			editor_export_submit_darwin(ed)
+		} else {
+			if !editor_export_join(ed, purpose) { editor_export_failed(ed, purpose, i18n.tr(WORKER_BUSY_TEXT)) }
+		}
+	case .Pending, .None:
+		host.host_settle(&ed.host)
+	case .Failed:
+		editor_export_failed(ed, purpose)
 	}
+}
+
+editor_export_failed :: proc(ed: ^Editor, purpose: Edit_Export_Purpose, detail: string = "") {
+	problem := switch ed.export.error {
+	case .None: i18n.tr("The picture could not be made")
+	case .Asset: i18n.tr("An image or a redaction could not be rendered. The edits are still open.")
+	case .Size: i18n.tr("The rendered pixels do not match the picture size. The edits are still open.")
+	case .Transform: i18n.tr("Undo the failed picture change before exporting.")
+	case .Render: i18n.tr("The renderer could not export all effects. Try a smaller shadow or undo the last change.")
+	}
+	if detail != "" { problem = detail }
+	edit_export_free(&ed.app.shared.r, &ed.export)
+	#if target.OS == .Darwin {
+		editor_export_deadline_darwin(ed, false)
+		if purpose == .Print { ed.print_owner = 0 }
+	}
+	ed.exporting, ed.export_wait, ed.close_after_export = false, false, false
+	if purpose == .Save_As { editor_save_as_stop(ed) }
+	if purpose == .Save || purpose == .Save_As {
+		memory.free(ed.save_path, context.allocator)
+		ed.save_path = ""
+		app_announce(ed.app, .Bad, i18n.tr("Not saved"), problem, &ed.host)
+	} else {
+		app_announce(ed.app, .Bad, i18n.tr("The picture could not be exported"), problem, &ed.host)
+	}
+}
+
+editor_export_finish :: proc(ed: ^Editor, purpose: Edit_Export_Purpose, shot: Shot) {
+	app         := ed.app
 	ed.exporting = false
 	switch purpose {
 	case .Done:
 		editor_done(ed, shot)
 	case .Copy:
 		// (its PNG is made on the worker: editor_copied puts it on the clipboard)
-		worker_send(&app.worker, Job_Copy_Encode {editor = ed.id, .shot})
+		if !worker_send(&app.worker, Job_Copy_Encode { editor = ed.id, .shot }) {
+			ed.close_after_export = false
+			app_announce(app, .Bad, i18n.tr("The picture cannot go to the clipboard"), i18n.tr(WORKER_BUSY_TEXT), &ed.host)
+		}
 	case .Save:
-		save_submit(app, Job_Save {editor = ed.id, .shot, folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
+		#if target.OS == .Darwin {
+			if app.image_only {
+				editor_save_png_darwin(ed, {.shot})
+				return
+			}
+		}
+		folder, folder_error   := strings.clone(app.settings.folder, context.allocator)
+		pattern, pattern_error := strings.clone(app.settings.name_pattern, context.allocator)
+		if folder_error != .None || pattern_error != .None {
+			memory.free(folder)
+			memory.free(pattern)
+			discarded := shot
+			shot_free(&discarded)
+			editor_export_failed(ed, .Save, i18n.tr(FLOW_ERROR_TEXT[.Not_Saved]))
+			return
+		}
+		attempt := save_submit(app, Job_Save {editor = ed.id, .shot, .folder, .pattern})
+		if attempt.id == 0 { editor_export_failed(ed, .Save, i18n.tr(WORKER_BUSY_TEXT)) }
 	case .Save_As:
 		editor_save_as_write(ed, shot)
 	case .Upload:
-		app_announce(app, .Info, i18n.tr("Uploading…"), "", &ed.host)
-		worker_send(&app.worker, Job_Upload {editor = ed.id, .shot, uploader = (strings.clone(app.settings.uploader, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
+		editor_upload_submit(ed, shot)
 	case .Pin:
 		// (as large on the screen as the picture it came from: its pixels per logical pixel; after the frame: its window
 		// may open now)
@@ -1773,7 +2219,7 @@ editor_build :: proc(h: ^host.Host, _: host.Vec2) {
 		return
 	}
 	#if target.OS == .Darwin {
-		if ed.app.image_only && !ui.menu_any_open() && editor_open_enabled_darwin(ed) && ui.command_pressed(EDITOR_OPEN_DARWIN) {
+		if !ui.menu_any_open() && editor_open_enabled_darwin(ed) && ui.command_pressed(EDITOR_OPEN_DARWIN) {
 			ed.open_due = true
 		}
 	}
@@ -1788,9 +2234,9 @@ editor_build :: proc(h: ^host.Host, _: host.Vec2) {
 	// (the window's commands first: the palette, the keys, close, whatever has the keyboard (a shape's text, the colour's
 	// field), during an export and over a dialog too; not while a menu is open: its keys are its own until it closes)
 	// (the palette given what can act now, then its keys: Ctrl+K and Ctrl+Shift+P are the toolkit's)
-	if !ed.app.image_only { editor_palette_feed(ed) }
+	if target.OS == .Darwin || !ed.app.image_only { editor_palette_feed(ed) }
 	if !ui.menu_any_open() {
-		if !ed.app.image_only { ui.palette_keys(&ed.palette) }
+		if target.OS == .Darwin || !ed.app.image_only { ui.palette_keys(&ed.palette) }
 
 		for a in Editor_Action {
 			if EDITOR_ACTIONS[a].scope != .Window do continue
@@ -1799,7 +2245,7 @@ editor_build :: proc(h: ^host.Host, _: host.Vec2) {
 	}
 	// (the palette's choice before the content: a command chosen shows in this frame. A view's move acts in
 	// palette_chosen itself; a command is an index in the table: an action)
-	if !ed.app.image_only {
+	if target.OS == .Darwin || !ed.app.image_only {
 		if c, ok := ui.palette_chosen(&ed.palette); ok {
 			if i, is := ui.palette_chosen_command(&ed.palette, c); is { editor_action(ed, Editor_Action(i)) }
 		}
@@ -1808,6 +2254,12 @@ editor_build :: proc(h: ^host.Host, _: host.Vec2) {
 	// is open: its field takes a colour's letters)
 	_, typing := m.mode.(Edit_Typing)
 	dialog    := editor_views_open(ed) || ed.drop_due || ed.color_target != .None
+	#if target.OS == .Darwin {
+		if !dialog && (ed.exporting || ed.export_wait) && ui.key_press(.Escape) { ed.export_cancel_due = true }
+		if !dialog && typing && ui.command_pressed(EDITOR_ACTIONS[.Print], !editor_action_enabled(ed, .Print)) {
+			editor_action(ed, .Print)
+		}
+	}
 	if !dialog && !typing && !ed.exporting && !ed.export_wait {
 		if ui.key_press(.Escape) {
 			if !edit_deselect(m) { editor_close_asked(ed) }
@@ -1869,7 +2321,7 @@ editor_waiting :: proc(ed: ^Editor, em: f32) {
 				}
 			}
 			#if target.OS == .Darwin {
-				if ed.app.image_only && editor_open_enabled_darwin(ed) {
+				if editor_open_enabled_darwin(ed) {
 					if ui.button("editor_open", i18n.tr("Open…")).clicked ||
 					ui.command_pressed(EDITOR_OPEN_DARWIN) {
 						ed.open_due = true
@@ -1956,7 +2408,7 @@ editor_text_field :: proc(ed: ^Editor, em: f32) {
 editor_tool_buttons :: proc(ed: ^Editor, tools: []Edit_Tool) {
 	for t in tools {
 		a := Editor_Action(int(Editor_Action.Tool_Select) + int(t))
-		if ui.toolbar_tool(fmt.temp("tool{}", int(t)), { command = EDITOR_ACTIONS[a], on = ed.model.tool == t }) { editor_action(ed, a) }
+		if ui.toolbar_tool(fmt.temp("tool{}", int(t)), { command = EDITOR_ACTIONS[a], on = ed.model.tool == t, disabled = !editor_action_enabled(ed, a) }) { editor_action(ed, a) }
 	}
 }
 
@@ -1965,8 +2417,7 @@ editor_tool_buttons :: proc(ed: ^Editor, tools: []Edit_Tool) {
 // window wraps it onto more lines, each property whole.
 @(private)
 editor_tools_bar :: proc(ed: ^Editor, em: f32) {
-	side       := math.round(em * EDITOR_BAR_SIDE_EM)
-	foreground := ed.app != nil && ed.app.image_only
+	side := math.round(em * EDITOR_BAR_SIDE_EM)
 	// (as tall as its lines: the canvas takes what is left)
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X})
 	if ui.row(id = "###tools_row") {
@@ -1979,24 +2430,18 @@ editor_tools_bar :: proc(ed: ^Editor, em: f32) {
 			if ui.toolbar_group("annotations", { title = i18n.tr("Annotations") }) {
 				editor_tool_buttons(ed, {.Text, .Balloon, .Highlighter})
 			}
-			if !foreground {
-				if ui.toolbar_group("redaction", { title = i18n.tr("Redaction") }) {
-					editor_tool_buttons(ed, {.Pixelate, .Blur, .Eraser})
-				}
+			if ui.toolbar_group("redaction", { title = i18n.tr("Redaction") }) {
+				editor_tool_buttons(ed, {.Pixelate, .Blur, .Eraser})
 			}
 			if ui.toolbar_group("emphasis", { title = i18n.tr("Emphasis") }) {
 				editor_tool_buttons(ed, {.Magnify, .Step})
 			}
 			if ui.toolbar_group("picture_tools", { title = i18n.tr("Picture") }) {
-				editor_tool_buttons(ed, {.Crop})
-				if !foreground {
-					editor_tool_buttons(ed, {.Cut_Out})
-					// (each opens its menu, built outside the bar: editor_menus)
-					ui.toolbar_tool("insert", {label = i18n.tr("Insert a picture, a pointer, an emoji"), icon = lucide.IMAGE_PLUS, menu = EDITOR_INSERT_MENU})
-					ui.toolbar_tool("picture", {label = i18n.tr("Turn, mirror, resize or trim the picture"), icon = lucide.IMAGE, menu = EDITOR_PICTURE_MENU})
-				}
+				editor_tool_buttons(ed, {.Crop, .Cut_Out})
+				ui.toolbar_tool("insert", {label = i18n.tr("Insert a picture, a pointer, an emoji"), icon = lucide.IMAGE_PLUS, menu = EDITOR_INSERT_MENU})
+				ui.toolbar_tool("picture", {label = i18n.tr("Turn, mirror, resize or trim the picture"), icon = lucide.IMAGE, menu = EDITOR_PICTURE_MENU})
 			}
-			if ui.disabled(foreground && (ed.exporting || ed.export_wait)) { editor_properties(ed, em, side) }
+			if ui.disabled(ed.exporting || ed.export_wait) { editor_properties(ed, em, side) }
 		}
 		ui.space(ui.SPACE_2)
 	}
@@ -2022,9 +2467,16 @@ editor_actions_bar :: proc(ed: ^Editor, _: f32) {
 				}
 			}
 			if ui.toolbar_group("output", { title = i18n.tr("Picture") }) {
+				#if target.OS == .Darwin {
+					if ed.app != nil && ui.toolbar_tool("open", { command = EDITOR_OPEN_DARWIN, words = true, disabled = !editor_open_enabled_darwin(ed) }) { ed.open_due = true }
+					if ed.exporting || ed.export_wait {
+						if ui.toolbar_tool("cancel_export", { label = i18n.tr("Cancel export"), words = true, icon = lucide.X }) {
+							ed.export_cancel_due = true
+						}
+					}
+				}
 				if foreground {
 					#if target.OS == .Darwin {
-						if ui.toolbar_tool("open", { command = EDITOR_OPEN_DARWIN, words = true, disabled = !editor_open_enabled_darwin(ed) }) { ed.open_due = true }
 						if editor_capture_list_enabled_darwin(ed) &&
 						len(ed.screen_capture.displays.items) == 0 && ed.screen_capture.problem == "" {
 							if ui.toolbar_tool("capture", { label = i18n.tr("Screen Capture…"), words = true }) { ed.screen_capture.action = .List }
@@ -2043,7 +2495,7 @@ editor_actions_bar :: proc(ed: ^Editor, _: f32) {
 			}
 			// (Cancel ends the workflow's step as given up: what hangs on its "cancelled" runs, what needs its picture does
 			// not; Cancel and Done never part)
-			if !foreground {
+			if !foreground && (target.OS != .Darwin || ed.app == nil || ed.ask.run != 0) {
 				if ui.toolbar_group("end", { pinned = true }) {
 					// The palette's Shift+Enter on Close or Done comes here.
 					if ui.toolbar_tool("cancel", { label = i18n.tr("Cancel"), words = true, command = EDITOR_ACTIONS[.Close] }) { editor_action(ed, .Close) }
@@ -2106,7 +2558,7 @@ editor_menus :: proc(ed: ^Editor) {
 		item(ed, .Insert_Last)
 		item(ed, .Insert_Cursor)
 		ui.menu_separator()
-		if ui.menu_submenu(i18n.tr("Emoji"), icon = lucide.STICKER, disabled = !edit_idle(&ed.model)) {
+		if ui.menu_submenu(i18n.tr("Emoji"), icon = lucide.STICKER, disabled = ed.exporting || ed.export_wait || !edit_idle(&ed.model)) {
 			for e, i in EDIT_STICKERS {
 				if ui.menu_item(fmt.temp("{}   {}", e, i18n.tr(EDITOR_STICKER_NAMES[i]))).clicked { edit_add_sticker(&ed.model, e, editor_insert_at(ed)) }
 			}
@@ -2598,18 +3050,25 @@ editor_size_apply :: proc(ed: ^Editor) {
 @(private = "file")
 editor_texture_pending :: proc(ed: ^Editor) -> bool {
 	#if target.OS == .Darwin {
-		if ed.app != nil && ed.app.image_only do return editor_metal_pending(ed)
+		if ed.app != nil do return editor_metal_assets_pending(ed)
 	}
 	return false
+}
+
+editor_render_pending :: proc(ed: ^Editor) -> bool {
+	_, inserting := ed.paste.(Editor_Paste_Idle)
+	return !inserting || ed.trim_work != nil || editor_picture_pending(ed) || editor_filters_busy(ed) || editor_texture_pending(ed)
 }
 
 @(private = "file")
 editor_canvas_texture :: proc(ed: ^Editor, renderer: ^render.Renderer) -> render.Texture {
 	#if target.OS == .Darwin {
-		if ed.app.image_only { return editor_metal_texture(ed, renderer) }
+		if ed.picture != nil { return render.metal_kept_texture(renderer, &ed.tex, ed.metal_picture.prepared) }
+		return editor_metal_texture(ed, renderer)
+	} else {
+		rgba, size := editor_pixels(ed)
+		return render.kept_texture(renderer, &ed.tex, rgba, size.x, size.y, mips = true)
 	}
-	rgba, size := editor_pixels(ed)
-	return render.kept_texture(renderer, &ed.tex, rgba, size.x, size.y, mips = true)
 }
 
 // The canvas' draw: the picture and its shapes, the crop, the selection's handles; then the export, when one is due.
@@ -2621,17 +3080,11 @@ editor_canvas_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	if !ed.has_picture do return
 	tex := editor_canvas_texture(ed, dc.renderer)
 	if tex == 0 {
-		if ed.export.due && !editor_texture_pending(ed) { ed.export.failed = true }
+		if ed.export.due && !editor_texture_pending(ed) { ed.export.error = .Asset }
 		return
 	}
 
-	for &blur in collections.to_slice(&ed.blurs) {
-		if len(blur.rgba) > 0 { blur.tex = render.kept_texture(dc.renderer, &blur.kept, blur.rgba, blur.size.x, blur.size.y) }
-	}
-
-	for &img in collections.to_slice(&ed.images) {
-		if len(img.rgba) > 0 { img.tex = render.kept_texture(dc.renderer, &img.kept, img.rgba, img.size.x, img.size.y, mips = true) }
-	}
+	editor_asset_textures(ed, dc.renderer)
 
 	// (the view follows the canvas of this frame: the next input is placed by it)
 	edit_view_place(m, {b.rect.min, b.rect.max})
@@ -2650,7 +3103,33 @@ editor_canvas_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	canvas_crop(dc, m)
 	canvas_selection(dc, m, ed.accent, ed.scale)
 	draw.pop_clip(dc)
+	if ed.export.due && ed.picture_failed { ed.export.error = .Transform; return }
 	edit_export_record(dc, &ed.export, paint)
+}
+
+@(private = "file")
+editor_asset_textures :: proc(ed: ^Editor, renderer: ^render.Renderer) {
+	if !ed.asset_bindings_dirty && ed.asset_generation == renderer.device_generation do return
+	ed.asset_generation     = renderer.device_generation
+	ed.asset_bindings_dirty = false
+
+	for &blur in collections.to_slice(&ed.blurs) {
+		#if target.OS == .Darwin {
+			blur.tex = render.metal_kept_texture(renderer, &blur.kept, blur.metal.prepared)
+		} else {
+			shot    := blur.source.shot
+			blur.tex = render.kept_texture(renderer, &blur.kept, shot.rgba, shot.size.x, shot.size.y)
+		}
+	}
+
+	for &img in collections.to_slice(&ed.images) {
+		#if target.OS == .Darwin {
+			img.tex = render.metal_kept_texture(renderer, &img.kept, img.metal.prepared)
+		} else {
+			shot   := img.source.shot
+			img.tex = render.kept_texture(renderer, &img.kept, shot.rgba, shot.size.x, shot.size.y, mips = true)
+		}
+	}
 }
 
 // Outside the crop, darker; the crop's edge, white.
@@ -2724,7 +3203,11 @@ editor_copied :: proc(app: ^App, r: Result_Copy_Encoded) {
 	defer { shot_free(&r.shot); memory.free(r.png, context.allocator) }
 	ok     := len(r.png) > 0 && platform.clipboard_set_image(app.anchor, {rgba = r.shot.rgba, size = r.shot.size, png = r.png})
 	window := editor_window(app, r.editor)
-	if ok { app_announce(app, .Good, i18n.tr("Copied to the clipboard"), "", window) } else { app_announce(app, .Bad, i18n.tr("The picture cannot go to the clipboard"), "", window) }
+	if ok {
+		app_announce(app, .Good, i18n.tr("Copied to the clipboard"), "", window, fallback_editor = false)
+	} else {
+		app_announce(app, .Bad, i18n.tr("The picture cannot go to the clipboard"), "", window, fallback_editor = false)
+	}
 }
 
 ////////////////////////////////

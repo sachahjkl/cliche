@@ -121,6 +121,9 @@ History_Window :: struct {
 
 	history:        History, // the interface's copy
 	loaded:         bool, // the file was read
+	load_pending:   bool,
+	load_failed:    bool,
+	history_cap:    int, // the last cap accepted by the worker
 	offset_minutes: int, // the local time's, read by the worker
 
 	search:         ui.Line_Edit,
@@ -157,12 +160,13 @@ History_Window :: struct {
 	frame:        u64,
 	today:        int, // the local day of this frame (timefmt.local_day)
 
-	preview:       ui.Preview,
-	preview_id:    u64, // the entry of preview_tex (0: none)
-	preview_asked: u64,
-	preview_tex:   render.Texture,
-	preview_size:  [2]int,
-	textures_gen:  u64, // app.shared.r.device_generation when thumbs/preview/workflow textures were valid
+	preview:        ui.Preview,
+	preview_id:     u64, // the entry of preview_tex (0: none)
+	preview_asked:  u64,
+	preview_failed: u64,
+	preview_tex:    render.Texture,
+	preview_size:   [2]int,
+	textures_gen:   u64, // app.shared.r.device_generation when thumbs/preview/workflow textures were valid
 
 	enabled:       History_Actions, // history_enabled's, as of `enabled_stamp`
 	enabled_stamp: [4]u64,
@@ -174,6 +178,7 @@ History_Window :: struct {
 	now_ms:        i64,
 	workflow_mode: Workflow_Mode, // workflow view module
 	delete_ids:    collections.Array(u64), // the files the question HISTORY_DELETE_VIEW asks about
+	delete_due:    bool,
 	about_open:    bool, // the About modal
 	whats_new_due: bool,
 	setup\   _due: bool, // the setup's view opens at the next build (asked outside one: cliche --setup)
@@ -256,8 +261,14 @@ TRAY_RECENT_MAX :: 5
 // What the app calls
 
 // Reads the file, on the worker: at the start, after worker_start.
-history_start :: proc(app: ^App) {
-	worker_send(&app.worker, Job_History(History_Load {cap = app.settings.history_size}))
+history_start :: proc(app: ^App) -> bool {
+	hw := &app.history_window
+	if hw.loaded || hw.load_pending do return true
+	cap := app.settings.history_size
+	hw.load_pending = worker_send(&app.worker, Job_History(History_Load {.cap}))
+	hw.load_failed  = !hw.load_pending
+	if hw.load_pending { hw.history_cap = cap }
+	return hw.load_pending
 }
 
 // The kind of a screenshot of `source`.
@@ -270,16 +281,22 @@ history_kind_of :: proc(source: Source) -> History_Kind {
 	return .Region
 }
 
-// An outcome kept: in the window's copy now, in the file on the worker. `e`'s strings are not kept: copies are.
-// Returns the entry's id (a notification's click shows it).
+// Reserve an outcome's ID so a notification can select the entry when the worker replies.
 history_note :: proc(app: ^App, e: History_Entry) -> u64 {
 	hw  := &app.history_window
 	e   := e
 	now := time.instant_now()
 	if e.time_ms == 0 { e.time_ms = i64(time.instant_to_unix_nanoseconds(now) / 1_000_000) }
-	e.id = history_new_id(&hw.history, e.time_ms)
-	if !history_add(&hw.history, e, app.settings.history_size) do return 0
-	worker_send(&app.worker, Job_History(History_Add {entry = history_entry_clone(e), cap = app.settings.history_size}))
+	e.id       = history_new_id(&hw.history, e.time_ms)
+	cap       := app.settings.history_size
+	owned, ok := history_entry_clone(e)
+	if !ok do return 0
+	if !history_start(app) {
+		history_entry_free(&owned)
+		return 0
+	}
+	if !worker_send(&app.worker, Job_History(History_Add { entry = owned, .cap })) do return 0
+	hw.history_cap = cap
 	return e.id
 }
 
@@ -334,12 +351,11 @@ tray_recent_chosen :: proc(app: ^App, place: int) {
 
 // The preferences changed: fewer entries kept, another view, another size of thumbnails.
 history_prefs_changed :: proc(app: ^App) {
-	hw     := &app.history_window
-	before := hw.history.entries.count
-	history_trim(&hw.history, app.settings.history_size)
-	if hw.history.entries.count != before || hw.loaded {
-		worker_send(&app.worker, Job_History(History_Trim {cap = app.settings.history_size}))
-	}
+	hw  := &app.history_window
+	cap := app.settings.history_size
+	if !hw.loaded || cap == hw.history_cap do return
+	if !worker_send(&app.worker, Job_History(History_Trim { .cap })) do return
+	hw.history_cap = cap
 }
 
 // The preferences of the history, as prefs_read copies them into Settings.
@@ -370,8 +386,12 @@ history_window_show :: proc(app: ^App, select: u64 = 0) {
 		hw.shown_due = true
 		ui.line_edit_select_all(&hw.search)
 		// (a file deleted elsewhere since: its entry shows as missing)
-		worker_send(&app.worker, Job_History(History_Check {}))
+		if hw.loaded {
+			worker_send(&app.worker, Job_History(History_Check {}))
+			history_prefs_changed(app)
+		}
 	}
+	_ = history_start(app)
 	if select != 0 { hw.select_due = select }
 	platform.raise_window_token(hw.host.win, token)
 	hw.host.settle = max(hw.host.settle, 3)
@@ -388,11 +408,13 @@ history_window_open :: proc(app: ^App, headless: bool) -> bool {
 	licence_attach(app) // (the settings' Licence page answers in this window)
 	// (the setup's "By" line, in its modal and on the settings' Installation page: a texture of this window's renderer,
 	// made before the offer opens the modal; install_end frees it)
-	_ = prefs_page.install_vendor_mark(&app.install, &app.shared.r, #load("../assets/froment-software-64.png"))
 	// (the install read on a task, once the main window is there to show its dialog: offered on Windows; never to a
 	// window of the screenshots. The worker's reading at the start (updates_installed) may have said `known` already: the
 	// offer still runs, once, as this window opens once)
-	if !headless { prefs_page.install_offer(&app.install, &hw.host.state, offer = target.OS == .Windows) }
+	#if target.OS != .Darwin {
+		_ = prefs_page.install_vendor_mark(&app.install, &app.shared.r, #load("../assets/froment-software-64.png"))
+		if !headless { prefs_page.install_offer(&app.install, &hw.host.state, offer = target.OS == .Windows) }
+	}
 	// (after an update, once, in this window: a message that stays opens the settings at What's new)
 	if app.changelog.english == "" { app.changelog.english = CHANGELOG }
 	if !headless {
@@ -421,7 +443,14 @@ history_window_open :: proc(app: ^App, headless: bool) -> bool {
 	hw.grid.no_typeahead     = true
 	hw.table.vl.no_typeahead = true
 	// (the palette remembers the choices of the commands, the settings, the captures and the workflows: its Recent)
-	ui.palette_memory_open(&hw.palette, &hw.host.state, palette_choices_path(PALETTE_CHOICES_FILE, headless))
+	#if target.OS == .Darwin {
+		hw.host.open_batch = darwin_history_documents
+		ui.palette_memory_open(&hw.palette, &hw.host.state, headless ?"": app.resident.palette_path)
+		history_menu_publish_darwin(app)
+		if !headless && app.anchor != nil { darwin_resident_menu_publish(app) }
+	} else {
+		ui.palette_memory_open(&hw.palette, &hw.host.state, palette_choices_path(PALETTE_CHOICES_FILE, headless))
+	}
 	app_wake_add(app, hw.host.win)
 	return true
 }
@@ -433,27 +462,63 @@ history_result :: proc(app: ^App, r: Result_History) {
 	hw := &app.history_window
 	switch &v in r {
 	case History_Loaded:
-		history_merge_loaded(&hw.history, v.entries, app.settings.history_size)
-		memory.free(v.entries, context.allocator)
-		v.entries = nil // (the strings are the history's now)
-		history_set_missing(&hw.history, v.missing)
+		hw.load_pending = false
+		if !v.ok {
+			hw.load_failed = true
+			return
+		}
+		v.history.last_id = max(v.history.last_id, hw.history.last_id)
+		v.history.version = hw.history.version + 1
+		history_destroy(&hw.history)
+		hw.history        = v.history
+		v.history         = {}
 		hw.offset_minutes = v.offset_minutes
 		hw.loaded         = true
+		hw.load_failed    = false
+		history_prefs_changed(app)
+	case History_Added:
+		if !v.ok {
+			history_status(hw, i18n.tr("Could not add the capture to the history"))
+			return
+		}
+		if !history_reserve_add(&hw.history, v.entry.id) {
+			hw.loaded, hw.load_failed = false, true
+			return
+		}
+		history_add_reserved(&hw.history, v.entry, v.cap)
+		v.entry = {}
+	case History_Trimmed:
+		history_trim(&hw.history, v.cap)
 	case History_Checked:
-		history_set_missing(&hw.history, v.missing)
+		if v.ok { history_set_missing(&hw.history, v.missing) }
+	case History_Removed:
+		count := history_remove(&hw.history, v.ids)
+		if count == 0 do return
+		app_announce(app, .Good, count == 1 ?i18n.tr("Removed from the history"): fmt.temp(i18n.tr("{} removed from the history"), count), count == 1 ?i18n.tr("The file stays."): i18n.tr("The files stay."), history_window_of(app))
+	case History_Deleted:
+		if v.check.ok { history_set_missing(&hw.history, v.check.missing) }
+		if v.deleted == v.requested {
+			app_announce(app, .Good, v.deleted == 1 ?i18n.tr("The file is deleted"): fmt.temp(i18n.tr("{} files are deleted"), v.deleted), "", history_window_of(app))
+		} else {
+			app_announce(app, .Bad, i18n.tr("Could not delete all files"), fmt.temp(i18n.tr("{} files are deleted"), v.deleted), history_window_of(app))
+		}
 	case History_Thumb:
-		hw.thumbs_asked = max(hw.thumbs_asked - 1, 0)
 		t := collections.get_ptr(&hw.thumbs, v.id)
-		if t == nil do return
+		if t == nil || t.state != .Asked do return
+		hw.thumbs_asked -= 1
 		if !hw.visible {
 			collections.remove(&hw.thumbs, v.id) // (hidden meanwhile: asked again when shown)
 			return
 		}
-		if !v.ok || v.size.x <= 0 || v.size.y <= 0 {
-			t.state = .None // (an icon stands for it; not asked again while the window lives)
+		if !v.ok || len(v.rgba) == 0 || v.size.x <= 0 || v.size.y <= 0 {
+			t.state = .None
 			return
 		}
 		t.tex = render.create_texture_rgba(&app.shared.r, v.size.x, v.size.y)
+		if t.tex == 0 {
+			t.state = .None
+			return
+		}
 		render.update_texture_rgba(&app.shared.r, t.tex, 0, 0, v.size.x, v.size.y, v.rgba)
 		t.size, t.state = v.size, .Ready
 	case History_Pixels:
@@ -483,10 +548,19 @@ history_pixels :: proc(app: ^App, v: History_Pixels) {
 			app_announce(app, .Bad, i18n.tr("The picture cannot go to the clipboard"), "", history_window_of(app))
 		}
 	case .Preview:
-		if v.id != hw.preview_asked || !hw.visible do return
+		if v.id != hw.preview_asked do return
+		hw.preview_asked = 0
+		if !hw.visible || !ui.view_is_open(&app.views, PREVIEW_VIEW) do return
 		history_preview_drop(app)
-		if !v.ok do return
+		if !v.ok {
+			hw.preview_failed = v.id
+			return
+		}
 		hw.preview_tex = render.create_texture_rgba(&app.shared.r, v.size.x, v.size.y)
+		if hw.preview_tex == 0 {
+			hw.preview_failed = v.id
+			return
+		}
 		render.update_texture_rgba(&app.shared.r, hw.preview_tex, 0, 0, v.size.x, v.size.y, v.rgba)
 		hw.preview_id, hw.preview_size = v.id, v.size
 		ui.preview_reset(&hw.preview)
@@ -504,27 +578,49 @@ history_after_frame :: proc(app: ^App) {
 		hw.prefs_due = false
 		app_prefs_changed(app)
 	}
+	if hw.delete_due {
+		hw.delete_due = false
+		if !history_ids_submit(app, collections.to_slice(&hw.delete_ids), delete = true) { history_command_refused(app) }
+		collections.clear(&hw.delete_ids)
+	}
+	#if target.OS == .Darwin { app.resident.capture_from_history = hw.visible }
 	if action, ok := hw.action_due.?; ok {
 		hw.action_due = nil
-		if action == .Capture_Region {
+		#partial switch action {
+		case .Capture_Region:
 			hw.hide_due = app_trigger(app, .Region)
-		} else if entry := history_find(&hw.history, history_cursor(app)); entry != nil {
-			if action == .Edit { editor_open_file(app, entry.path) } else { pin_picture(app, entry.path) }
+		case .Edit, .Pin:
+			if entry := history_find(&hw.history, history_cursor(app)); entry != nil {
+				if action == .Edit {
+					#if target.OS == .Darwin { darwin_open_image(app, entry.path) } else { editor_open_file(app, entry.path) }
+				} else {
+					pin_picture(app, entry.path)
+				}
+			}
+		case .Open, .Upload, .Combine_Side, .Combine_Stack, .Delete_File, .Remove:
+			history_batch_action(app, action)
 		}
 	}
+	history_prefs_changed(app)
 	settings_after_frame(app)
-	// (the textures of the entries that left the view; a map as large as the view, not as the history)
-	gone := collections.array_make(u64, 0, context.temp_allocator)
+	workflows_after_frame(app)
+	#if target.OS == .Darwin {
+		app.resident.capture_from_history = false
+		if hw.hide_due { history_panel_discard_darwin(app) } else { history_panel_take_darwin(app) }
+		history_menu_publish_darwin(app)
+	}
 
+	// (the textures of the entries that left the view; a map as large as the view, not as the history)
 	for entry in hw.thumbs.entries {
 		if entry.state != .Occupied do continue
 		id, t := entry.key, entry.value
-		if t.state == .Ready && t.seen + HISTORY_THUMB_KEEP_FRAMES < hw.frame { _ = collections.append(&gone, id) }
+		if t.state != .Asked && t.seen + HISTORY_THUMB_KEEP_FRAMES < hw.frame { history_thumb_drop(app, id) }
 	}
 
-	for id in collections.to_slice(&gone) { history_thumb_drop(app, id) }
-
-	if !hw.hide_due do return
+	if !hw.hide_due {
+		#if target.OS == .Darwin { darwin_desk_grab_submit(app) }
+		return
+	}
 	hw.hide_due = false
 	// (what was asked in the window goes with it; the preview, a pane, stays for its next show)
 	vs := &app.views
@@ -541,15 +637,25 @@ history_after_frame :: proc(app: ^App) {
 	history_textures_drop(app)
 	workflow_textures_drop(app)
 	workflows_save(app)
+	#if target.OS == .Darwin { darwin_desk_grab_submit(app) }
 }
 
 // Before the windows close (the textures are the renderer's): app_windows_close calls it first. The host stays for
 // host_close.
 history_window_free :: proc(app: ^App) {
 	hw := &app.history_window
+	#if target.OS == .Darwin { history_panel_discard_darwin(app) }
 	history_textures_drop(app)
 	collections.destroy(&hw.thumbs)
-	ui.palette_destroy(&hw.palette) // (its usage memory written)
+	#if target.OS == .Darwin {
+		if app.resident.closing_storage {
+			ui.palette_destroy_begin(&hw.palette, &app.resident.storage_close)
+		} else {
+			ui.palette_destroy(&hw.palette)
+		}
+	} else {
+		ui.palette_destroy(&hw.palette)
+	}
 	// (the screenshots open the window again after this: its sources are added to the next palette)
 	hw.captures, hw.workflows_source, hw.palette_settings = {}, {}, {}
 	hw.palette_version = 0
@@ -622,7 +728,7 @@ history_build :: proc(h: ^host.Host, _: host.Vec2) {
 		prefs_page.install_open(&app.install)
 	}
 	// (the preview closed by its own close, its menu or the palette: its picture goes)
-	if !ui.view_is_open(&app.views, PREVIEW_VIEW) && (hw.preview_id != 0 || hw.preview_asked != 0) { history_preview_drop(app) }
+	if !ui.view_is_open(&app.views, PREVIEW_VIEW) && (hw.preview_id != 0 || hw.preview_failed != 0) { history_preview_drop(app) }
 
 	workflows := hw.workflow_mode.open
 	settings  := hw.settings_mode.open
@@ -638,6 +744,7 @@ history_build :: proc(h: ^host.Host, _: host.Vec2) {
 			// it, are its own until it closes)
 			// (the palette's sources given what they list now, then its keys: Ctrl+K and Ctrl+Shift+P are the toolkit's)
 			history_palette_feed(app)
+			#if target.OS == .Darwin { history_menu_input_darwin(app) }
 			if !ui.menu_any_open() {
 				ui.palette_keys(&hw.palette)
 				history_window_keys(app)
@@ -671,7 +778,12 @@ history_build :: proc(h: ^host.Host, _: host.Vec2) {
 	}
 	if !settings && !workflows { history_menu(app, em) }
 	history_dialogs(app)
-	if prefs_page.install_frame(&app.install) == .Launched { app.quit = true } // (the installed copy starts at the end: app_run)
+	#if target.OS == .Darwin {
+		// The package test needs a rendered capture desk after its startup read, not the resident anchor.
+		platform.window_test_ready(h.win, hw.loaded && hw.visible && !settings && !workflows)
+	} else {
+		if prefs_page.install_frame(&app.install) == .Launched { app.quit = true }
+	}
 }
 
 // Whether a view of the window that takes the keys is open, wherever the user put it: its palettes, its sheet, a
@@ -679,7 +791,6 @@ history_build :: proc(h: ^host.Host, _: host.Vec2) {
 // leaves the keys to the page.
 history_views_open_for_test :: history_views_open
 
-@(private = "file")
 history_views_open :: proc(app: ^App) -> bool {
 	hw := &app.history_window
 	vs := &app.views
@@ -715,11 +826,12 @@ capture_bar :: proc(app: ^App, em: f32) {
 
 		ui.spacer(ui.fill())
 		if record_running(app.record) {
-			_, stopping   := app.record.(Record_Stopping)
-			_, discarding := app.record.(Record_Discarding)
 			if ui.button("###stop", compact ?"": i18n.tr("Stop and save"), lucide.SQUARE, {
-					icon_font = ui.lucide_icons(), tip = i18n.tr("Stop and save"), disabled = stopping || discarding,
-				}).clicked {hw.settings_mode.request = Settings_Action.Record}
+					icon_font = ui.lucide_icons(), tip = i18n.tr("Stop and save"), disabled = !app_record_can_stop(app),
+				}).clicked {
+				#if target.OS == .Darwin { hw.settings_mode.request = Record_Overlay_Decision.Stop }
+				else { hw.settings_mode.request = Settings_Action.Record }
+			}
 		} else {
 			if width > 83 {
 				ui.look_label(.Heading, i18n.tr("Record"))
@@ -729,7 +841,7 @@ capture_bar :: proc(app: ^App, em: f32) {
 			for action in [Settings_Action.Record, Settings_Action.Record_Gif] {
 				command := SETTINGS_ACTIONS[action]
 				ui.space(ui.CONTROL_GAP)
-				if capture_button(command, action == .Record ?"MP4": "GIF", width < 36 ?"": command.icon, busy || record_busy(app.record)) {
+				if capture_button(command, action == .Record ?"MP4": "GIF", width < 36 ?"": command.icon, busy || record_busy(app.record) || !settings_action_enabled(app, action)) {
 					hw.settings_mode.request = action
 				}
 			}
@@ -874,14 +986,17 @@ history_refresh :: proc(app: ^App) {
 	memory.free(hw.query, context.allocator)
 	hw.query = (strings.clone(query, context.allocator) or_else "")
 	collections.destroy(&hw.shown)
-	since   := history_period_start(hw.period, hw.now_ms, hw.offset_minutes)
-	hw.shown = history_shown(&hw.history, hw.query, hw.filter, hw.sort, hw.descending, since_ms = since)
-	_        = collections.resize(&hw.shown_ids, hw.shown.count)
+	since       := history_period_start(hw.period, hw.now_ms, hw.offset_minutes)
+	hw.shown     = history_shown(&hw.history, hw.query, hw.filter, hw.sort, hw.descending, since_ms = since)
+	hw.shown_due = collections.resize(&hw.shown_ids, hw.shown.count) != .None
+	if hw.shown_due {
+		collections.clear(&hw.shown)
+		collections.clear(&hw.shown_ids)
+	}
 
 	for p, i in collections.to_slice(&hw.shown) { hw.shown_ids.data[i] = hw.history.entries.data[p].id }
 
 	hw.shown_version = hw.history.version
-	hw.shown_due     = false
 	hw.table_due     = true
 	hw.grid_columns  = 0 // (the grid's lines are made again)
 	hw.rows_due      = true
@@ -1072,7 +1187,8 @@ history_main :: proc(app: ^App, em: f32) {
 	if hw.history.entries.count == 0 {
 		keys := shortcut_keys(app, .Region)
 		note := keys != "" ?fmt.temp(i18n.tr("Press {}, or click Cliche's icon in the notification area: each capture comes here."), keys): i18n.tr("Click Cliche's icon in the notification area, or run cliche --region: each capture comes here.")
-		if !hw.loaded { note = i18n.tr("Reading the history…") }
+		if hw.load_pending { note = i18n.tr("Reading the history…") }
+		if hw.load_failed { note = i18n.tr("The history could not be read. Reopen this window to try again.") }
 		ui.empty_state("empty", {icon = lucide.HISTORY, title = i18n.tr("No capture yet"), .note})
 		return
 	}
@@ -1134,7 +1250,9 @@ history_grid :: proc(app: ^App, em: f32) {
 	width := f32(HISTORY_WINDOW_SIZE.x)
 	if b := ui.box_from_key(hw.grid.key); b != nil && b.size.x > 0 { width = b.size.x }
 	columns := max(1, int((width - gap - em) / (cell + gap)))
-	if columns != hw.grid_columns || hw.grid_rows.count == 0 { history_grid_lines(hw, columns) }
+	if columns != hw.grid_columns || hw.grid_rows.count == 0 {
+		if !history_grid_lines(hw, columns) do return
+	}
 	if hw.grid_reveal {
 		hw.grid_reveal = false
 		if at := history_selection(hw).sel; at >= 0 && at < hw.shown_ids.count { ui.list_select(&hw.grid, at / columns) }
@@ -1161,15 +1279,16 @@ history_grid :: proc(app: ^App, em: f32) {
 
 // The lines of the grid: one id each (its first entry's, and the count per line: a line of another width is measured anew).
 @(private = "file")
-history_grid_lines :: proc(hw: ^History_Window, columns: int) {
-	hw.grid_columns = columns
+history_grid_lines :: proc(hw: ^History_Window, columns: int) -> bool {
 	n     := hw.shown_ids.count
 	lines := (n + columns - 1) / columns
-	_      = collections.resize(&hw.grid_rows, lines)
+	if collections.resize(&hw.grid_rows, lines) != .None do return false
+	hw.grid_columns = columns
 
 	for r in 0..<lines { hw.grid_rows.data[r] = hw.shown_ids.data[r * columns] ~ (u64(columns) << 56) }
 
 	hw.grid_version += 1
+	return true
 }
 
 // The cell of the entry shown at `i`: its thumbnail (or an icon, or its text's first words), its name, its time.
@@ -1248,7 +1367,6 @@ history_thumb_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 }
 
 // The entry's thumbnail as known now; asked of the worker the first time it is in view (a few at once).
-@(private = "file")
 history_thumb :: proc(app: ^App, e: History_Entry) -> ^History_Texture {
 	hw := &app.history_window
 	if t := collections.get_ptr(&hw.thumbs, e.id); t != nil {
@@ -1256,10 +1374,12 @@ history_thumb :: proc(app: ^App, e: History_Entry) -> ^History_Texture {
 		return t
 	}
 	if e.path == "" || e.missing || hw.thumbs_asked >= HISTORY_THUMBS_IN_FLIGHT { return nil }
+	if collections.reserve(&hw.thumbs, hw.thumbs.count + 1) != .None do return nil
+	path    := strings.clone(e.path, context.allocator) or { return nil }
+	picture := history_kind_picture(e.kind)
+	if !worker_send(&app.worker, Job_History(History_Thumb_Ask { id = e.id, .path, size = HISTORY_THUMB_ASK, .picture })) do return nil
 	_ = collections.set(&hw.thumbs, e.id, History_Texture {state = .Asked, seen = hw.frame})
 	hw.thumbs_asked += 1
-	picture         := history_kind_picture(e.kind)
-	worker_send(&app.worker, Job_History(History_Thumb_Ask {id = e.id, path = (strings.clone(e.path, context.allocator) or_else ""), size = HISTORY_THUMB_ASK, .picture}))
 	return collections.get_ptr(&hw.thumbs, e.id)
 }
 
@@ -1276,11 +1396,9 @@ history_textures_drop :: proc(app: ^App) {
 
 	for entry in hw.thumbs.entries {
 		if entry.state != .Occupied do continue
-		if entry.value.state == .Ready { render.destroy_texture(&app.shared.r, entry.value.tex) }
+		if entry.value.state != .Asked { history_thumb_drop(app, entry.key) }
 	}
 
-	// (the thumbnails asked stay counted until their results come: they are dropped then)
-	collections.clear(&hw.thumbs)
 	history_preview_drop(app)
 }
 
@@ -1385,15 +1503,19 @@ history_preview_view :: proc(_: ^ui.View, app: ^App) {
 		picture := history_kind_picture(e.kind)
 		ui.next({width = ui.fill(), height = ui.fill()})
 		switch {
-		case picture && !e.missing:
-			if hw.preview_id != e.id && hw.preview_asked != e.id {
-				hw.preview_asked = e.id
-				worker_send(&app.worker, Job_History(History_Picture_Ask {id = e.id, path = (strings.clone(e.path, context.allocator) or_else ""), purpose = .Preview}))
+		case picture && e.path != "" && !e.missing:
+			if hw.preview_id != e.id && hw.preview_asked == 0 && hw.preview_failed != e.id {
+				if history_picture_submit(app, e^, .Preview) {
+					hw.preview_asked  = e.id
+					hw.preview_failed = 0
+				}
 			}
 			if hw.preview_id == e.id {
 				ui.preview_image("###preview", &hw.preview, hw.preview_tex, {f32(hw.preview_size.x), f32(hw.preview_size.y)}, {buttons = true, radius = 6})
-			} else {
+			} else if hw.preview_asked == e.id {
 				ui.empty_state("loading", {icon = lucide.LOADER, title = i18n.tr("Reading the picture…")})
+			} else {
+				ui.empty_state("no_picture", {icon = lucide.IMAGE, title = i18n.tr("No picture")})
 			}
 		case e.kind == .Qr || e.kind == .Text:
 			if ui.scroll_y("###preview_text") {
@@ -1460,7 +1582,7 @@ history_preview_drop :: proc(app: ^App) {
 	hw := &app.history_window
 	if hw.preview_id != 0 { render.destroy_texture(&app.shared.r, hw.preview_tex) }
 	hw.preview_id, hw.preview_tex, hw.preview_size = 0, {}, {}
-	hw.preview_asked = 0
+	hw.preview_failed = 0
 }
 
 ////////////////////////////////
@@ -1566,16 +1688,22 @@ history_menu :: proc(app: ^App, em: f32) {
 history_sheet_keep :: proc(app: ^App) -> bool {
 	hw := &app.history_window
 	if hw.sheet_table.version != 0 && hw.sheet_language == i18n.version() { return false }
-	hw.sheet_language = i18n.version()
-	a      := command_table_remake(&hw.sheet_table)
+	next   := Command_Table {version = hw.sheet_table.version}
+	a      := command_table_remake(&next)
 	h_cmds := slice.enumerated_array(&HISTORY_ACTIONS)
 	s_cmds := slice.enumerated_array(&SETTINGS_ACTIONS)
 	w_cmds := slice.enumerated_array(&WORKFLOW_ACTIONS)
-	all    := (memory.make_slice(ui.Command, len(h_cmds) + len(s_cmds) + len(w_cmds), a) or_else nil)
+	all := memory.make_slice(ui.Command, len(h_cmds) + len(s_cmds) + len(w_cmds), a) or {
+		command_table_destroy(&next)
+		return false
+	}
 	copy(all, h_cmds)
 	copy(all[len(h_cmds):], s_cmds)
 	copy(all[len(h_cmds) + len(s_cmds):], w_cmds)
-	hw.sheet_table.commands = all
+	next.commands = all
+	command_table_destroy(&hw.sheet_table)
+	hw.sheet_table    = next
+	hw.sheet_language = i18n.version()
 	return true
 }
 
@@ -1590,17 +1718,7 @@ history_dialogs :: proc(app: ^App) {
 	}
 	switch ui.confirm_answer(HISTORY_DELETE_VIEW) {
 	case .Confirmed:
-		// (the question may have floated beside the history while it changed: what is still there goes)
-		ids := collections.array_make(u64, hw.delete_ids.count, context.temp_allocator)
-
-		for id in collections.to_slice(&hw.delete_ids) {
-			if e := history_find(&hw.history, id); e != nil && e.path != "" && !e.missing { _ = collections.append(&ids, id) }
-		}
-
-		collections.clear(&hw.delete_ids)
-		if ids.count == 0 do return
-		worker_send(&app.worker, Job_History(History_Delete {ids = clone_ids(collections.to_slice(&ids))}))
-		ui.announce(&app.announcer, .Good, ids.count == 1 ?i18n.tr("The file is deleted"): fmt.temp(i18n.tr("{} files are deleted"), ids.count), "")
+		hw.delete_due = true
 	case .Cancelled:
 		collections.clear(&hw.delete_ids)
 	case .None:
@@ -1613,12 +1731,15 @@ history_dialogs :: proc(app: ^App) {
 history_delete_ask :: proc(app: ^App, ids: []u64) {
 	hw := &app.history_window
 	collections.clear(&hw.delete_ids)
-	names := collections.array_make(string, 0, context.temp_allocator)
+	names := collections.array_make(string, len(ids), context.temp_allocator)
 
 	for id in ids {
 		if e := history_find(&hw.history, id); e != nil && e.path != "" && !e.missing {
-			_ = collections.append(&hw.delete_ids, id)
-			_ = collections.append(&names, e.path)
+			if collections.append(&hw.delete_ids, id) != .None || collections.append(&names, e.path) != .None {
+				collections.clear(&hw.delete_ids)
+				history_command_refused(app)
+				return
+			}
 		}
 	}
 
@@ -1628,17 +1749,23 @@ history_delete_ask :: proc(app: ^App, ids: []u64) {
 		first := names.data[0]
 		title  = fmt.temp(i18n.tr("Delete {} for good?"), first[strings.last_index_any(first, "/\\") + 1:])
 	}
+	ui.use(&hw.host.state)
 	ui.confirm_open(HISTORY_DELETE_VIEW, {.title, note = i18n.tr("The files go from the disk, not to the trash. Their lines stay in the history, marked missing."), lines = collections.to_slice(&names), act = i18n.tr("Delete")})
+	host.host_settle(&hw.host)
 }
 
 // The entries the acts on entries take (open, copy the paths, upload, combine, delete, remove...): every one selected, in
 // the order shown; with none selected, the cursor's (temp memory).
 history_selected :: proc(app: ^App) -> []u64 {
-	hw  := &app.history_window
-	ids := ui.item_selection_ids(history_selection(hw), history_rows(app))
+	hw   := &app.history_window
+	sel  := history_selection(hw)
+	rows := history_rows(app)
+	ids  := ui.item_selection_ids(sel, rows)
 	if len(ids) == 0 {
+		if ui.item_selection_count(sel, rows) > 0 do return nil
 		if cursor := history_cursor(app); cursor != 0 {
-			one   := (memory.make_slice(u64, 1, context.temp_allocator) or_else nil)
+			one := (memory.make_slice(u64, 1, context.temp_allocator) or_else nil)
+			if len(one) == 0 do return nil
 			one[0] = cursor
 			return one
 		}
@@ -1692,78 +1819,43 @@ history_is_picture :: proc(e: History_Entry) -> bool {
 	return e.path != "" && history_kind_picture(e.kind)
 }
 
-@(private = "file", active, nonblocking)
+@(active, nonblocking)
 history_action :: proc(app: ^App, a: History_Action) {
+	#if target.OS == .Darwin { if app.resident.quit_requested do return }
 	hw := &app.history_window
 	if a not_in history_enabled(app) do return
-	ids   := history_selected(app)
-	focus := history_find(&hw.history, history_cursor(app))
 	switch a {
-	case .Open:
-		opened := 0
-
-		for id in ids {
-			e := history_find(&hw.history, id)
-			if e == nil || e.path == "" || e.missing do continue
-			worker_send(&app.worker, Job_History(History_Open {path = (strings.clone(e.path, context.allocator) or_else "")}))
-			opened += 1
-			if opened == HISTORY_OPEN_MAX do break
-		}
+	case .Open, .Upload, .Combine_Side, .Combine_Stack, .Delete_File, .Remove, .Edit, .Pin, .Capture_Region:
+		hw.action_due = a
 	case .Reveal:
-		for id in ids {
+		for id in history_selected(app) {
 			if e := history_find(&hw.history, id); e != nil && e.path != "" && !e.missing {
 				ui.open(e.path, .Reveal)
 				break
 			}
 		}
 	case .Copy_Picture:
-		worker_send(&app.worker, Job_History(History_Picture_Ask {id = focus.id, path = (strings.clone(focus.path, context.allocator) or_else ""), purpose = .Copy}))
+		if focus := history_find(&hw.history, history_cursor(app)); focus != nil {
+			if !history_picture_submit(app, focus^, .Copy) { history_command_refused(app) }
+		}
 	case .Copy_Path:
-		history_copy_text(app, ids, proc(e: ^History_Entry) -> string { return e.path }, "\n", i18n.tr("The path is on the clipboard"), i18n.tr("The paths are on the clipboard"))
+		history_copy_text(app, history_selected(app), proc(e: ^History_Entry) -> string { return e.path }, "\n", i18n.tr("The path is on the clipboard"), i18n.tr("The paths are on the clipboard"))
 	case .Copy_Url:
-		history_copy_text(app, ids, proc(e: ^History_Entry) -> string { return e.url }, "\n", i18n.tr("The URL is on the clipboard"), i18n.tr("The URLs are on the clipboard"))
+		history_copy_text(app, history_selected(app), proc(e: ^History_Entry) -> string { return e.url }, "\n", i18n.tr("The URL is on the clipboard"), i18n.tr("The URLs are on the clipboard"))
 	case .Copy_Text:
-		history_copy_text(app, ids, proc(e: ^History_Entry) -> string { return e.text }, "\n\n", i18n.tr("The text is on the clipboard"), i18n.tr("The texts are on the clipboard"))
-	case .Edit, .Pin:
-		hw.action_due = a
+		history_copy_text(app, history_selected(app), proc(e: ^History_Entry) -> string { return e.text }, "\n\n", i18n.tr("The text is on the clipboard"), i18n.tr("The texts are on the clipboard"))
 	case .Open_Url:
 		opened := 0
 
-		for id in ids {
+		for id in history_selected(app) {
 			e := history_find(&hw.history, id)
 			if e == nil || e.url == "" do continue
 			ui.open(e.url, .Url)
 			opened += 1
 			if opened == HISTORY_OPEN_MAX do break
 		}
-	case .Upload:
-		for id in ids {
-			e := history_find(&hw.history, id)
-			if e == nil || e.path == "" || e.missing do continue
-			worker_send(&app.worker, Job_History(History_Upload {id = e.id, path = (strings.clone(e.path, context.allocator) or_else ""), uploader = (strings.clone(app.settings.uploader, context.allocator) or_else "")}))
-		}
-
-		history_status(hw, i18n.tr("Uploading…"))
-	case .Combine_Side, .Combine_Stack:
-		// (in the order shown: the person sees which comes first)
-		paths := collections.array_make(string, len(ids), context.allocator)
-
-		for id in ids {
-			if e := history_find(&hw.history, id); e != nil && history_is_picture(e^) && !e.missing { _ = collections.append(&paths, (strings.clone(e.path, context.allocator) or_else "")) }
-		}
-
-		_ = collections.shrink(&paths)
-		worker_send(&app.worker, Job_Combine {paths = collections.to_slice(&paths), vertical = a == .Combine_Stack, folder = (strings.clone(app.settings.folder, context.allocator) or_else ""), pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else "")})
-		history_status(hw, i18n.tr("Combining the pictures…"))
 	case .Period:
 		ui.menu_open(HISTORY_PERIOD_MENU_ID, ui.mouse_pos())
-	case .Delete_File:
-		history_delete_ask(app, ids)
-	case .Remove:
-		gone := clone_ids(ids)
-		history_remove(&hw.history, gone)
-		worker_send(&app.worker, Job_History(History_Remove {ids = gone}))
-		ui.announce(&app.announcer, .Good, len(gone) == 1 ?i18n.tr("Removed from the history"): fmt.temp(i18n.tr("{} removed from the history"), len(gone)), len(gone) == 1 ?i18n.tr("The file stays."): i18n.tr("The files stay."))
 	case .Preview:
 		// (a pane the user may have floated or docked elsewhere: it comes back where it was)
 		if ui.view_is_open(&app.views, PREVIEW_VIEW) {
@@ -1785,9 +1877,8 @@ history_action :: proc(app: ^App, a: History_Action) {
 	case .List:
 		history_pref(app, "history.view", HISTORY_VIEW_NAMES[.List])
 	case .Open_Folder:
-		worker_send(&app.worker, Job_Open_Folder {folder = (strings.clone(app.settings.folder, context.allocator) or_else "")})
-	case .Capture_Region:
-		hw.action_due = a
+		folder, err := strings.clone(app.settings.folder, context.allocator)
+		if err != .None || !worker_send(&app.worker, Job_Open_Folder { .folder }) { history_command_refused(app) }
 	case .Workflows:
 		workflow_mode_enter(app)
 	case .Settings:
@@ -1795,13 +1886,59 @@ history_action :: proc(app: ^App, a: History_Action) {
 		settings_enter(app)
 	case .Keys:
 		history_sheet_keep(app)
-		ui.shortcuts_sheet_open(&hw.sheet, hw.sheet_table.commands, i18n.tr("Cliche's keys"), hw.sheet_table.version)
+		if hw.sheet_table.version != 0 { ui.shortcuts_sheet_open(&hw.sheet, hw.sheet_table.commands, i18n.tr("Cliche's keys"), hw.sheet_table.version) }
 	case .About:
 		hw.about_open = true
 	case .Close:
 		hw.hide_due = true
 	case .Quit:
-		app.quit = true
+		app_request_quit(app)
+	}
+}
+
+@(private = "file")
+history_batch_action :: proc(app: ^App, action: History_Action) {
+	hw       := &app.history_window
+	ids      := history_selected(app)
+	expected := max(ui.item_selection_count(history_selection(hw), history_rows(app)), 1)
+	if len(ids) != expected {
+		history_command_refused(app)
+		return
+	}
+	#partial switch action {
+	case .Open, .Upload:
+		submitted := 0
+
+		for id in ids {
+			e := history_find(&hw.history, id)
+			if e == nil || e.path == "" || e.missing do continue
+			accepted := false
+			if action == .Open {
+				if path, err := strings.clone(e.path, context.allocator); err == .None {
+					accepted = worker_send(&app.worker, Job_History(History_Open {.path}))
+				}
+			} else {
+				accepted = history_upload_submit(app, e^)
+			}
+			if !accepted {
+				history_command_refused(app)
+				break
+			}
+			submitted += 1
+			if action == .Open && submitted == HISTORY_OPEN_MAX do break
+		}
+
+		if action == .Upload && submitted > 0 { history_status(hw, i18n.tr("Uploading…")) }
+	case .Combine_Side, .Combine_Stack:
+		if history_combine_submit(app, ids, action == .Combine_Stack) {
+			history_status(hw, i18n.tr("Combining the pictures…"))
+		} else {
+			history_command_refused(app)
+		}
+	case .Delete_File:
+		history_delete_ask(app, ids)
+	case .Remove:
+		if !history_ids_submit(app, ids, delete = false) { history_command_refused(app) }
 	}
 }
 
@@ -1832,11 +1969,57 @@ history_status :: proc(hw: ^History_Window, text: string) {
 	hw.status = (strings.clone(text, context.allocator) or_else "")
 }
 
+history_ids_submit :: proc(app: ^App, ids: []u64, delete: bool) -> bool {
+	if len(ids) == 0 do return false
+	owned := slice.clone(ids, context.allocator) or { return false }
+	job: Job_History
+	if delete { job = History_Delete { ids = owned } } else { job = History_Remove { ids = owned } }
+	return worker_send(&app.worker, job)
+}
+
 @(private = "file")
-clone_ids :: proc(ids: []u64) -> []u64 {
-	out := (memory.make_slice(u64, len(ids), context.allocator) or_else nil)
-	copy(out, ids)
-	return out
+history_command_refused :: proc(app: ^App) {
+	ui.announce(&app.announcer, .Bad, i18n.tr("Could not queue the history action"), i18n.tr("Try again."))
+}
+
+history_picture_submit :: proc(app: ^App, entry: History_Entry, purpose: History_Picture_Purpose) -> bool {
+	if entry.path == "" do return false
+	path := strings.clone(entry.path, context.allocator) or { return false }
+	return worker_send(&app.worker, Job_History(History_Picture_Ask {id = entry.id, .path, .purpose}))
+}
+
+@(private = "file")
+history_upload_submit :: proc(app: ^App, entry: History_Entry) -> bool {
+	path := strings.clone(entry.path, context.allocator) or { return false }
+	uploader := strings.clone(app.settings.uploader, context.allocator) or {
+		memory.free(path, context.allocator)
+		return false
+	}
+	return worker_send(&app.worker, Job_History(History_Upload {id = entry.id, .path, .uploader}))
+}
+
+@(private = "file")
+history_combine_submit :: proc(app: ^App, ids: []u64, vertical: bool) -> bool {
+	job := Job_Combine {.vertical}
+	defer job_combine_free(&job)
+	paths := collections.array_make(string, len(ids), context.temp_allocator)
+
+	for id in ids {
+		if e := history_find(&app.history_window.history, id); e != nil && history_is_picture(e^) && !e.missing {
+			if collections.append(&paths, e.path) != .None do return false
+		}
+	}
+
+	if paths.count < 2 do return false
+	job.paths = memory.make_slice(string, paths.count, context.allocator) or { return false }
+
+	for path, index in collections.to_slice(&paths) { job.paths[index] = strings.clone(path, context.allocator) or { return false } }
+
+	job.folder  = strings.clone(app.settings.folder, context.allocator) or { return false }
+	job.pattern = strings.clone(app.settings.name_pattern, context.allocator) or { return false }
+	result     := worker_send(&app.worker, job)
+	job         = {}
+	return result
 }
 
 ////////////////////////////////

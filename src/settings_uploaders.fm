@@ -15,6 +15,9 @@ i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
 
+WORKER_BUSY_TEXT := i18n.later("Cliche is busy. Try again.")
+Uploader_Mutation :: enum { None, Save, Delete }
+
 Uploader_Pair_Edit :: struct {
 	name:  ui.Line_Edit,
 	value: ui.Line_Edit,
@@ -156,6 +159,8 @@ uploader_editor_open_existing :: proc(ed: ^Uploader_Editor, u: Uploader, duplica
 }
 
 uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
+	m := &app.history_window.settings_mode
+	if !ed.open || m.uploader_pending != .None do return
 	url := strings.trim_space(ui.line_edit_string(&ed.request_url))
 	if !strings.has_prefix(url, "http://") && !strings.has_prefix(url, "https://") {
 		memory.free(ed.problem, context.allocator)
@@ -224,8 +229,13 @@ uploader_editor_submit :: proc(app: ^App, ed: ^Uploader_Editor) {
 	u.parameters = collections.to_slice(&params)
 
 	existing := strings.clone(ed.existing_file, context.allocator) or_else ""
-	worker_send(&app.worker, Job_Save_Uploader {existing_file = existing, uploader = u})
-	uploader_editor_close(ed)
+	memory.free(ed.problem, context.allocator)
+	ed.problem = ""
+	if worker_send(&app.worker, Job_Save_Uploader { existing_file = existing, uploader = u }) {
+		m.uploader_pending = .Save
+	} else {
+		ed.problem = strings.clone(i18n.tr(WORKER_BUSY_TEXT), context.allocator) or_else ""
+	}
 }
 
 settings_use_uploader :: proc(app: ^App, name: string) {
@@ -237,12 +247,47 @@ settings_use_uploader :: proc(app: ^App, name: string) {
 settings_delete_uploader :: proc(app: ^App) {
 	m    := &app.history_window.settings_mode
 	path := m.confirm_delete
-	if path == "" do return
-	m.confirm_delete = ""
-	if m.uploader_edit.open && m.uploader_edit.existing_file == path {
-		uploader_editor_close(&m.uploader_edit)
+	if path == "" || m.uploader_pending != .None do return
+	if worker_send(&app.worker, Job_Delete_Uploader { file = strings.clone(path, context.allocator) or_else "" }) {
+		m.uploader_pending = .Delete
+	} else {
+		app_announce(app, .Bad, i18n.tr("The uploader cannot be deleted"), i18n.tr(WORKER_BUSY_TEXT))
 	}
-	worker_send(&app.worker, Job_Delete_Uploader {file = path})
+}
+
+settings_uploader_result :: proc(app: ^App, result: Result_Uploaders) {
+	m := &app.history_window.settings_mode
+	if m.uploader_pending == .None || m.uploader_pending != result.mutation do return
+	m.uploader_pending = .None
+	if result.import_problem != "" {
+		if result.mutation == .Save {
+			// A later list refresh must not clear the error on this draft.
+			memory.free(m.uploader_edit.problem, context.allocator)
+			m.uploader_edit.problem = strings.clone(result.import_problem, context.allocator) or_else ""
+		} else {
+			app_announce(app, .Bad, i18n.tr("The uploader cannot be deleted"), result.import_problem)
+		}
+		return
+	}
+	if result.mutation == .Save {
+		uploader_editor_close(&m.uploader_edit)
+	} else {
+		if m.uploader_edit.open && m.uploader_edit.existing_file == m.confirm_delete {
+			uploader_editor_close(&m.uploader_edit)
+		}
+		memory.free(m.confirm_delete, context.allocator)
+		m.confirm_delete = ""
+	}
+}
+
+settings_refresh_uploaders :: proc(app: ^App) {
+	app.history_window.settings_mode.uploader_refresh_refused = !worker_send(&app.worker, Job_Uploaders {})
+}
+
+settings_import_uploader :: proc(app: ^App, path: string) {
+	if !worker_send(&app.worker, Job_Import_Uploader { path = strings.clone(path, context.allocator) or_else "" }) {
+		app_announce(app, .Bad, i18n.tr("The uploader cannot be imported"), i18n.tr(WORKER_BUSY_TEXT))
+	}
 }
 
 @(private = "file")
@@ -452,6 +497,14 @@ row_divider :: proc(id: string) {
 upload_foot :: proc(app: ^App, em: f32) {
 	m := &app.history_window.settings_mode
 
+	if m.uploader_pending != .None {
+		foot_text(m.uploader_pending == .Save ?i18n.tr("Saving…"): i18n.tr("Deleting the uploader…"), em)
+		return
+	}
+	if m.uploader_refresh_refused {
+		foot_text(i18n.tr(WORKER_BUSY_TEXT), em)
+	}
+
 	ui.space(ui.SPACE_2)
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center})
 	if ui.row(id = "###upload_buttons") {
@@ -472,7 +525,7 @@ upload_foot :: proc(app: ^App, em: f32) {
 		}
 	}
 
-	if app.uploaders.import_problem != "" {
+	if app.uploaders.import_problem != "" && (!m.uploader_edit.open || m.uploader_edit.problem != app.uploaders.import_problem) {
 		if ui.tags("bad") {
 			ui.next({width = ui.fill(), font_size = math.round(em * 0.86), text_pad = 0})
 			ui.paragraph(fmt.temp("{}###import_problem", app.uploaders.import_problem))

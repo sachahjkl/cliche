@@ -1,0 +1,306 @@
+#module cliche
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "trame:tasks"
+#import "trame:testkit"
+#import "trame:ui"
+
+// Bound the wait if the history worker does not finish the fixture jobs.
+HISTORY_TEST_TIMEOUT :: 5 * time.Second
+
+@(private = "file")
+History_Test_Allocator :: struct {
+	backing:     Allocator,
+	fail_size:   int,
+	fail_all:    bool,
+	fail_resize: bool,
+	failures:    int,
+}
+
+@(private = "file")
+history_test_allocate :: proc(data: rawptr, mode: memory.Allocator_Mode, size, alignment: int,
+	old: rawptr, old_size: int, location: Source_Place) -> ([]u8, memory.Allocator_Error) {
+	state     := (^History_Test_Allocator)(data)
+	resizes   := mode == .Resize || mode == .Resize_Non_Zeroed
+	allocates := mode == .Allocate || mode == .Allocate_Non_Zeroed || resizes
+	if allocates && (state.fail_all || size == state.fail_size || resizes && state.fail_resize) {
+		state.failures += 1
+		return nil, .Out_Of_Memory
+	}
+	backing := transmute(memory.Allocator_Proc) state.backing.procedure
+	return backing(state.backing.data, mode, size, alignment, old, old_size, location)
+}
+
+@(test)
+history_thumbnail_refusal_or_allocation_failure_keeps_no_request :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, context.allocator)
+	tracker := memory.tracking_allocator_make(context.allocator, context.allocator)
+	defer memory.tracking_allocator_destroy(&tracker)
+	probe := History_Test_Allocator {backing = memory.tracking_allocator(&tracker)}
+	e     := History_Entry {id = 1, kind = .Picture, path = "fixture.png"}
+	hw    := &app.history_window
+	{
+		ctx := context
+		ctx.allocator = {procedure = transmute(rawptr) history_test_allocate, data = &probe}
+		context       = ctx
+		// The stopped worker refuses a job after it receives ownership of its path.
+		testing.expect(t, history_thumb(app, e) == nil)
+		testing.expect(t, !history_picture_submit(app, e, .Preview))
+		testing.expect_value(t, hw.thumbs.count, 0)
+		testing.expect_value(t, hw.thumbs_asked, 0)
+		reserved       := tracker.live_count
+		probe.fail_size = len(e.path)
+		testing.expect(t, history_thumb(app, e) == nil)
+		testing.expect(t, probe.failures > 0)
+		testing.expect_value(t, tracker.live_count, reserved)
+		testing.expect_value(t, hw.thumbs.count, 0)
+		testing.expect_value(t, hw.thumbs_asked, 0)
+		collections.destroy(&hw.thumbs)
+	}
+	testing.expect_value(t, tracker.live_count, 0)
+	testing.expect_value(t, tracker.bad_free_count, 0)
+}
+
+@(test)
+history_mutation_refusal_keeps_entries_and_frees_the_payloads :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, context.allocator)
+	tracker := memory.tracking_allocator_make(context.allocator, context.allocator)
+	defer memory.tracking_allocator_destroy(&tracker)
+	{
+		ctx := context
+		ctx.allocator = memory.tracking_allocator(&tracker)
+		context       = ctx
+		hw := &app.history_window
+		defer history_destroy(&hw.history)
+		EXISTING_ID :: u64(1)
+		OLD_CAP :: 2 // The requested cap of one would evict the first entry.
+		hw.loaded, hw.history_cap, app.settings.history_size = true, OLD_CAP, 1
+		testing.expect(t, history_add(&hw.history, {id = EXISTING_ID, kind = .Text, text = "keep me"}, OLD_CAP))
+		testing.expect(t, history_add(&hw.history, {id = EXISTING_ID + 1, kind = .Text, text = "keep me too"}, OLD_CAP))
+		version := hw.history.version
+		held    := tracker.live_count
+		testing.expect_value(t, history_note(app, {kind = .Text, text = "refused"}), u64(0))
+		history_prefs_changed(app)
+		testing.expect(t, !history_ids_submit(app, []u64 {EXISTING_ID}, delete = false))
+		testing.expect(t, !history_ids_submit(app, []u64 {EXISTING_ID}, delete = true))
+		testing.expect_value(t, hw.history_cap, OLD_CAP)
+		testing.expect_value(t, hw.history.version, version)
+		testing.expect_value(t, hw.history.entries.count, OLD_CAP)
+		testing.expect(t, history_find(&hw.history, EXISTING_ID) != nil)
+		testing.expect_value(t, tracker.live_count, held)
+		testing.expect_value(t, len(worker_take(&app.worker)), 0)
+	}
+	testing.expect_value(t, tracker.live_count, 0)
+	testing.expect_value(t, tracker.bad_free_count, 0)
+}
+
+@(test)
+history_selection_allocation_failure_does_not_substitute_the_cursor :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, context.allocator)
+	hw := &app.history_window
+	defer {
+		collections.destroy(&hw.shown_ids)
+		ui.table_destroy(&hw.table)
+	}
+	SELECTED_ID :: u64(1)
+	CURSOR\ _ID :: u64(2)
+	if !testing.expect(t, collections.append(&hw.shown_ids, SELECTED_ID) == .None) do return
+	if !testing.expect(t, collections.append(&hw.shown_ids, CURSOR_ID) == .None) do return
+	sel      := history_selection(hw)
+	sel.multi = true
+	rows     := history_rows(app)
+	ui.item_selection_click(sel, rows, 0, {})
+	ui.item_selection_move(sel, rows, 1, {.Ctrl})
+	initial := history_selected(app)
+	if !testing.expect(t, len(initial) == 1 && initial[0] == SELECTED_ID && history_cursor(app) == CURSOR_ID) do return
+	probe := History_Test_Allocator {backing = context.temp_allocator, fail_all = true}
+	had_ids: bool
+	{
+		ctx := context
+		ctx.temp_allocator = {procedure = transmute(rawptr) history_test_allocate, data = &probe}
+		context = ctx
+		had_ids = len(history_selected(app)) != 0
+	}
+	testing.expect(t, !had_ids && probe.failures > 0)
+}
+
+@(test)
+history_load_allocation_failure_replies_and_frees_a_partial_snapshot :: proc(t: ^testing.T) {
+	disk := History_Disk {loaded = true}
+	defer history_disk_free(&disk)
+	CAP :: 2 // A later clone can fail after the first entry is owned by the snapshot.
+	FIRST\ _TEXT :: "first"
+	LAST\  _TEXT :: "the next entry fails here"
+	if !testing.expect(t, history_add(&disk.history, { id = 1, kind = .Text, text = FIRST_TEXT }, CAP)) do return
+	if !testing.expect(t, history_add(&disk.history, { id = 2, kind = .Text, text = LAST_TEXT }, CAP)) do return
+	tracker := memory.tracking_allocator_make(context.allocator, context.allocator)
+	defer memory.tracking_allocator_destroy(&tracker)
+	probe := History_Test_Allocator {backing = memory.tracking_allocator(&tracker)}
+	// Refuse snapshot storage first, then refuse just the second entry's string.
+	failures := [true, false]
+
+	for fail_all in failures {
+		probe.fail_all, probe.fail_size, probe.failures = fail_all, len(LAST_TEXT), 0
+		{
+			ctx := context
+			ctx.allocator = {procedure = transmute(rawptr) history_test_allocate, data = &probe}
+			context       = ctx
+			reply, has   := history_job_run(&disk, History_Load {cap = CAP})
+			defer history_result_free(&reply)
+			snapshot, typed := reply.(History_Loaded)
+			testing.expect(t, has && typed && !snapshot.ok)
+			testing.expect_value(t, snapshot.history.entries.count, 0)
+		}
+		testing.expect(t, probe.failures > 0)
+		testing.expect_value(t, tracker.live_count, 0)
+		testing.expect_value(t, tracker.bad_free_count, 0)
+		testing.expect_value(t, disk.history.entries.count, CAP)
+	}
+}
+
+@(test)
+history_parse_allocation_failure_does_not_return_a_partial_database :: proc(t: ^testing.T) {
+	LAST_TEXT :: "refuse the text from this line"
+	text    := HISTORY_HEADER + "\n1\t1\ttext\t0\t0\t0\t0\t\t\tkeep\n2\t2\ttext\t0\t0\t0\t0\t\t\t" + LAST_TEXT + "\n"
+	tracker := memory.tracking_allocator_make(context.allocator, context.allocator)
+	defer memory.tracking_allocator_destroy(&tracker)
+	probe := History_Test_Allocator {backing = memory.tracking_allocator(&tracker), fail_size = len(LAST_TEXT)}
+	{
+		ctx := context
+		ctx.allocator = {procedure = transmute(rawptr) history_test_allocate, data = &probe}
+		context       = ctx
+		parsed, ok   := history_parse(text)
+		testing.expect(t, !ok && parsed.count == 0)
+
+		for &entry in collections.to_slice(&parsed) { history_entry_free(&entry) }
+
+		collections.destroy(&parsed)
+	}
+	testing.expect(t, probe.failures > 0)
+	testing.expect_value(t, tracker.live_count, 0)
+	testing.expect_value(t, tracker.bad_free_count, 0)
+}
+
+@(test)
+history_format_allocation_failure_cannot_return_truncated_text :: proc(t: ^testing.T) {
+	// Force the formatter to grow after it has already written the header and part of an entry.
+	TEXT_BYTES :: 256
+	long_text := strings.repeat("x", TEXT_BYTES, context.temp_allocator) or { testing.expect(t, false, "allocate fixture text"); return }
+	tracker   := memory.tracking_allocator_make(context.allocator, context.allocator)
+	defer memory.tracking_allocator_destroy(&tracker)
+	probe     := History_Test_Allocator {backing = memory.tracking_allocator(&tracker), fail_resize = true}
+	allocator := Allocator {procedure = transmute(rawptr) history_test_allocate, data = &probe}
+	text, err := history_format([]History_Entry {{id = 1, kind = .Text, text = long_text}}, allocator)
+	testing.expect(t, err != .None && text == "")
+	testing.expect(t, probe.failures > 0)
+	testing.expect_value(t, tracker.live_count, 0)
+	testing.expect_value(t, tracker.bad_free_count, 0)
+}
+
+@(test)
+history_delete_reports_only_files_removed_by_the_worker :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t    := (^testing.T)(data)
+			disk := History_Disk {loaded = true}
+			defer history_disk_free(&disk)
+			folder   := testkit.temp_folder(t)
+			existing := path_join(folder, "saved image.png")
+			missing  := path_join(folder, "already gone.png")
+			CAP :: 2 // Keep one file that can be removed and one that is already missing.
+			EXISTING\ _ID :: u64(1)
+			MISSING\  _ID :: u64(2)
+			if !testing.expect(t, write_file(existing, transmute([]u8) string("deletion fixture"))) do return
+			if !testing.expect(t, history_add(&disk.history, { id = EXISTING_ID, path = existing }, CAP)) do return
+			if !testing.expect(t, history_add(&disk.history, { id = MISSING_ID, path = missing }, CAP)) do return
+			ids := memory.make_slice(u64, CAP, context.allocator) or { testing.expect(t, false, "allocate the request IDs"); return }
+			ids[0], ids[1] = EXISTING_ID, MISSING_ID
+			reply, has    := history_job_run(&disk, History_Delete {.ids})
+			defer history_result_free(&reply)
+			deleted, typed := reply.(History_Deleted)
+			if !testing.expect(t, has && typed && deleted.check.ok) do return
+			testing.expect(t, !os.exists(existing))
+			testing.expect_value(t, deleted.requested, CAP)
+			testing.expect_value(t, deleted.deleted, CAP - 1)
+			testing.expect_value(t, len(deleted.check.missing), CAP)
+			testing.expect_value(t, disk.history.entries.count, CAP)
+		}, t)
+}
+
+@(test)
+history_accepted_mutations_apply_in_worker_order :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, context.allocator)
+	hw := &app.history_window
+	defer history_destroy(&hw.history)
+	app.announcer.mode = .Off
+	OLDER_ID :: u64(1)
+	NEWER_ID :: u64(2)
+	CAP :: 3 // Two existing rows and one added row fit until the trim.
+	app.settings.history_size = CAP
+	worker := &app.worker
+	if !testing.expect(t, worker_start(worker, nil, nil)) do return
+	defer worker_stop(worker, drain = true)
+	Seed :: struct { test: ^testing.T, allocator: Allocator, path: string, written: bool }
+	seed := Seed {test = t, allocator = context.allocator}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			seed     := (^Seed)(data)
+			folder   := testkit.temp_folder(seed.test)
+			seed.path = path_join(folder, "history", seed.allocator)
+			if !testing.expect(seed.test, seed.path != "") do return
+			// Give the older ID the earlier timestamp so the trim evicts it.
+			initial, err := history_format([]History_Entry {
+					{id = OLDER_ID, time_ms = i64(OLDER_ID), kind = .Text, text = "oldest"},
+					{id = NEWER_ID, time_ms = i64(NEWER_ID), kind = .Text, text = "remove me"},
+				}, context.temp_allocator)
+			seed.written = testing.expect(seed.test, err == .None && write_file(seed.path, transmute([]u8) initial))
+		}, &seed) do return
+	path := seed.path
+	worker.history.path = path
+	if !seed.written do return
+	if !testing.expect(t, history_start(app)) do return
+	id := history_note(app, {kind = .Text, text = "new capture"})
+	if !testing.expect(t, id > NEWER_ID) do return
+	if !testing.expect(t, history_ids_submit(app, []u64 { NEWER_ID }, delete = false)) do return
+	// A refused or delayed job has no visible effect before its reply.
+	testing.expect_value(t, hw.history.entries.count, 0)
+	if !testing.expect(t, tasks.wait_rest(&worker.work.pool, HISTORY_TEST_TIMEOUT)) do return
+	replies := worker_take(worker)
+	testing.expect_value(t, len(replies), 3)
+
+	for &reply in replies {
+		if history_reply, valid := reply.(Result_History); valid { history_result(app, history_reply); reply = nil }
+		result_free(&reply)
+	}
+
+	testing.expect(t, hw.loaded && !hw.load_pending)
+	testing.expect_value(t, hw.history.entries.count, 2)
+	testing.expect(t, history_find(&hw.history, OLDER_ID) != nil && history_find(&hw.history, id) != nil)
+	testing.expect(t, history_find(&hw.history, NEWER_ID) == nil)
+	app.settings.history_size = 1
+	history_prefs_changed(app)
+	testing.expect_value(t, hw.history.entries.count, 2)
+	if !testing.expect(t, tasks.wait_rest(&worker.work.pool, HISTORY_TEST_TIMEOUT)) do return
+	trim := worker_take(worker)
+	testing.expect_value(t, len(trim), 1)
+
+	for &reply in trim {
+		if history_reply, valid := reply.(Result_History); valid { history_result(app, history_reply); reply = nil }
+		result_free(&reply)
+	}
+
+	testing.expect_value(t, hw.history.entries.count, 1)
+	testing.expect(t, history_find(&hw.history, OLDER_ID) == nil)
+	heap := os.heap_allocator()
+	persisted, read := testkit.try_read_fixture(t, path, heap)
+	defer memory.free(persisted, heap)
+	expected, formatted := history_format(collections.to_slice(&hw.history.entries), context.temp_allocator)
+	testing.expect(t, read && formatted == .None && string(persisted) == expected)
+}

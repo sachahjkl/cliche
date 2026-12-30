@@ -1,0 +1,203 @@
+#module cliche
+
+#import "base:intrinsics"
+#import "std:slice"
+#import "std:testing"
+#import "trame:host"
+#import "trame:platform"
+#import "trame:testkit"
+#import "trame:ui"
+
+// One partly transparent pixel detects any conversion of the original straight RGBA.
+@(private = "file") PRINT_TEST_PIXEL :: [4]u8 {32, 96, 192, 128}
+@(private = "file") PRINT_TEST_SIZE :: [1, 1]
+// Synthetic panel generations for the same editor before and after a close.
+@(private = "file") PRINT_TEST_OWNER :: max(u64) - 1
+@(private = "file") PRINT_TEST_REOPENED_OWNER :: PRINT_TEST_OWNER + 1
+@(private = "file") print_test_sender_entered: bool
+@(private = "file") print_test_sender_release: bool
+@(private = "file") print_test_sender_read_pixels: bool
+
+@(private = "file")
+editor_print_test_picture :: proc(ed: ^Editor) -> bool {
+	pixels := slice.clone(PRINT_TEST_PIXEL[:], context.allocator) or { return false }
+	return editor_open_shot(ed, {rgba = pixels, size = PRINT_TEST_SIZE})
+}
+
+@(private = "file")
+editor_print_test_send :: proc(owner_id: u64, title: string, rgba: []u8, size: [2]int) -> platform.Print_Status {
+	if owner_id != PRINT_TEST_REOPENED_OWNER || title == "" || size != PRINT_TEST_SIZE ||
+	!slice.equal(rgba, PRINT_TEST_PIXEL[:]) do return .Failed
+	return .Cancelled
+}
+
+@(private = "file")
+editor_print_test_send_late :: proc(owner_id: u64, title: string, rgba: []u8, size: [2]int) -> platform.Print_Status {
+	intrinsics.atomic_store(&print_test_sender_entered, true)
+	if !testkit.await(&print_test_sender_release, proc(release: ^bool) -> bool { return intrinsics.atomic_load(release) }) {
+		return .Failed
+	}
+	// A late success would be wrong to report after detaching the request.
+	unchanged := owner_id == PRINT_TEST_OWNER && title != "" && size == PRINT_TEST_SIZE &&
+	slice.equal(rgba, PRINT_TEST_PIXEL[:])
+	intrinsics.atomic_store(&print_test_sender_read_pixels, unchanged)
+	return unchanged ? .Printed: .Failed
+}
+
+@(test)
+darwin_editor_print_action_commits_text_without_using_the_selection :: proc(t: ^testing.T) {
+	ed := darwin_photo_test_editor(t)
+	if ed == nil || !testing.expect(t, editor_print_test_picture(ed), "open a synthetic image") do return
+	real_window := ed.host.win
+	menu_window: platform.Window // Model a native menu owner without opening a native window.
+	ed.host.win = &menu_window
+	defer ed.host.win = real_window
+	command   := EDITOR_ACTIONS[.Print]
+	saw_print := false
+
+	for item in editor_menu_model_darwin(ed).items {
+		if item.command != command.id do continue
+		saw_print = item.menu == .File && item.key == "p" && item.mods == {.Ctrl} && !item.disabled
+	}
+
+	testing.expect(t, saw_print, "File uses the shared Print command and binding")
+
+	ed.model.mode = Edit_Drawing {}
+	testing.expect(t, !editor_menu_choose_darwin(ed, command.id), "reject an unfinished pointer gesture")
+	ed.model.mode = Edit_Idle {}
+	index        := edit_add(&ed.model, {kind = .Text, style = EDIT_STYLE_DEFAULT})
+	if !testing.expect(t, index >= 0, "add a text annotation") do return
+	ed.model.mode = Edit_Typing {.index, fresh = true}
+	edit_step(&ed.model, Edit_Typed {text = "Print this text"})
+	ed.field_shown        = true
+	ed.model.doc.selected = ed.model.doc.shapes.count // The old selection no longer names a shape.
+	ed.print_owner        = PRINT_TEST_OWNER // No registered AppKit owner backs the menu fixture.
+	if !testing.expect(t, editor_menu_choose_darwin(ed, command.id), "enable Print while typing") do return
+	testing.expect_value(t, ed.print_owner, u64(0))
+	editor_action_take(ed)
+	testing.expect(t, edit_idle(&ed.model) && ed.model.doc.shapes.count == 1 &&
+		ed.model.doc.shapes.data[0].text == "Print this text" && editor_print_export_darwin(ed),
+		"commit text before requesting the full image composition")
+
+	editor_export_cancel_darwin(ed, announce = false)
+	if !testing.expect(t, editor_menu_choose_darwin(ed, command.id), "queue Print for the old image") do return
+	ed.host.win = real_window
+	if !testing.expect(t, editor_print_test_picture(ed), "replace the image before taking the command") do return
+	testing.expect(t, ed.action_due == nil && ed.print_work == nil, "the replacement does not inherit the Print command")
+}
+
+@(test)
+darwin_editor_print_refusal_releases_the_original :: proc(t: ^testing.T) {
+	ed := darwin_photo_test_editor(t)
+	if ed == nil || !testing.expect(t, editor_print_test_picture(ed), "open a synthetic image") do return
+	if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores_stop() }, nil) do return
+	references    := intrinsics.atomic_load(&ed.source.refs)
+	ed.print_owner = PRINT_TEST_REOPENED_OWNER
+	editor_print_start_darwin(ed, {}, ed.source, editor_print_test_send)
+	testing.expect_value(t, intrinsics.atomic_load(&ed.source.refs), references)
+	testing.expect(t, ed.print_owner == 0 && ed.print_work == nil && ed.host.close_asked != nil && ed.has_picture,
+		"a refused job leaves the document and its close handler available")
+}
+
+@(test)
+darwin_editor_print_cancelled_keeps_the_document :: proc(t: ^testing.T) {
+	ed := darwin_photo_test_editor(t)
+	if ed == nil || !testing.expect(t, editor_print_test_picture(ed), "open a synthetic image") do return
+	references := intrinsics.atomic_load(&ed.source.refs)
+	editor_print_start_darwin(ed, {}, ed.source, editor_print_test_send)
+	if !testing.expect(t, ed.print_work == nil, "zero owner admits no work") do return
+	testing.expect_value(t, intrinsics.atomic_load(&ed.source.refs), references)
+
+	ed.print_owner = PRINT_TEST_REOPENED_OWNER
+	editor_print_start_darwin(ed, {}, ed.source, editor_print_test_send)
+	work := ed.print_work
+	if !testing.expect(t, work != nil, "admit the offscreen request") do return
+	testing.expect(t, work.owner_id == PRINT_TEST_REOPENED_OWNER && work.source == ed.source &&
+		work.shot.rgba == nil && ed.host.close_asked != nil, "pass the generation and borrow the original without copying")
+	ed.print_owner = PRINT_TEST_OWNER
+	editor_print_start_darwin(ed, {}, ed.source, editor_print_test_send)
+	testing.expect(t, ed.print_work == work && editor_action_enabled(ed, .Close),
+		"refuse a second print and keep the close command available")
+	testing.expect(t, !editor_set_shot(ed, ed.shot, source = ed.source), "hold the document identity during transfer")
+	if !testing.expect(t, testkit.await(work, proc(work: ^Editor_Print_Work) -> bool {
+				return intrinsics.atomic_load(&work.state) == .Done
+			}), "the fake sender returns before the deadline") do return
+	testing.expect_value(t, work.status, platform.Print_Status.Cancelled)
+	editor_print_follow_darwin(ed)
+	testing.expect_value(t, intrinsics.atomic_load(&ed.source.refs), references)
+	testing.expect(t, ed.print_work == nil && ed.host.close_asked != nil && ed.visible && ed.has_picture,
+		"cancelled printing keeps the editor open for another request")
+}
+
+@(test)
+darwin_editor_print_stale_owner_cancels_after_composition :: proc(t: ^testing.T) {
+	ed := darwin_photo_test_editor(t)
+	if ed == nil || !testing.expect(t, editor_print_test_picture(ed), "open a synthetic image") do return
+	// Deliver an owned composition for the generation captured before an asynchronous export.
+	ed.print_owner = PRINT_TEST_OWNER
+	ed.exporting   = true
+	composition := slice.clone(PRINT_TEST_PIXEL[:], context.allocator) or {
+		testing.expect(t, false, "allocate composed pixels")
+		return
+	}
+	editor_export_finish(ed, .Print, {rgba = composition, size = PRINT_TEST_SIZE})
+	work := ed.print_work
+	if !testing.expect(t, work != nil, "admit the composed image") do return
+	testing.expect_value(t, work.owner_id, PRINT_TEST_OWNER)
+	if !testing.expect(t, testkit.await(work, proc(work: ^Editor_Print_Work) -> bool {
+				return intrinsics.atomic_load(&work.state) == .Done
+			}), "a stale generation completes without opening a native sheet") do return
+	testing.expect_value(t, work.status, platform.Print_Status.Cancelled)
+	editor_after_frame(ed)
+	testing.expect(t, ed.print_work == nil && ed.visible && ed.has_picture, "keep the open document after stale completion")
+}
+
+@(test)
+darwin_editor_print_cancel_close_allows_another_generation :: proc(t: ^testing.T) {
+	ed := darwin_photo_test_editor(t)
+	if ed == nil || !testing.expect(t, editor_print_test_picture(ed), "open a synthetic image") do return
+	if !testing.expect(t, edit_add(&ed.model, { kind = .Rectangle, style = EDIT_STYLE_DEFAULT }) >= 0, "mark up the picture") do return
+	source     := ed.source
+	references := intrinsics.atomic_load(&source.refs)
+	// This fixture holds one reference for the editor and one for each admitted print.
+	editor_reference :: 1
+	if !testing.expect_value(t, references, int(editor_reference)) do return
+	intrinsics.atomic_store(&print_test_sender_entered, false)
+	intrinsics.atomic_store(&print_test_sender_release, false)
+	intrinsics.atomic_store(&print_test_sender_read_pixels, false)
+	defer intrinsics.atomic_store(&print_test_sender_release, true)
+	ed.print_owner = PRINT_TEST_OWNER
+	editor_print_start_darwin(ed, {}, source, editor_print_test_send_late)
+	if !testing.expect(t, ed.print_work != nil && testkit.await(&print_test_sender_entered, proc(entered: ^bool) -> bool {
+				return intrinsics.atomic_load(entered)
+			}), "hold the simulated printer open on its worker") do return
+
+	platform.darwin_request_close(ed.host.win)
+	host.host_frame(&ed.host)
+	editor_after_frame(ed)
+	if !testing.expect(t, ed.visible && ed.drop_due && ed.print_work == nil && !platform.is_closed(ed.host.win) &&
+		!intrinsics.atomic_load(&print_test_sender_release), "reach the dirty-document decision while printing is still running") do return
+
+	host.host_frame(&ed.host)
+	if !testing.expect(t, editor_closing_darwin(ed), "the unsaved-changes question is open") do return
+	ui.view_close(&ed.app.views, EDITOR_DROP_VIEW, ed.name)
+	if !testing.expect(t, !editor_closing_darwin(ed) && ed.visible && edit_changed(&ed.model), "cancel close and keep the markup") do return
+	testing.expect_value(t, intrinsics.atomic_load(&source.refs), references + 1)
+	ed.print_owner = PRINT_TEST_REOPENED_OWNER
+	editor_print_start_darwin(ed, {}, source, editor_print_test_send)
+	next := ed.print_work
+	if !testing.expect(t, next != nil && next.owner_id == PRINT_TEST_REOPENED_OWNER, "admit a new generation before the old print returns") do return
+
+	intrinsics.atomic_store(&print_test_sender_release, true)
+	if !testing.expect(t, testkit.await(next, proc(work: ^Editor_Print_Work) -> bool {
+				return intrinsics.atomic_load(&work.state) == .Done
+			}), "the next request completes") do return
+	testing.expect_value(t, next.status, platform.Print_Status.Cancelled)
+	editor_after_frame(ed)
+	testing.expect(t, testkit.await(source, proc(source: ^Editor_Pixel_Source) -> bool {
+				return intrinsics.atomic_load(&source.refs) == editor_reference
+			}), "the detached worker and the collected request each release their pixels")
+	testing.expect_value(t, intrinsics.atomic_load(&source.refs), references)
+	testing.expect(t, intrinsics.atomic_load(&print_test_sender_read_pixels), "late printing keeps its original generation and pixels")
+	testing.expect(t, ed.print_work == nil && ed.visible && ed.has_picture, "late success cannot complete the new request")
+}

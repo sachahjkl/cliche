@@ -161,9 +161,11 @@ the_file_reads_back_what_it_wrote :: proc(t: ^testing.T) {
 	odd := entry(9, 9000, .Gif, path = "/p/a\tb\\c.gif", text = "line\nnext\r\\t")
 	odd.size, odd.length_ms = {640, 480}, 4200
 	history_add(&h, odd, 100)
-	text := history_format(collections.to_slice(&h.entries), context.temp_allocator)
+	text, err := history_format(collections.to_slice(&h.entries), context.temp_allocator)
+	if !testing.expect(t, err == .None) do return
 	testing.expect_value(t, strings.count(text, "\n"), h.entries.count + 1)
-	back := history_parse(text)
+	back, ok := history_parse(text)
+	if !testing.expect(t, ok) do return
 	defer {
 		for &e in collections.to_slice(&back) { history_entry_free(&e) }
 
@@ -183,8 +185,9 @@ the_file_reads_back_what_it_wrote :: proc(t: ^testing.T) {
 @(test)
 a_mixed_path_of_the_file_reads_in_the_systems_form :: proc(t: ^testing.T) {
 	// (the file writes "\" as "\\")
-	text := HISTORY_HEADER + "\n1\t10\tvideo\t0\t0\t0\t0\t" + `C:\\Users\\sacha\\Pictures/cliche/cliche-20261114-175520.mp4` + "\t\t\n"
-	back := history_parse(text)
+	text     := HISTORY_HEADER + "\n1\t10\tvideo\t0\t0\t0\t0\t" + `C:\\Users\\sacha\\Pictures/cliche/cliche-20261114-175520.mp4` + "\t\t\n"
+	back, ok := history_parse(text)
+	if !testing.expect(t, ok) do return
 	defer {
 		for &e in collections.to_slice(&back) { history_entry_free(&e) }
 
@@ -221,7 +224,8 @@ lines_that_do_not_read_are_skipped :: proc(t: ^testing.T) {
 	"2\t20\tunknown\t0\t0\t0\t0\t\t\t\n" +
 	"1\t30\tregion\t0\t0\t0\t0\t/again.png\t\t\n" + // (an id seen already)
 	"3\t40\tqr\t0\t0\t0\t0\t\t\thello\r\n"
-	back := history_parse(text)
+	back, ok := history_parse(text)
+	if !testing.expect(t, ok) do return
 	defer {
 		for &e in collections.to_slice(&back) { history_entry_free(&e) }
 
@@ -231,26 +235,29 @@ lines_that_do_not_read_are_skipped :: proc(t: ^testing.T) {
 	testing.expect_value(t, back.data[0].path, path_native("/a.png", context.temp_allocator))
 	testing.expect_value(t, back.data[0].size, [2]int {1, 2})
 	testing.expect_value(t, back.data[1].text, "hello")
-	other := history_parse("something else\n1\t10\tregion\t0\t0\t0\t0\t\t\t\n")
+	other, other_ok := history_parse("something else\n1\t10\tregion\t0\t0\t0\t0\t\t\t\n")
 	defer collections.destroy(&other)
+	testing.expect(t, other_ok)
 	testing.expect_value(t, other.count, 0)
 }
 
 @(test)
-the_file_goes_under_what_was_added_before_it :: proc(t: ^testing.T) {
-	h: History
-	defer history_destroy(&h)
-	history_add(&h, entry(50, 5000, .Region, path = "/new.png"), 10)
-	loaded   := (memory.make_slice(History_Entry, 2, context.allocator) or_else nil)
-	loaded[0] = history_entry_clone(entry(10, 1000, .Region, path = "/old.png"))
-	loaded[1] = history_entry_clone(entry(50, 5000, .Region, path = "/new.png")) // (the worker had it already)
-	history_merge_loaded(&h, loaded, 10)
-	memory.free(loaded, context.allocator)
-	testing.expect_value(t, h.entries.count, 2)
-	testing.expect_value(t, h.entries.data[0].id, u64(10))
-	testing.expect_value(t, h.entries.data[1].id, u64(50))
-	testing.expect_value(t, history_find(&h, 50).path, "/new.png")
-	testing.expect(t, history_new_id(&h, 0) > 50)
+history_load_owns_an_independent_indexed_snapshot :: proc(t: ^testing.T) {
+	disk := History_Disk {loaded = true}
+	defer history_disk_free(&disk)
+	CAP :: 2 // Keep both entries to check their order in the snapshot.
+	history_add(&disk.history, entry(10, 1000, .Text, text = "old"), CAP)
+	history_add(&disk.history, entry(50, 5000, .Text, text = "new"), CAP)
+	reply, has := history_job_run(&disk, History_Load {cap = CAP})
+	defer history_result_free(&reply)
+	loaded, typed := reply.(History_Loaded)
+	if !testing.expect(t, has && typed && loaded.ok) do return
+	testing.expect_value(t, loaded.history.entries.count, CAP)
+	testing.expect_value(t, loaded.history.entries.data[0].id, u64(10))
+	testing.expect_value(t, loaded.history.entries.data[1].id, u64(50))
+	testing.expect_value(t, history_find(&loaded.history, 50).text, "new")
+	testing.expect(t, raw_data(history_find(&loaded.history, 50).text) != raw_data(history_find(&disk.history, 50).text))
+	testing.expect(t, history_new_id(&loaded.history, 0) > 50)
 }
 
 @(test)

@@ -1,0 +1,283 @@
+#module cliche
+
+#import "base:target"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+capture :: #import "trame:capture"
+#import "trame:platform"
+#import "trame:config"
+#import "trame:tasks"
+#import "trame:testkit"
+#import "trame:ui"
+
+@(private = "file") ADMISSION_PIXEL :: [4]u8 {17, 81, 209, 113} // Distinct channels and partial alpha detect conversion.
+@(private = "file") ADMISSION_SIZE :: [1, 1] // One pixel suffices to check ownership.
+@(private = "file") ADMISSION_TIMEOUT :: 5 * time.Second // Bound worker waits if a job never completes.
+
+@(private = "file")
+admission_refuse_memory :: proc(data: rawptr, _: memory.Allocator_Mode, _, _: int, _: rawptr, _: int, _: Source_Place) -> ([]u8, memory.Allocator_Error) {
+	(^int)(data)^ += 1
+	return nil, .Out_Of_Memory
+}
+
+@(test)
+shot_admission_moves_packed_pixels_and_consumes_frames_once :: proc(t: ^testing.T) {
+	tracker := memory.tracking_allocator_make(context.allocator, context.allocator)
+	defer memory.tracking_allocator_destroy(&tracker)
+	owner  := memory.tracking_allocator(&tracker)
+	pixels := slice.clone(ADMISSION_PIXEL[:], owner) or { testing.expect(t, false); return }
+	frame  := capture.Frame {.pixels, order = .RGBA, width = 1, height = 1, stride = len(ADMISSION_PIXEL), allocator = owner}
+	shot   := shot_of_frame(&frame, .Region, owner)
+	testing.expect(t, len(shot.rgba) != 0 && &shot.rgba[0] == &pixels[0] && shot.size == ADMISSION_SIZE && frame.pixels == nil && frame.width == 0)
+	capture.frame_destroy(&frame)
+	testing.expect_value(t, tracker.live_count, 1)
+	memory.free(shot.rgba, owner)
+	testing.expect_value(t, tracker.live_count, 0)
+	testing.expect_value(t, tracker.bad_free_count, 0)
+}
+
+@(test)
+shot_admission_copies_borrowed_rows_and_frees_a_refused_frame :: proc(t: ^testing.T) {
+	// Each row holds one BGRA pixel and reserves one padding byte. The last row has no trailing padding.
+	padded_stride :: len(ADMISSION_PIXEL) + 1
+	rows  := [padded_stride + len(ADMISSION_PIXEL)]u8 {209, 81, 17, 113, 0, 17, 81, 209, 113}
+	frame := capture.Frame {pixels = rows[:], order = .BGRA, width = 1, height = 2, stride = padded_stride}
+	shot  := shot_of_frame(&frame, .Window)
+	defer shot_free(&shot)
+	expected := []u8 {17, 81, 209, 113, 209, 81, 17, 113}
+	testing.expect(t, frame.pixels == nil && slice.equal(shot.rgba, expected) && rows[0] == ADMISSION_PIXEL[2])
+
+	tracker := memory.tracking_allocator_make(context.allocator, context.allocator)
+	defer memory.tracking_allocator_destroy(&tracker)
+	owner    := memory.tracking_allocator(&tracker)
+	pixels   := slice.clone(rows, owner) or { testing.expect(t, false); return }
+	frame     = {.pixels, width = 1, height = 2, order = .BGRA, stride = padded_stride, allocator = owner}
+	attempts := 0
+	refuse   := Allocator {procedure = transmute(rawptr) admission_refuse_memory, data = &attempts}
+	refused  := shot_of_frame(&frame, .Window, refuse)
+	testing.expect(t, refused.rgba == nil && frame.pixels == nil && attempts == 1)
+	testing.expect_value(t, tracker.live_count, 0)
+	testing.expect_value(t, tracker.bad_free_count, 0)
+	frame = {width = 1, height = 2, stride = padded_stride} // Released frame metadata is not valid pixel storage.
+	testing.expect_value(t, grab_crop(frame, {0, 0, 1, 1}, .Region).error, Flow_Error.Failed)
+}
+
+@(test)
+shot_admission_saturation_consumes_copy_upload_and_save_without_pending_state :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false); return }
+	defer memory.free(app)
+	defer saves_destroy(&app.saves)
+	app.announcer.mode = .Window
+	ed := memory.new(Editor) or { testing.expect(t, false); return }
+	defer memory.free(ed)
+	defer ui.destroy(&ed.host.state)
+	ed.app, ed.id = app, 1
+	worker       := &app.worker
+	if !testing.expect(t, worker_start(worker, nil, nil)) do return
+	defer worker_stop(worker)
+
+	// Results occupy their slots even after the job finishes. These jobs touch no clipboard, disk or network.
+	for _ in 0..<WORKER_COPY_LIMIT { testing.expect(t, worker_send(worker, Job_Copy_Encode {})) }
+
+	for _ in 0..<WORKER_WORK_LIMIT { testing.expect(t, worker_send(worker, Job_Crop {})) }
+
+	if !testing.expect(t, tasks.wait_rest(&worker.work.pool, ADMISSION_TIMEOUT) && tasks.wait_rest(&worker.copies.pool, ADMISSION_TIMEOUT)) do return
+
+	for purpose in [Edit_Export_Purpose.Copy, .Save, .Save_As, .Upload] {
+		pixels := slice.clone(ADMISSION_PIXEL[:], context.allocator) or { testing.expect(t, false); return }
+		if purpose == .Save_As {
+			path      := strings.clone("refused.png", context.allocator) or { memory.free(pixels); testing.expect(t, false); return }
+			ed.save_as = Editor_Save_As_Chosen {.path, format = .Png_Small}
+		}
+		ed.exporting, ed.close_after_export = true, true
+		before := ed.host.state.toast_serial
+		editor_export_finish(ed, purpose, {rgba = pixels, size = ADMISSION_SIZE})
+		_, idle := ed.save_as.(Editor_Save_As_Idle)
+		testing.expect(t, !ed.exporting && !ed.close_after_export && idle && app.saves.ops.active.count == 0)
+		testing.expect_value(t, ed.host.state.toast_serial, before + 1)
+	}
+}
+
+@(test)
+shot_admission_crop_and_save_results_keep_the_original_document_identity :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false); return }
+	defer memory.free(app)
+	app.image_only = true // Reuse the editor without saving preferences or integrating with the desktop.
+	app.prefs      = config.prefs_make()
+	prefs_register(&app.prefs)
+	defer config.prefs_destroy(&app.prefs)
+	app.announcer.mode = .Window
+	defer saves_destroy(&app.saves)
+	defer collections.destroy(&app.editors)
+	ed := memory.new(Editor) or { testing.expect(t, false); return }
+	defer memory.free(ed)
+	defer editor_free(ed)
+	app.editor_next_id = 1
+	ed.app, ed.id      = app, app.editor_next_id
+	if !testing.expect(t, collections.append(&app.editors, ed) == .None) do return
+	worker := &app.worker
+	if !testing.expect(t, worker_start(worker, nil, nil)) do return
+	defer worker_stop(worker, drain = true)
+
+	// The crop selects the second pixel so a wrongly retained origin gives a different result.
+	desktop := []u8 {0, 0, 0, 255, 17, 81, 209, 113}
+	frame   := capture.Frame {pixels = desktop, order = .RGBA, width = 2, height = 1, stride = i32(len(desktop)), scale = 1}
+	if !testing.expect(t, worker_send(worker, Job_Crop { frame, { 1, 0, 1, 1 } })) do return
+	if !testing.expect(t, tasks.wait_rest(&worker.work.pool, ADMISSION_TIMEOUT)) do return
+	results := worker_take(worker)
+	if !testing.expect_value(t, len(results), 1) do return
+	crop, typed := results[0].(Result_Shot)
+	if !testing.expect(t, typed && crop.error == .None && slice.equal(crop.shot.rgba, ADMISSION_PIXEL[:])) {
+		result_free(&results[0])
+		return
+	}
+	if !testing.expect(t, editor_set_shot(ed, crop.shot)) { shot_free(&crop.shot); return }
+	Saved_Fixture :: struct { test: ^testing.T, path: string }
+	fixture := Saved_Fixture {test = t}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture     := (^Saved_Fixture)(data)
+			folder      := testkit.temp_folder(fixture.test)
+			fixture.path = path_join(folder, "Carre\u0301 crop.png", os.heap_allocator())
+		}, &fixture) do return
+	path := fixture.path
+	defer memory.free(path, os.heap_allocator())
+	if !testing.expect(t, path != "", "allocate the save fixture path") do return
+	chosen  := strings.clone(path, context.allocator) or { testing.expect(t, false); return }
+	pixels  := slice.clone(ed.shot.rgba, context.allocator) or { memory.free(chosen); testing.expect(t, false); return }
+	old_id  := ed.id
+	attempt := save_submit(app, Job_Save_As {editor = old_id, shot = {rgba = pixels, size = ADMISSION_SIZE}, path = chosen, format = .Png_Small})
+	if !testing.expect(t, attempt.id != 0) do return
+	next := slice.clone(desktop[:len(ADMISSION_PIXEL)], context.allocator) or { testing.expect(t, false); return }
+	if !testing.expect(t, editor_set_shot(ed, { rgba = next, size = ADMISSION_SIZE })) { memory.free(next); return }
+	ed.visible = true
+	testing.expect(t, editor_window(app, old_id) == nil && editor_window(app, ed.id) == &ed.host)
+	if !testing.expect(t, tasks.wait_rest(&worker.work.pool, ADMISSION_TIMEOUT)) do return
+	results = worker_take(worker)
+	if !testing.expect_value(t, len(results), 1) do return
+	saved, delivered := results[0].(Result_Saved)
+	if !testing.expect(t, delivered && saved.editor == old_id && saved.attempt == attempt && saved.path == path) {
+		result_free(&results[0])
+		return
+	}
+	defer result_free(&results[0])
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture := (^Saved_Fixture)(data)
+			bytes, size, read := editor_load_pixels(fixture.path, context.allocator)
+			defer memory.free(bytes, context.allocator)
+			testing.expect(fixture.test, read && size == ADMISSION_SIZE && slice.equal(bytes, ADMISSION_PIXEL[:]))
+		}, &fixture) do return
+	app.shared.main = &ed.host
+	editor_saved(app, saved)
+	results[0] = nil
+	testing.expect(t, app.saves.ops.active.count == 0 && ed.host.state.toast_serial == 0,
+		"the old save completes without placing a toast on the replacement editor")
+}
+
+@(test)
+shot_admission_failed_edit_snapshot_preserves_crop_shapes_and_undo :: proc(t: ^testing.T) {
+	model: Edit_Model
+	size :: [4, 4] // Leave enough room to crop to an inner square.
+	edit_model_init(&model, size, 1, nil, nil)
+	defer edit_model_destroy(&model)
+	rectangle := Edit_Shape {kind = .Rectangle, a = {1, 1}, b = {2, 2}}
+	if !testing.expect(t, edit_add(&model, rectangle) >= 0) do return
+	before   := model.doc.revision
+	attempts := 0
+	{
+		ctx := context
+		ctx.allocator = {procedure = transmute(rawptr) admission_refuse_memory, data = &attempts}
+		context       = ctx
+		testing.expect(t, !edit_crop_set(&model, {{1, 1}, {3, 3}}))
+		testing.expect(t, !edit_paste_image(&model, 1, ADMISSION_SIZE, {1, 1}))
+	}
+	testing.expect(t, attempts > 0 && model.doc.revision == before && model.doc.shapes.count == 1 && !model.doc.has_crop)
+	testing.expect(t, edit_undo(&model) && model.doc.shapes.count == 0)
+}
+
+@(test)
+shot_admission_refused_editor_chores_leave_no_pending_work :: proc(t: ^testing.T) {
+	if !testing.expect(t, ui.chores_stop()) do return
+	app := memory.new(App) or { testing.expect(t, false); return }
+	defer memory.free(app)
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs)
+	defer config.prefs_destroy(&app.prefs)
+	ed := memory.new(Editor) or { testing.expect(t, false); return }
+	defer memory.free(ed)
+	defer ui.destroy(&ed.host.state)
+	defer editor_free(ed)
+	app.announcer.mode = .Window
+	ed.app, ed.id      = app, 1
+	editor_load_file(ed, "not-admitted.png")
+	testing.expect(t, ed.load_work == nil && ed.load_problem != "")
+	pixels := slice.clone(ADMISSION_PIXEL[:], context.allocator) or { testing.expect(t, false); return }
+	if !testing.expect(t, editor_set_shot(ed, { rgba = pixels, size = ADMISSION_SIZE })) { memory.free(pixels); return }
+	editor_insert_path(ed, "not-admitted.png", {})
+	_, idle := ed.paste.(Editor_Paste_Idle)
+	testing.expect(t, idle)
+	#if target.OS != .Darwin {
+		ui.set_file_dialogs(&ed.host.state, .System)
+		ed.action_due = .Insert_File
+		editor_action_take(ed)
+		testing.expect_value(t, ed.insert_document, u64(0))
+	}
+	editor_export_start(ed, .Copy)
+	testing.expect(t, !ed.exporting && !ed.export_wait && ed.export_join == nil && ed.source.refs == 1)
+
+	// A refused auto crop leaves undo and the existing crop unchanged.
+	ed.action_due = .Auto_Crop
+	editor_after_frame(ed)
+	testing.expect(t, ed.trim_work == nil && !ed.model.doc.has_crop)
+	testing.expect(t, edit_picture_change(&ed.model, {kind = .Flip, across = true}))
+	editor_after_frame(ed)
+	testing.expect(t, ed.picture_work == nil && ed.picture_failed && !editor_render_pending(ed) && ed.source.refs >= 1)
+	editor_export_start(ed, .Copy)
+	testing.expect(t, !ed.exporting && !ed.export_wait && ed.has_picture)
+}
+
+@(test)
+shot_admission_ignores_old_clipboard_and_reports_refused_decode :: proc(t: ^testing.T) {
+	if !testing.expect(t, ui.chores_stop()) do return
+	app := memory.new(App) or { testing.expect(t, false); return }
+	defer memory.free(app)
+	app.announcer.mode = .Window
+	ed := memory.new(Editor) or { testing.expect(t, false); return }
+	defer memory.free(ed)
+	defer ui.destroy(&ed.host.state)
+	ed.app = app
+	// Distinct IDs distinguish the reply to a superseded request.
+	current :: u64(2)
+	ed.paste = Editor_Paste_Asking {id = current, format = .Image}
+	reply   := platform.Clipboard_Reply {id = current - 1, format = .Image, mime = "image/png", data = []u8 {1}, ok = true}
+	editor_paste_reply(ed, reply)
+	asking, pending := ed.paste.(Editor_Paste_Asking)
+	testing.expect(t, pending && asking.id == current)
+	reply.id = current
+	editor_paste_reply(ed, reply)
+	_, idle := ed.paste.(Editor_Paste_Idle)
+	testing.expect(t, idle)
+}
+
+@(test)
+shot_admission_new_crop_wins_over_a_finished_trim :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false); return }
+	defer memory.free(app)
+	ed := memory.new(Editor) or { testing.expect(t, false); return }
+	defer memory.free(ed)
+	defer editor_free(ed)
+	ed.app, ed.has_picture = app, true
+	size :: [4, 4] // Two different inner rectangles fit within the fixture.
+	edit_model_init(&ed.model, size, 1, nil, nil)
+	trim        := memory.new(Editor_Picture_Work) or { testing.expect(t, false); return }
+	trim^        = {state = .Done, found = true, box = {{1, 1}, {3, 3}}, revision = ed.model.doc.revision}
+	ed.trim_work = trim
+	crop :: Edit_Box {{0, 0}, {2, 2}}
+	if !testing.expect(t, edit_crop_set(&ed.model, crop)) do return
+	editor_after_frame(ed)
+	testing.expect(t, ed.trim_work == nil && ed.model.doc.has_crop && ed.model.doc.crop == crop)
+}

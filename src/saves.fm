@@ -26,11 +26,19 @@ save_begin :: proc(s: ^Saves) -> ^Save_Control {
 	ctx.allocator = os.heap_allocator()
 	context       = ctx
 	s.next       += 1
-	attempt, ok  := tasks.operation_begin(&s.ops, s.next, {kind = "image.encode", cancel_id = "save.cancel"})
-	assert(ok)
-	ctrl := memory.new(Save_Control) or_else nil
+	ctrl         := memory.new(Save_Control) or_else nil
+	if ctrl == nil do return nil
+	if collections.set(&s.pending, s.next, ctrl) != .None {
+		memory.free(ctrl)
+		return nil
+	}
+	attempt, ok := tasks.operation_begin(&s.ops, s.next, {kind = "image.encode", cancel_id = "save.cancel"})
+	if !ok {
+		collections.remove(&s.pending, s.next)
+		memory.free(ctrl)
+		return nil
+	}
 	ctrl^ = {.attempt}
-	_     = collections.set(&s.pending, attempt.id, ctrl)
 	return ctrl
 }
 
@@ -89,9 +97,13 @@ saves_bar :: proc(s: ^Saves) {
 }
 
 save_submit :: proc(app: ^App, job: Job) -> tasks.Attempt {
-	ctrl    := save_begin(&app.saves)
+	j    := job
+	ctrl := save_begin(&app.saves)
+	if ctrl == nil {
+		job_free(&j)
+		return {}
+	}
 	attempt := ctrl.attempt
-	j       := job
 	switch &v in j {
 	case Job_Save: v.control = ctrl
 	case Job_Save_As: v.control = ctrl
@@ -99,7 +111,7 @@ save_submit :: proc(app: ^App, job: Job) -> tasks.Attempt {
 	}
 	sent := worker_send(&app.worker, j)
 	if !sent {
-		_ = save_end(&app.saves, attempt, {error = .Not_Saved})
+		_ = save_end(&app.saves, attempt, {error = .Not_Saved, problem = i18n.tr(WORKER_BUSY_TEXT)})
 	}
 	if app.history_window.visible { host.host_settle(&app.history_window.host) }
 	return sent ?attempt: {}

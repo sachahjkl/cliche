@@ -1,0 +1,508 @@
+#module cliche
+
+#import "std:collections"
+#import "base:intrinsics"
+fmt :: #import "std:format"
+#import "std:log"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
+base :: #import "trame:base"
+config :: #import "trame:config"
+#import "trame:devtools"
+#import "trame:host"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit"
+#import "trame:ui"
+
+@(test)
+resident31_darwin_launch_routes_explicit_commands :: proc(t: ^testing.T) {
+	first, status := darwin_launch_command(nil)
+	testing.expect(t, status == .Done && first.verb == .History, "ordinary launch opens the capture desk")
+
+	for verb in [Verb.History, .Workflows, .Settings, .Region, .Screen, .Edit, .Record, .Record_Gif, .Quit] {
+		command, exit := darwin_launch_command({fmt.temp("--{}", VERB_NAMES[verb])})
+		testing.expect(t, exit == .Done && command.verb == verb, "keep the CLI action in the shared command registry")
+	}
+
+	PATH :: "/fixtures/Photo A.png"
+	image, open_exit := darwin_launch_command({"--open", PATH})
+	testing.expect(t, open_exit == .Done && image.verb == .Open_Image && image.path == PATH)
+	_, incomplete := darwin_launch_command({"--open"})
+	_, extra      := darwin_launch_command({"--status", "--region"})
+	testing.expect(t, incomplete == .Usage && extra == .Usage, "refuse malformed arguments")
+}
+
+@(test)
+resident31_darwin_defaults_and_reserved_keys :: proc(t: ^testing.T) {
+	prefs := config.prefs_make()
+	defer config.prefs_destroy(&prefs)
+	prefs_register(&prefs, context.temp_allocator)
+
+	for name in SHORTCUT_PREFS {
+		keys := config.string_of(&prefs, name)
+		testing.expect_value(t, darwin_shortcut_problem(keys), "")
+	}
+
+	testing.expect_value(t, config.string_of(&prefs, SHORTCUT_PREFS[.Region]), "Ctrl+Shift+2")
+	testing.expect(t, darwin_shortcut_problem("Print") != "")
+	testing.expect(t, darwin_shortcut_problem("Command+Shift+4") != "")
+	testing.expect(t, darwin_shortcut_problem("Ctrl+Shift+4") == "")
+	testing.expect(t, config.entry(&prefs, config.ref_of(&prefs, prefs_page.AUTOSTART_PREF)).def.hidden)
+}
+
+@(test)
+resident31_darwin_native_menu_uses_shared_state_and_rejects_late_actions :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs, context.temp_allocator)
+	defer app_free(app)
+	app_keymap_start(app)
+	testing.expect_value(t, collections.queue_len(&app.resident.documents), 0)
+	ui.keymap_known(&app.keymap, {EDITOR_OPEN_DARWIN})
+	binding := HISTORY_ACTIONS[.Settings].id
+	ui.keymap_bind(&app.keymap, binding, {{{.J, {.Ctrl}}}})
+	app.history_window.visible = true
+	_      = history_enabled(app)
+	found := false
+
+	for item in history_menu_model_darwin(app).items {
+		if item.command != binding do continue
+		found = true
+		testing.expect(t, item.menu == .Application && item.key == "j" && !item.disabled)
+	}
+
+	testing.expect(t, found && history_menu_action_allowed_darwin(app, .Settings))
+	testing.expect(t, !history_menu_action_allowed_darwin(app, .Edit), "an empty history cannot edit an entry")
+	app.history_window.hide_due = true
+	testing.expect(t, !history_menu_action_allowed_darwin(app, .Settings), "a pending close invalidates a queued selection")
+}
+
+@(test)
+resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the resident state"); return }
+	defer memory.free(app, context.allocator)
+	defer saves_destroy(&app.saves)
+	control := save_begin(&app.saves)
+	attempt := control.attempt
+	testing.expect(t, save_commit(control), "the file write has started")
+	app_request_quit(app)
+	darwin_quit_follow(app)
+	testing.expect(t, app.resident.quit_requested && !app.quit, "keep pumping until the accepted save replies")
+	testing.expect(t, save_end(&app.saves, attempt, {}))
+	darwin_quit_follow(app)
+	testing.expect(t, app.quit, "allow the resident to finish after the save reply")
+}
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	@(test)
+	resident_darwin_quit_retires_offscreen_hosts_and_delivers_a_partial_recording :: proc(t: ^testing.T) {
+		Fixture :: struct {
+			release_recording: sync.Sema,
+			stopped, partial_notice, dropped_on_interface: bool,
+			dropped, delivered: int,
+			history: string,
+		}
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context       = ctx
+		probe: Fixture
+		Paths :: struct { t: ^testing.T, probe: ^Fixture }
+		paths := Paths {.t, probe = &probe}
+		if !testkit.run_worker(t, proc(data: rawptr) {
+				paths := (^Paths)(data)
+				paths.probe.history = path_join(testkit.temp_folder(paths.t, "resident-shutdown"), "history")
+				_ = ui.chores()
+			}, &paths) do return
+		defer memory.free(probe.history, context.allocator)
+
+		app := memory.new(App) or { testing.expect(t, false, "allocate the resident"); return }
+		defer memory.free(app, context.allocator)
+		app.prefs = config.prefs_make()
+		prefs_register(&app.prefs)
+		app.settings = prefs_read(&app.prefs)
+		app.settings.record_notify, app.settings.record_reveal = false, false
+		app.announcer.mode = .Window
+		app.record         = Record_Idle {}
+		app_keymap_start(app)
+		views_start(app, "")
+		program: host.Program_Start
+		ended := false
+		defer {
+			if !ended {
+				app.quit = true
+				darwin_resident_end(app, &program)
+			}
+			app_free(app)
+		}
+		#if devtools.TRAME_DEVTOOLS {
+			// A diagnostic launch can quit before the first real editor appears.
+			session := &app.resident.devtools
+			if !testkit.run_worker(t, proc(data: rawptr) {
+					session   := (^Darwin_Editor_Devtools)(data)
+					server, _ := devtools.start_prepare(APP_NAME)
+					session.first.server.store(server, .Release)
+				}, session) do return
+			if !testing.expect(t, devtools.start_status(session.first.server.load(.Acquire)) == .Pending) do return
+		}
+		if !testing.expect(t, worker_start(&app.worker, nil, nil)) do return
+		app.worker.history.path = strings.clone(probe.history) or_else ""
+		if !testing.expect(t, app.worker.history.path != "") do return
+		recorder_init(&app.recorder)
+
+		ed := editor_open(app, headless = true)
+		if !testing.expect(t, ed != nil && platform.is_offscreen(ed.host.win)) do return
+		// Open a detached view of a hidden editor without creating an AppKit window.
+		view :: "resident-shutdown-view"
+		ui.view_register(&app.views, view, proc(_: ^ui.View, _: ^Fixture) {}, { title = "Shutdown fixture", first = .External })
+		ui.view_open(&app.views, view, &probe, owner = &ed.host.state)
+		ui.views_windows_step(&ed.host.state)
+		detached := ui.view_window_state(&app.views, view)
+		if !testing.expect(t, detached != nil) do return
+		base.interface_thread_mark()
+		blocking_before := base.blocking_count_here()
+
+		drop :: proc(data: rawptr, _: u64) {
+			probe         := (^Fixture)(data)
+			probe.dropped += 1
+			probe.dropped_on_interface = probe.dropped_on_interface || base.on_interface_thread()
+		}
+
+		deliver :: proc(data: rawptr, _: u64) { (^Fixture)(data).delivered += 1 }
+		states := [&ed.host.state, detached]
+
+		for state in states {
+			state.posts.on_drop = drop
+			if !testing.expect(t, ui.post(state, deliver, &probe)) do return
+		}
+
+		// The fake encoder retains a partial result. The resident must request Stop before it can return.
+		recording_path :: "/fixtures/partial.gif"
+		wait_for_quit :: 5 * time.Second // Fail the fixture if Quit does not release its encoder.
+		work :: proc(data: rawptr) {
+			recorder     := (^Recorder)(data)
+			probe        := (^Fixture)(recorder.wake_user)
+			probe.stopped = sync.sema_wait_with_timeout(&probe.release_recording, wait_for_quit) &&
+			intrinsics.atomic_load(&recorder.request) == .Stop
+			recorder_finish(recorder, {interrupted = .Gone, path = (strings.clone(recording_path) or_else "")})
+		}
+		if !testing.expect(t, recorder_start(&app.recorder, { format = .Gif }, nil, &probe, work)) do return
+		app.record = Record_Starting {.Gif}
+		darwin_quit_request(app)
+		darwin_quit_follow(app)
+		_, stopping := app.record.(Record_Stopping)
+		testing.expect(t, stopping && app.quit, "confirmed quit hands the recorder to final shutdown")
+		sync.sema_post(&probe.release_recording)
+
+		report :: proc(data: rawptr, mode: log.Logger_Mode, _: log.Level, message: string, _: []log.Field, _: Source_Place) -> bool {
+			if mode == .Log && strings.has_prefix(message, "Partial recording saved:") { (^Fixture)(data).partial_notice = true }
+			return true
+		}
+		{
+			notice_context       := context
+			notice_context.logger = log.logger_make(report, &probe)
+			context = notice_context
+			darwin_resident_end(app, &program)
+			ended = true
+		}
+		testing.expect(t, probe.stopped && probe.partial_notice, "publish the interruption notice after joining the recorder")
+		testing.expect(t, probe.dropped == len(states) && probe.delivered == 0 && !probe.dropped_on_interface,
+			"discard every queue on the worker before closing its host")
+		testing.expect(t, app.shared.hosts == nil && app.notice_entry != 0)
+		#if devtools.TRAME_DEVTOOLS {
+			testing.expect(t, app.resident.devtools.first.server.load(.Acquire) == nil,
+				"the resident consumes a server even if no editor submitted it")
+		}
+		testing.expect_value(t, base.blocking_count_here(), blocking_before)
+		bytes, read := testkit.try_read_fixture(t, probe.history, context.temp_allocator)
+		testing.expect(t, read && strings.contains(string(bytes), recording_path), "drain the recording's History entry")
+	}
+}
+
+@(test)
+resident31_darwin_capture_submission_waits_for_the_desk :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, context.allocator)
+	defer app_free(app)
+	app.flow = Flow_Idle {}
+	app.resident.capture_from_history = true
+	// No worker is started. The action succeeds only if it can wait until the window orders out.
+	testing.expect(t, app_trigger(app, .Screen) && flow_busy(app.flow))
+	job, pending := app.resident.desk_grab.?
+	testing.expect(t, pending && job.source == .Screen)
+	app.resident.capture_from_history = false
+	darwin_desk_grab_submit(app)
+	testing.expect(t, app.resident.desk_grab == nil && !flow_busy(app.flow), "a rejected submission leaves no stale capture")
+}
+
+@(test)
+resident31_darwin_queued_capture_survives_another_capture :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, context.allocator)
+	defer app_free(app)
+	app.flow = Flow_Capturing {source = .Region}
+	testing.expect(t, app_message(app, transmute([]u8) command_format({verb = .Screen})))
+	app_inbox(app)
+	waiting, found := collections.ring_peek_front(&app.resident.capture_commands.items)
+	testing.expect(t, found && waiting.verb == .Screen, "hold the accepted command while the flow is busy")
+	testing.expect(t, !inbox_due(app), "a waiting capture does not spin")
+	app.flow = Flow_Idle {}
+	testing.expect(t, inbox_due(app), "the oldest capture can run without a second wake")
+	app_inbox(app)
+	testing.expect_value(t, app.resident.capture_commands.items.count, 0)
+	testing.expect(t, !flow_busy(app.flow), "the queued command ran and its refused submission reset the flow")
+}
+
+@(test)
+resident_inbox_darwin_holds_capture_slots_and_owns_image_paths :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, context.allocator)
+	defer app_free(app)
+	app.flow = Flow_Capturing {source = .Region}
+	image   := "/fixtures/Carre\u0301 bleu\nimage.png"
+	encoded := command_format({verb = .Open_Image, path = image})
+	testing.expect(t, app_message(app, transmute([]u8) encoded))
+	request, ok := collections.ring_peek_front(&app.inbox.queue.items)
+	testing.expect(t, ok && request.path == image && raw_data(request.path) != raw_data(encoded[len(OPEN_IMAGE_MESSAGE):]))
+	picture := transmute([]u8) command_format({verb = .Screen})
+	// Move the image aside without opening an editor.
+	image_request := collections.ring_pop(&app.inbox.queue.items) or { testing.expect(t, false); return }
+	defer inbox_item_free(image_request)
+
+	for _ in 0..<INBOX_CAPACITY {
+		testing.expect(t, app_message(app, picture))
+		app_inbox(app)
+	}
+
+	testing.expect(t, !inbox_due(app) && !app_message(app, picture))
+	testing.expect(t, app_message(app, transmute([]u8) command_format({verb = .Quit})))
+	testing.expect(t, inbox_due(app), "Quit has its own slot even during a capture")
+}
+
+@(test)
+resident_inbox_darwin_rechecks_the_manual_capture_at_dispatch :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, context.allocator)
+	defer app_free(app)
+	finish := transmute([]u8) command_format({verb = .Finish_Scrolling})
+	testing.expect(t, !app_message(app, finish))
+	app.scroll = {state = Scroll_Capturing {}, manual = true, frames = 1}
+	testing.expect(t, !inbox_due(app))
+	testing.expect(t, app_message(app, finish) && !app_message(app, finish))
+	app.scroll = {}
+	app_inbox(app)
+	testing.expect(t, !inbox_due(app) && !scroll_busy(&app.scroll))
+	testing.expect(t, !app_message(app, finish), "the finished run cannot accept a delayed request")
+}
+
+@(test)
+resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+	defer memory.free(app, context.allocator)
+	defer app_free(app)
+	app.history_window.visible = true
+	app.scroll = {state = Scroll_Capturing {}, manual = true}
+
+	// Read the actual menu model without opening AppKit windows or a display stream.
+	find_scroll_command :: proc(menu: ^Darwin_History_Menu, action: Settings_Action) -> (platform.Menu_Command, bool) {
+		for item in menu.items {
+			if item.command == SETTINGS_ACTIONS[action].id do return item, true
+		}
+
+		return {}, false
+	}
+	menu := history_menu_model_darwin(app)
+	finish, found := find_scroll_command(&menu, .Finish_Scrolling)
+	testing.expect(t, found && finish.disabled, "Finish waits for a frame")
+	testing.expect(t, app_scroll_status(&app.scroll) != "", "the status menu tells the user to wait")
+
+	app.scroll.frames = 1 // The first stitched frame makes Finish available.
+	menu = history_menu_model_darwin(app)
+	finish, found = find_scroll_command(&menu, .Finish_Scrolling)
+	testing.expect(t, found && !finish.disabled, "Finish is available while the user scrolls")
+	cancel, offered := find_scroll_command(&menu, .Scrolling_Capture)
+	testing.expect(t, offered && !cancel.disabled, "the running capture can be cancelled")
+	app.history_window.about_open = true
+	menu = history_menu_model_darwin(app)
+	finish, found = find_scroll_command(&menu, .Finish_Scrolling)
+	testing.expect(t, found && finish.disabled, "a History dialog owns the window commands")
+	cancel, offered = find_scroll_command(&menu, .Scrolling_Capture)
+	testing.expect(t, offered && cancel.disabled, "the dialog also blocks the window's Cancel command")
+}
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	@(test)
+	resident31_darwin_finder_batch_survives_without_a_key_window :: proc(t: ^testing.T) {
+		app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+		defer memory.free(app, context.allocator)
+		defer app_free(app)
+		// An offscreen platform window exercises Trame's real queue and never opens an image or panel.
+		ANCHOR_SIZE :: [1, 1]
+		app.anchor = platform.open_window_offscreen("Cliche resident fixture", ANCHOR_SIZE)
+		if !testing.expect(t, app.anchor != nil) do return
+		defer platform.destroy_window(app.anchor)
+		PATH :: "/fixtures/Carre\u0301 bleu.png"
+		if !testing.expect(t, platform.inject_open_batch(app.anchor, { PATH })) do return
+		darwin_resident_input(app)
+		if !testing.expect_value(t, collections.queue_len(&app.resident.documents), 1) do return
+		batch := collections.queue_front_ptr(&app.resident.documents)
+		testing.expect_value(t, batch.batch.paths[0], PATH)
+		testing.expect(t, !platform.open_batch_pending(app.anchor))
+	}
+
+	@(test)
+	resident31_darwin_finder_keeps_delivery_order_across_cancelled_quit :: proc(t: ^testing.T) {
+		app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+		defer memory.free(app, context.allocator)
+		defer app_free(app)
+		defer collections.destroy(&app.editors)
+		ed := memory.new(Editor) or { testing.expect(t, false, "allocate the editor"); return }
+		defer memory.free(ed, context.allocator)
+		EDITOR_ID :: u64(1) // Zero means the batch has no preferred editor.
+		ed.app, ed.id, ed.visible, ed.host.user = app, EDITOR_ID, true, ed
+		if !testing.expect(t, collections.append(&app.editors, ed) == .None) do return
+		app.history_window.host.user = app
+
+		ANCHOR_SIZE :: [1, 1] // Exercise Trame's queue without opening an AppKit window.
+		app.anchor = platform.open_window_offscreen("Cliche Finder fixture", ANCHOR_SIZE)
+		if !testing.expect(t, app.anchor != nil) do return
+		defer platform.destroy_window(app.anchor)
+
+		COLD :: "/fixtures/Cold.png"
+		WARM :: "/fixtures/Carre\u0301 bleu.png"
+		HISTORY :: "/fixtures/History.png"
+		if !testing.expect(t, platform.inject_open_batch(app.anchor, { COLD })) do return
+		darwin_resident_input(app)
+		darwin_quit_request(app)
+		app.resident.quit_editor = EDITOR_ID
+		ed.close_due = true
+		if !testing.expect(t, platform.inject_open_batch(app.anchor, { WARM })) do return
+		darwin_editor_documents(&ed.host, platform.take_open_batch(app.anchor))
+		if !testing.expect(t, platform.inject_open_batch(app.anchor, { HISTORY })) do return
+		darwin_history_documents(&app.history_window.host, platform.take_open_batch(app.anchor))
+
+		darwin_documents_take(app)
+		darwin_quit_follow(app)
+		testing.expect(t, app.resident.quit_requested, "wait for the editor's decision")
+		testing.expect_value(t, app.resident.document_index, 0)
+		_ = platform.poll_events(app.anchor, false)
+		ed.close_due = false
+		darwin_quit_follow(app)
+		testing.expect(t, !app.resident.quit_requested && !app.quit && platform.events_waiting(app.anchor),
+			"cancelled Quit wakes delivery")
+
+		expected: []struct { path: string, editor: u64 } = { { COLD, 0 }, { WARM, EDITOR_ID }, { HISTORY, 0 } }
+		if !testing.expect_value(t, collections.queue_len(&app.resident.documents), len(expected)) do return
+
+		for item in expected {
+			document, _ := collections.queue_pop_front(&app.resident.documents)
+			defer platform.open_batch_destroy(&document.batch)
+			testing.expect_value(t, document.batch.paths[0], item.path)
+			testing.expect_value(t, document.editor, item.editor)
+		}
+	}
+}
+
+#if devtools.TRAME_DEVTOOLS {
+	@(test)
+	resident_darwin_devtools_shutdown_without_an_editor :: proc(t: ^testing.T) {
+		STOP_BOUND :: 5 * time.Second // An unsubmitted server has no transport to join.
+		testing.set_fail_timeout(t, STOP_BOUND)
+		session: Darwin_Editor_Devtools
+		if !testkit.run_worker(t, proc(data: rawptr) {
+				session   := (^Darwin_Editor_Devtools)(data)
+				server, _ := devtools.start_prepare(APP_NAME)
+				session.first.server.store(server, .Release)
+			}, &session) do return
+		server := session.first.server.load(.Acquire)
+		testing.expect(t, server != nil && devtools.start_status(server) == .Pending)
+
+		editor_devtools_stop_begin_darwin(&session)
+		testing.expect(t, devtools.start_status(server) == .Stopped, "detach even when no editor opened")
+		if !testkit.run_worker(t, proc(data: rawptr) {
+				editor_devtools_stop_finish_darwin((^Darwin_Editor_Devtools)(data))
+			}, &session) do return
+		testing.expect(t, session.first.server.load(.Acquire) == nil, "consume the unsubmitted server")
+	}
+
+	@(test)
+	resident_darwin_devtools_close_after_launch_refusal :: proc(t: ^testing.T) {
+		STOP_BOUND :: 5 * time.Second // No listener starts when the chores refuse submission.
+		testing.set_fail_timeout(t, STOP_BOUND)
+		chores_stopped: bool
+		if !testkit.run_worker(t, proc(data: rawptr) { (^bool)(data)^ = ui.chores_stop() }, &chores_stopped) do return
+		if !testing.expect(t, chores_stopped, "retire the chores before submitting the server") do return
+		app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+		defer memory.free(app, context.allocator)
+		ed := memory.new(Editor) or { testing.expect(t, false, "allocate the editor"); return }
+		defer memory.free(ed, context.allocator)
+		session := &app.resident.devtools
+		app.editor_devtools_darwin = session
+		if !testkit.run_worker(t, proc(data: rawptr) {
+				session   := (^Darwin_Editor_Devtools)(data)
+				server, _ := devtools.start_prepare(APP_NAME)
+				session.first.server.store(server, .Release)
+			}, session) do return
+
+		// A nil window needs no wake target, so Trame reaches submission without opening a native window.
+		ed.app, ed.host.user = app, ed
+		editor_devtools_attach_darwin(ed)
+		editor_devtools_attach_darwin(ed)
+		server := session.first.server.load(.Acquire)
+		testing.expect(t, devtools.start_status(server) == .Refused)
+		testing.expect(t, session.first.editor == ed && session.second.editor == nil, "one endpoint per editor")
+		if ed.host.before_input != nil { ed.host.before_input(&ed.host) }
+		testing.expect(t, !session.first.panel_registered, "a refused server never registers commands")
+
+		editor_devtools_stop_begin_darwin(session)
+		testing.expect(t, ed.host.before_input == nil && devtools.start_status(server) == .Stopped)
+		if !testkit.run_worker(t, proc(data: rawptr) {
+				editor_devtools_stop_finish_darwin((^Darwin_Editor_Devtools)(data))
+			}, session) do return
+		testing.expect(t, session.first.server.load(.Acquire) == nil, "consume the refused server")
+	}
+
+	@(test)
+	resident31_darwin_devtools_detaches_both_live_editor_states :: proc(t: ^testing.T) {
+		STOP_BOUND :: 5 * time.Second // In-process servers have no network threads to wait for.
+		testing.set_fail_timeout(t, STOP_BOUND)
+		app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
+		defer memory.free(app, context.allocator)
+		session := &app.resident.devtools
+		app.editor_devtools_darwin = session
+
+		for endpoint in [&session.first, &session.second] {
+			ed := memory.new(Editor) or { testing.expect(t, false, "allocate the editor"); break }
+			endpoint.editor = ed
+			ed.app  = app
+			server := devtools.start_local(nil)
+			if !testing.expect(t, server != nil, "start an in-process server without a listener") do break
+			endpoint.server.store(server, .Release)
+			ed.host.before_input = proc(_: ^host.Host) {}
+			server.captured      = &ed.host.state
+			ui.a11y_capture(&ed.host.state, true)
+			testing.expect(t, editor_devtools_keeps_darwin(ed), "a hidden endpoint retains its host")
+		}
+
+		editor_devtools_stop_begin_darwin(session)
+
+		for endpoint in [&session.first, &session.second] {
+			if ed := endpoint.editor; ed != nil {
+				testing.expect(t, ed.host.before_input == nil && !ed.host.state.a11y.capture, "detach the endpoint's own State")
+				memory.free(ed, context.allocator)
+				endpoint.editor = nil
+			}
+		}
+
+		if !testkit.run_worker(t, proc(data: rawptr) {
+				editor_devtools_stop_finish_darwin((^Darwin_Editor_Devtools)(data))
+			}, session) do return
+		testing.expect(t, session.first.server.load(.Acquire) == nil && session.second.server.load(.Acquire) == nil,
+			"consume both detached servers")
+	}
+}

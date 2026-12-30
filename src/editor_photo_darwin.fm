@@ -1,6 +1,7 @@
 #module cliche
 
 #import "base:intrinsics"
+#import "std:collections"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -10,25 +11,20 @@ i18n :: #import "trame:i18n"
 #import "trame:ui"
 
 Editor_Metal_Photo :: struct {
-	task:     ui.Task_Slot,
-	ready:    ^Editor_Metal_Work,
-	source:   ^Editor_Metal_Source,
+	work:     ^Editor_Metal_Work,
+	source:   ^Editor_Pixel_Source,
 	prepared: ^render.Metal_Prepared_Texture,
 	space:    Maybe(render.Blend_Space), // the space of the preparation or the latest attempt
 	loading:  bool, // a file load, rather than a new preparation of the same pixels
 }
 
-Editor_Metal_Source :: struct {
-	shot: Shot,
-	refs: int, // the editor and each task that still reads its original RGBA
-}
-
 Editor_Metal_Work :: struct {
-	editor:   ^Editor, // only the delivery callback can use this pointer
 	path:     string,
-	source:   ^Editor_Metal_Source,
+	source:   ^Editor_Pixel_Source,
 	prepared: ^render.Metal_Prepared_Texture,
 	space:    render.Blend_Space,
+	link:     ^ui.Task_Box,
+	state:    Load_State,
 }
 
 editor_metal_load :: proc(ed: ^Editor, path: string) {
@@ -44,47 +40,62 @@ editor_metal_load :: proc(ed: ^Editor, path: string) {
 		editor_metal_load_problem(ed, i18n.tr("The picture cannot be read."))
 		return
 	}
-	photo.loading = true
-	editor_metal_submit(ed, work, render.blend_space(&ed.app.shared.r))
+	photo.loading = editor_metal_submit(ed, work, render.blend_space(&ed.app.shared.r))
+	if !photo.loading { editor_metal_load_problem(ed, i18n.tr("The picture cannot be read.")) }
 }
 
 @(private = "file")
-editor_metal_submit :: proc(ed: ^Editor, work: ^Editor_Metal_Work, space: render.Blend_Space) {
-	work.editor, work.space = ed, space
-	ui.task_latest(&ed.host.state, &ed.metal_photo.task, editor_metal_prepare, editor_metal_ready, work, editor_metal_work_free)
+editor_metal_submit :: proc(ed: ^Editor, work: ^Editor_Metal_Work, space: render.Blend_Space) -> bool {
+	work.space, work.link = space, ui.task_link(&ed.host.state)
+	if work.link == nil || !ui.chore_submit(editor_metal_run, work) {
+		ui.task_link_release(work.link)
+		editor_metal_work_free(work)
+		return false
+	}
+	ed.metal_photo.work = work
 	host.host_settle(&ed.host)
+	return true
 }
 
 editor_metal_prepare :: proc(data: rawptr) {
 	work := (^Editor_Metal_Work)(data)
 	if work.source == nil {
-		heap       := os.heap_allocator()
-		source     := memory.new(Editor_Metal_Source, heap) or { return }
-		source.refs = 1 // the task owns the new source until delivery
-		work.source = source
+		heap := os.heap_allocator()
 		rgba, size, ok := editor_load_pixels(work.path, heap)
-		source.shot     = {.rgba, .size, source = .Region}
 		if !ok do return
+		work.source = editor_pixels_own({.rgba, .size, source = .Region}, heap)
+		if work.source == nil { memory.free(rgba, heap); return }
 	}
 	shot         := work.source.shot
 	work.prepared = render.metal_prepare_rgba(shot.rgba, shot.size.x, shot.size.y, work.space)
 }
 
 @(private = "file")
-editor_metal_ready :: proc(data: rawptr, _: u64) {
+editor_metal_run :: proc(data: rawptr) {
 	work := (^Editor_Metal_Work)(data)
-	ed   := work.editor
-	ed.metal_photo.ready = work
-	host.host_settle(&ed.host)
+	link := work.link
+	defer ui.task_link_release(link)
+	if intrinsics.atomic_load(&work.state) == .Running { editor_metal_prepare(work) }
+	// Delivery cannot be lost to a full UI queue. The editor polls the owned result after the wake.
+	if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
+		ui.task_link_wake(link)
+	} else {
+		editor_metal_work_free(work)
+	}
+}
+
+editor_metal_ready :: proc(photo: ^Editor_Metal_Photo) -> bool {
+	return photo.work != nil && intrinsics.atomic_load(&photo.work.state) == .Done
 }
 
 // Keep delivery after the frame: accepting a file can show the editor.
 editor_metal_follow :: proc(ed: ^Editor) {
 	if ed.close_due do return
 	photo := &ed.metal_photo
-	if photo.loading && ed.png_save.id != 0 do return
-	if work := photo.ready; work != nil {
-		photo.ready = nil
+	if photo.loading && (ed.png_save.id != 0 || ed.exporting || ed.export_wait || ed.print_work != nil) do return
+	if editor_metal_ready(photo) {
+		work      := photo.work
+		photo.work = nil
 		defer editor_metal_work_free(work)
 		if photo.loading {
 			photo.loading = false
@@ -94,13 +105,12 @@ editor_metal_follow :: proc(ed: ^Editor) {
 			if photo.prepared == nil { editor_metal_display_problem(ed) }
 		}
 	} else if photo.loading {
-		if !ui.task_pending(&photo.task) {
-			photo.loading = false
-			editor_metal_load_problem(ed, i18n.tr("The picture cannot be read."))
-		}
 		return
 	}
-	if photo.source == nil do return
+	if photo.source == nil {
+		photo.source = editor_pixels_retain(ed.source)
+		if photo.source == nil do return
+	}
 	space := render.blend_space(&ed.app.shared.r)
 	if attempted, known := photo.space.?; known && attempted == space do return
 
@@ -110,40 +120,39 @@ editor_metal_follow :: proc(ed: ^Editor) {
 	photo.prepared, photo.space = nil, space
 	work := memory.new(Editor_Metal_Work, os.heap_allocator()) or_else nil
 	if work == nil { editor_metal_display_problem(ed); return }
-	_ = intrinsics.atomic_add(&photo.source.refs, 1)
-	work.source = photo.source
-	editor_metal_submit(ed, work, space)
-	if !ui.task_pending(&photo.task) { editor_metal_display_problem(ed) }
+	work.source = editor_pixels_retain(photo.source)
+	if !editor_metal_submit(ed, work, space) { editor_metal_display_problem(ed) }
 }
 
-editor_metal_accept :: proc(ed: ^Editor, work: ^Editor_Metal_Work) {
-	if work.source == nil { editor_metal_load_problem(ed, i18n.tr("The picture cannot be read.")); return }
+editor_metal_accept :: proc(ed: ^Editor, work: ^Editor_Metal_Work) -> bool {
+	if work.source == nil { editor_metal_load_problem(ed, i18n.tr("The picture cannot be read.")); return false }
 	if work.source.shot.rgba == nil {
 		editor_metal_load_problem(ed, i18n.tr("The picture cannot be read: it is not a PNG, JPEG, WebP or BMP file, or it is gone."))
-		return
+		return false
 	}
 	shot  := work.source.shot
 	limit := render.max_texture_size(&ed.app.shared.r)
 	if shot.size.x > limit || shot.size.y > limit {
 		editor_metal_load_problem(ed, i18n.tr("The image is too large for the editor."))
-		return
+		return false
 	}
-	if work.prepared == nil || !editor_set_shot(ed, shot) {
+	if work.prepared == nil || !editor_set_shot(ed, shot, source = work.source) {
 		editor_metal_load_problem(ed, i18n.tr("The picture could not be made"))
-		return
+		return false
 	}
 	photo := &ed.metal_photo
-	photo.source, work.source     = work.source, nil
+	photo.source, work.source     = editor_pixels_retain(work.source), nil
 	photo.prepared, work.prepared = work.prepared, nil
 	photo.space = work.space
 	host.host_settle(&ed.host)
+	return true
 }
 
 editor_metal_pending :: proc(ed: ^Editor) -> bool {
 	photo        := &ed.metal_photo
 	space, known := photo.space.?
-	return photo.source != nil && (!known || space != render.blend_space(&ed.app.shared.r) ||
-		!photo.loading && (photo.ready != nil || ui.task_pending(&photo.task)))
+	return ed.source != nil && (!known || space != render.blend_space(&ed.app.shared.r) ||
+		!photo.loading && photo.work != nil)
 }
 
 editor_metal_texture :: proc(ed: ^Editor, renderer: ^render.Renderer) -> render.Texture {
@@ -152,20 +161,19 @@ editor_metal_texture :: proc(ed: ^Editor, renderer: ^render.Renderer) -> render.
 
 editor_metal_cancel :: proc(ed: ^Editor) {
 	photo := &ed.metal_photo
-	ui.task_cancel(&photo.task)
-	if photo.ready != nil { editor_metal_work_free(photo.ready) }
-	photo.ready, photo.loading = nil, false
+	work  := photo.work
+	photo.work, photo.loading = nil, false
+	if work == nil do return
+	if _, abandoned := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); !abandoned {
+		editor_metal_work_free(work)
+	}
 }
 
 editor_metal_drop :: proc(ed: ^Editor) {
 	editor_metal_cancel(ed)
 	photo := &ed.metal_photo
 	render.metal_prepared_release(photo.prepared)
-	if photo.source != nil {
-		// The source owns the bytes; the editor's shot only borrows them.
-		ed.shot = {}
-		editor_metal_source_release(photo.source)
-	}
+	editor_pixels_release(photo.source)
 	photo^ = {}
 }
 
@@ -173,17 +181,10 @@ editor_metal_drop :: proc(ed: ^Editor) {
 editor_metal_work_free :: proc(data: rawptr) {
 	work := (^Editor_Metal_Work)(data)
 	render.metal_prepared_release(work.prepared)
-	editor_metal_source_release(work.source)
+	editor_pixels_release(work.source)
 	heap := os.heap_allocator()
 	memory.free(work.path, heap)
 	memory.free(work, heap)
-}
-
-editor_metal_source_release :: proc(source: ^Editor_Metal_Source) {
-	if source == nil || intrinsics.atomic_sub(&source.refs, 1) != 1 do return
-	heap := os.heap_allocator()
-	memory.free(source.shot.rgba, heap)
-	memory.free(source, heap)
 }
 
 @(private = "file")
@@ -196,4 +197,132 @@ editor_metal_load_problem :: proc(ed: ^Editor, problem: string) {
 @(private = "file")
 editor_metal_display_problem :: proc(ed: ^Editor) {
 	app_announce(ed.app, .Bad, i18n.tr("The picture could not be made"), "", &ed.host)
+}
+
+Editor_Metal_Texture :: struct {
+	work:     ^Editor_Metal_Asset_Work,
+	prepared: ^render.Metal_Prepared_Texture,
+	space:    Maybe(render.Blend_Space),
+}
+
+Editor_Metal_Asset_Work :: struct {
+	source:   ^Editor_Pixel_Source,
+	prepared: ^render.Metal_Prepared_Texture,
+	space:    render.Blend_Space,
+	state:    Load_State,
+	link:     ^ui.Task_Box,
+}
+
+editor_metal_asset_follow :: proc(ed: ^Editor, asset: ^Editor_Metal_Texture, kept: ^render.Kept_Texture, source: ^Editor_Pixel_Source) {
+	space := render.blend_space(&ed.app.shared.r)
+	if known, ok := asset.space.?; !ok || known != space {
+		ed.asset_bindings_dirty = true
+		editor_metal_asset_drop(asset)
+		render.kept_release(kept)
+		asset.space = space
+		work       := memory.new(Editor_Metal_Asset_Work, os.heap_allocator()) or { return }
+		link       := ui.task_link(&ed.host.state)
+		if link == nil {
+			memory.free(work, os.heap_allocator())
+			return
+		}
+		work^ = {source = editor_pixels_retain(source), .space, .link}
+		if ui.chore_submit(editor_metal_asset_work, work) {
+			asset.work = work
+		} else {
+			ui.task_link_release(work.link)
+			editor_metal_asset_free(work)
+		}
+	}
+	work := asset.work
+	if work == nil || intrinsics.atomic_load(&work.state) != .Done do return
+	asset.work = nil
+	asset.prepared, work.prepared = work.prepared, nil
+	ed.asset_bindings_dirty       = true
+	editor_metal_asset_free(work)
+	host.host_settle(&ed.host)
+}
+
+@(private = "file")
+editor_metal_asset_work :: proc(data: rawptr) {
+	work := (^Editor_Metal_Asset_Work)(data)
+	link := work.link
+	defer ui.task_link_release(link)
+	if work.source != nil && intrinsics.atomic_load(&work.state) == .Running {
+		shot         := work.source.shot
+		work.prepared = render.metal_prepare_rgba(shot.rgba, shot.size.x, shot.size.y, work.space)
+	}
+	if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
+		ui.task_link_wake(link)
+	} else {
+		editor_metal_asset_free(work)
+	}
+}
+
+editor_metal_asset_drop :: proc(asset: ^Editor_Metal_Texture) {
+	if work := asset.work; work != nil {
+		if _, abandoned := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); !abandoned {
+			editor_metal_asset_free(work)
+		}
+	}
+	render.metal_prepared_release(asset.prepared)
+	asset^ = {}
+}
+
+@(private = "file")
+editor_metal_asset_free :: proc(work: ^Editor_Metal_Asset_Work) {
+	editor_pixels_release(work.source)
+	render.metal_prepared_release(work.prepared)
+	memory.free(work, os.heap_allocator())
+}
+
+Editor_Metal_Assets :: struct {
+	space:   Maybe(render.Blend_Space),
+	dirty:   bool, // a picture or filter changed, or a new image arrived
+	pending: bool,
+}
+
+editor_metal_assets_follow :: proc(ed: ^Editor) {
+	assets := &ed.metal_assets
+	space  := render.blend_space(&ed.app.shared.r)
+	if known, ok := assets.space.?; ok && known == space && !assets.dirty && !assets.pending do return
+	assets.space, assets.dirty, assets.pending = space, false, false
+	if ed.picture != nil {
+		editor_metal_asset_follow(ed, &ed.metal_picture, &ed.tex, ed.picture)
+		assets.pending = ed.metal_picture.work != nil
+	}
+
+	for &blur in collections.to_slice(&ed.blurs) {
+		editor_metal_asset_follow(ed, &blur.metal, &blur.kept, blur.source)
+		assets.pending = assets.pending || blur.metal.work != nil
+	}
+
+	for &image in collections.to_slice(&ed.images) {
+		editor_metal_asset_follow(ed, &image.metal, &image.kept, image.source)
+		assets.pending = assets.pending || image.metal.work != nil
+	}
+}
+
+editor_metal_assets_pending :: proc(ed: ^Editor) -> bool {
+	assets       := &ed.metal_assets
+	space, known := assets.space.?
+	return assets.dirty || assets.pending || !known || space != render.blend_space(&ed.app.shared.r) ||
+	ed.picture == nil && editor_metal_pending(ed)
+}
+
+editor_metal_assets_retry :: proc(ed: ^Editor) {
+	photo := &ed.metal_photo
+	if photo.prepared == nil && photo.work == nil {
+		photo.space = nil
+	}
+	retry :: proc(asset: ^Editor_Metal_Texture) {
+		if asset.prepared == nil && asset.work == nil { asset.space = nil }
+	}
+	retry(&ed.metal_picture)
+
+	for &blur in collections.to_slice(&ed.blurs) { retry(&blur.metal) }
+
+	for &image in collections.to_slice(&ed.images) { retry(&image.metal) }
+
+	ed.metal_assets.dirty = true
 }

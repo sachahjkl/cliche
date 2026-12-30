@@ -1,0 +1,117 @@
+#+build darwin
+#module cliche
+
+#import "std:math"
+capture :: #import "trame:capture"
+host :: #import "trame:host"
+#import "trame:platform"
+#import "trame:ui"
+
+// AppKit ignores mouse events for the entire outline. Only the compact control window takes clicks.
+Record_Outline :: struct {
+	host: host.Host,
+	opened, visible: bool,
+	surface_state:   Host_Surface_State,
+}
+
+// Both IDs must outlive the stream's filter construction. The job owns their storage.
+Darwin_Record_Selection :: struct {
+	display:        u64,
+	output, region: Rect,
+	scale:    f32,
+	cropped:  bool,
+	excluded: [2]u64, // The interactive controls and the click-through outline.
+}
+
+darwin_record_selection :: proc(outputs: []capture.Output, requested: Rect) -> (selection: Darwin_Record_Selection) {
+	index := capture.output_most_of(outputs, requested)
+	if index < 0 do return
+	selection.display = outputs[index].id
+	selection.output  = outputs[index].rect
+	selection.region  = rect_clamp(requested, selection.output)
+	selection.scale   = outputs[index].scale
+	selection.cropped = selection.region != requested
+	return
+}
+
+darwin_record_exclusions_valid :: proc(excluded: [2]u64) -> bool {
+	return excluded.x != 0 && excluded.y != 0 && excluded.x != excluded.y &&
+	excluded.x <= u64(max(u32)) && excluded.y <= u64(max(u32))
+}
+
+darwin_record_selection_valid :: proc(selection: Darwin_Record_Selection, current: []capture.Output) -> bool {
+	if selection.display == 0 || rect_empty(selection.region) || selection.scale <= 0 ||
+	rect_clamp(selection.region, selection.output) != selection.region do return false
+	found := false
+
+	for output in current {
+		if output.id == selection.display {
+			if found || output.rect != selection.output || output.scale != selection.scale do return false
+			found = true
+		} else if !rect_empty(rect_clamp(selection.region, output.rect)) {
+			return false
+		}
+	}
+
+	return found
+}
+
+darwin_record_windows :: proc(app: ^App) -> Darwin_Record_Selection {
+	ro := &app.record_overlay
+	if !ro.visible || !ro.outline.visible do return {}
+	selection         := ro.selection
+	selection.excluded = {platform.capture_window_id(ro.host.win), platform.capture_window_id(ro.outline.host.win)}
+	return selection
+}
+
+record_control_area :: proc(output, region: Rect, bar: [2]int, em: f32) -> [4]int {
+	if bar.x <= 0 || bar.y <= 0 || bar.x > int(output.w) || bar.y > int(output.h) do return {}
+	local := [4]f32 {f32(region.x - output.x), f32(region.y - output.y), f32(region.w), f32(region.h)}
+	gap   := f32(RECORD_FRAME_PX) + math.round(em * ui.SPACE_2)
+	at    := record_bar_place(local, {f32(output.w), f32(output.h)}, {f32(bar.x), f32(bar.y)}, gap)
+	return {int(output.x) + int(at.x), int(output.y) + int(at.y), bar.x, bar.y}
+}
+
+record_control_place :: proc(app: ^App) -> bool {
+	ro   := &app.record_overlay
+	area := record_control_area(ro.area, app.record_region, {ro.bar[2], ro.bar[3]}, app.settings.appearance.font_size)
+	return area[2] > 0 && area[3] > 0 && platform.overlay_move(ro.host.win, area)
+}
+
+record_outline_show :: proc(app: ^App) -> bool {
+	outline := &app.record_overlay.outline
+	out     := app.record_output
+	area    := [4]int {int(out.x), int(out.y), int(out.w), int(out.h)}
+	if !outline.opened {
+		options := host.Open_Options {title = APP_TITLE + " recording outline", size = {area[2], area[3]}, overlay = true, overlay_area = area}
+		if !host.host_open(&outline.host, &app.shared, options, record_frame_build, app) do return false
+		// The lifetime of the exclusion must match the controls, even if AppKit requests a close.
+		outline.host.close_asked = proc(_: ^host.Host) {}
+		outline.opened = true
+		app_standard_follow(app, &outline.host)
+		outline.host.params = record_overlay_params
+		app_wake_add(app, outline.host.win)
+	} else if !platform.overlay_move(outline.host.win, area) {
+		return false
+	}
+	platform.set_input_region(outline.host.win, nil)
+	if !outline.visible {
+		app_host_show(&outline.host, &outline.surface_state)
+		outline.visible = true
+	}
+	host.host_settle(&outline.host)
+	return true
+}
+
+record_outline_close :: proc(app: ^App) {
+	outline := &app.record_overlay.outline
+	if !outline.opened do return
+	if app.shared.main == &outline.host {
+		if outline.visible { app_host_hide(&outline.host, &outline.surface_state) }
+		outline.visible = false
+		return
+	}
+	app_wake_remove(app, outline.host.win)
+	app_host_close(app, &outline.host)
+	outline^ = {}
+}

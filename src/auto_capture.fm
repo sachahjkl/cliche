@@ -16,7 +16,6 @@
 // than an interval is dropped, not caught up in a burst.
 
 #import "base:intrinsics"
-#import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
@@ -72,22 +71,21 @@ auto_capture_verb :: proc(s: Source) -> Verb {
 }
 
 // Starts a run that posts the command of a capture of `source` to `post` every `interval` (the first one after an
-// interval: a capture at once would take the menu or the palette that started it). A run going is stopped first, and
-// not waited for. False: the thread cannot start.
+// interval: a capture at once would take the menu or the palette that started it). Keep the current run if its
+// replacement cannot start.
 auto_capture_start :: proc(a: ^Auto_Capture, source: Source, interval: time.Duration, post: Auto_Post, user: rawptr) -> bool {
-	auto_capture_stop(a)
 	// (the run on the heap allocator: the thread frees it on its own context, whatever the caller's)
-	a.last += 1
-	run    := (memory.new(Auto_Run, os.heap_allocator()) or_else nil)
-	run^    = {refs = 2, interval = max(interval, time.Millisecond), verb = auto_capture_verb(source), generation = a.last, .post, .user}
-	a.run, a.source, a.interval = run, source, run.interval
-	intrinsics.atomic_store(&a.generation, run.generation)
+	run := memory.new(Auto_Run, os.heap_allocator()) or_else nil
+	if run == nil do return false
+	run^ = {refs = 2, interval = max(interval, time.Millisecond), verb = auto_capture_verb(source), generation = a.last + 1, .post, .user}
 	if thread.create_and_start_with_poly_data(run, auto_capture_run, self_cleanup = true) == nil {
-		intrinsics.atomic_store(&a.generation, 0)
-		a.run = nil
 		memory.free(run, os.heap_allocator())
 		return false
 	}
+	auto_capture_stop(a)
+	a.last = run.generation
+	a.run, a.source, a.interval = run, source, run.interval
+	intrinsics.atomic_store(&a.generation, run.generation)
 	return true
 }
 
@@ -144,10 +142,7 @@ Tray_Auto :: struct { running: bool, seconds: int }
 app_auto_tick :: proc(user: rawptr, verb: Verb, generation: u64) {
 	app := (^App)(user)
 	if !auto_capture_current(&app.auto_capture, generation) do return
-	sync.mutex_lock(&app.inbox_lock)
-	_ = collections.append(&app.inbox, Inbox_Item {.verb, auto_generation = generation})
-	sync.mutex_unlock(&app.inbox_lock)
-	app_wake(app)
+	_ = inbox_submit(app, {.verb, auto_generation = generation})
 }
 
 // Starts or stops the auto capture, and says so.

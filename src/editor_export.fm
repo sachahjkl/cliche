@@ -22,8 +22,11 @@
 #import "std:strings"
 #import "trame:draw"
 #import "trame:font"
+host :: #import "trame:host"
 pic :: #import "trame:image"
 #import "trame:render"
+#import "trame:ui"
+#import "base:target"
 
 EDIT_TILE :: 4096 // the side of an offscreen target of the export, at most
 EDIT_EXPORT_PIXEL_BYTES :: size_of([4]u8) // straight RGBA8 from the renderer, with no row padding
@@ -59,18 +62,17 @@ Edit_Blur :: struct {
 	radius: int, // picture pixels (edit_blur_px)
 	cell:   int,
 	tex:    render.Texture,
-	size:   [2]int,
-	rgba:   []u8, // owned (kept for rest and device recovery)
+	source: ^Editor_Pixel_Source,
 	kept:   render.Kept_Texture,
+	metal:  Editor_Metal_Texture,
 }
 
 // A pasted picture's texture (Edit_Shape.image).
 Edit_Image :: struct {
-	id:   u32,
-	tex:  render.Texture,
-	size: [2]int,
-	rgba: []u8, // owned (kept for rest and device recovery)
-	kept: render.Kept_Texture,
+	tex:    render.Texture,
+	source: ^Editor_Pixel_Source,
+	kept:   render.Kept_Texture,
+	metal:  Editor_Metal_Texture,
 }
 
 // Where and how the document is painted.
@@ -86,6 +88,8 @@ Edit_Paint :: struct {
 	zoom:      f32, // target pixels per picture pixel
 	origin:    Edit_Vec, // where the picture's top left is, target pixels
 	skip:      int, // the index of a shape not painted (the text being typed: its field shows it); -1 none
+	require_assets: bool,
+	missing_asset:  bool,
 }
 
 // `cancel` (atomic, may be nil): set from another thread, the work stops at the next row of cells (the result is partial).
@@ -95,6 +99,11 @@ edit_mosaic_make :: proc(rgba: []u8, size: [2]int, cell: int, cancel: ^bool = ni
 	if size.x <= 0 || size.y <= 0 || len(rgba) < size.x * size.y * 4 { return { cell = c } }
 	m.colors = (memory.make_slice([4]u8, m.cols * m.rows, allocator) or_else nil)
 	sums    := (memory.make_slice([4]u32, m.cols, context.temp_allocator) or_else nil)
+
+	if len(m.colors) == 0 || len(sums) == 0 {
+		memory.free(m.colors, allocator)
+		return {cell = c}
+	}
 
 	for gy in 0..<m.rows {
 		if cancel != nil && intrinsics.atomic_load(cancel) do break
@@ -136,7 +145,7 @@ edit_blur_make :: proc(rgba: []u8, size: [2]int, radius: int, cancel: ^bool = ni
 	cell = max(radius / EDIT_BLUR_DOWN, 1)
 	mos := edit_mosaic_make(rgba, size, cell, cancel)
 	defer edit_mosaic_free(&mos)
-	if len(mos.colors) == 0 do return nil, {}, cell
+	if len(mos.colors) == 0 || cancel != nil && intrinsics.atomic_load(cancel) do return nil, {}, cell
 	small := pic.Image {pixels = slice.to_bytes(mos.colors), width = mos.cols, height = mos.rows}
 	out   := pic.blur(small, f32(radius) / f32(cell), allocator)
 	return out.pixels, {out.width, out.height}, cell
@@ -192,7 +201,10 @@ edit_picture_make :: proc(rgba: []u8, size: [2]int, ops: []Edit_Op, allocator: A
 		}
 		if owned { memory.free(img.pixels, allocator) }
 		img, owned = next, true
-		if img.width <= 0 || img.height <= 0 do return nil, {}
+		if img.pixels == nil || img.width <= 0 || img.height <= 0 {
+			memory.free(img.pixels, allocator)
+			return nil, {}
+		}
 	}
 
 	if !owned { img.pixels = (slice.clone(rgba, allocator) or_else nil) }
@@ -294,8 +306,11 @@ paint_body :: proc(dc: ^draw.Context, p: ^Edit_Paint, s: ^Edit_Shape) {
 	case .Step:
 		paint_step(dc, p, s)
 	case .Image:
-		for img in p.images {
-			if img.id == s.image { draw.image(dc, img.tex, target_box(p, edit_box_of(s.a, s.b))); break }
+		index := int(s.image) - 1 // Insertion order; retain removed images while undo can restore them.
+		if index >= 0 && index < len(p.images) && p.images[index].tex != 0 {
+			draw.image(dc, p.images[index].tex, target_box(p, edit_box_of(s.a, s.b)))
+		} else {
+			p.missing_asset = true
 		}
 	case .Cursor:
 		paint_cursor(dc, target_box(p, edit_box_of(s.a, s.b)))
@@ -603,7 +618,8 @@ paint_blur :: proc(dc: ^draw.Context, p: ^Edit_Paint, box: Edit_Box, radius: int
 		return
 	}
 
-	draw.rect(dc, target_box(p, r), {0.5, 0.5, 0.5, 1})
+	p.missing_asset = true
+	if !p.require_assets { draw.rect(dc, target_box(p, r), { 0.5, 0.5, 0.5, 1 }) }
 }
 
 // The cells of the mosaic of `cell` that the box covers, each cut by the box.
@@ -616,9 +632,16 @@ paint_mosaic :: proc(dc: ^draw.Context, p: ^Edit_Paint, box: Edit_Box, cell_px: 
 	for &x in p.mosaics { if x.cell == cell_px && len(x.colors) > 0 { m = &x; break } }
 
 	if m == nil {
-		draw.rect(dc, target_box(p, r), {0.5, 0.5, 0.5, 1})
+		p.missing_asset = true
+		if !p.require_assets { draw.rect(dc, target_box(p, r), { 0.5, 0.5, 0.5, 1 }) }
 		return
 	}
+	// The size of an image outside the visible clip must not increase the number of cells drawn.
+	clip      := draw.current_clip(dc)
+	low, high := (clip.min - p.origin) / p.zoom, (clip.max - p.origin) / p.zoom
+	r.min      = {max(r.min.x, low.x), max(r.min.y, low.y)}
+	r.max      = {min(r.max.x, high.x), min(r.max.y, high.y)}
+	if r.min.x >= r.max.x || r.min.y >= r.max.y do return
 	c      := f32(m.cell)
 	x0, y0 := clamp(int(r.min.x / c), 0, m.cols - 1), clamp(int(r.min.y / c), 0, m.rows - 1)
 	x1, y1 := clamp(int(math.ceiling(r.max.x / c)), x0 + 1, m.cols), clamp(int(math.ceiling(r.max.y / c)), y0 + 1, m.rows)
@@ -650,13 +673,15 @@ Edit_Tile :: struct {
 	pixels: []u8, // once read (owned)
 }
 
+Edit_Export_Error :: enum u8 { None, Asset, Size, Transform, Render }
+
 Edit_Export :: struct {
 	purpose:  Edit_Export_Purpose,
 	box:      [4]int, // the part of the picture kept: x, y, w, h
 	tiles:    collections.Array(Edit_Tile),
 	due:      bool, // the canvas' next draw records the tiles
 	recorded: bool,
-	failed:   bool,
+	error:    Edit_Export_Error,
 }
 
 // An export is asked for: the next frame of the editor draws it.
@@ -691,19 +716,26 @@ edit_export_record :: proc(dc: ^draw.Context, ex: ^Edit_Export, paint: Edit_Pain
 	p     := paint
 	p.zoom = 1
 	p.skip = -1
-	w, h  := ex.box[2], ex.box[3]
+	p.require_assets, p.missing_asset = true, false
+	w, h := ex.box[2], ex.box[3]
 
 	for ty := 0; ty < h; ty += EDIT_TILE {
 		for tx := 0; tx < w; tx += EDIT_TILE {
 			size := [2]int {min(EDIT_TILE, w - tx), min(EDIT_TILE, h - ty)}
-			if !draw.offscreen_begin(dc, size) { ex.failed = true; return }
+			if !draw.offscreen_begin(dc, size) { ex.error = .Render; return }
 			p.origin = {-f32(ex.box[0] + tx), -f32(ex.box[1] + ty)}
 			edit_paint(dc, &p)
+			if p.missing_asset {
+				id := draw.offscreen_end(dc)
+				if id != 0 { render.readback_release(dc.renderer, id) }
+				ex.error = .Asset
+				return
+			}
 			id := draw.offscreen_end(dc)
-			if id == 0 { ex.failed = true; return }
+			if id == 0 { ex.error = .Render; return }
 			if collections.append(&ex.tiles, Edit_Tile { .id, at = { tx, ty }, .size }) != .None {
 				render.readback_release(dc.renderer, id)
-				ex.failed = true
+				ex.error = .Render
 				return
 			}
 		}
@@ -712,7 +744,7 @@ edit_export_record :: proc(dc: ^draw.Context, ex: ^Edit_Export, paint: Edit_Pain
 
 // After a frame: take ownership of completed tiles without copying their bytes on Metal.
 edit_export_poll :: proc(r: ^render.Renderer, ex: ^Edit_Export) -> render.Capture_Status {
-	if ex.failed do return .Failed
+	if ex.error != .None do return .Failed
 	if !ex.recorded do return .Pending
 	waiting := false
 
@@ -724,15 +756,15 @@ edit_export_poll :: proc(r: ^render.Renderer, ex: ^Edit_Export) -> render.Captur
 			t.id = 0
 			if size != t.size || len(pixels) != t.size.x * t.size.y * EDIT_EXPORT_PIXEL_BYTES {
 				memory.free(pixels, os.heap_allocator())
-				ex.failed = true
+				ex.error = .Size
 				return .Failed
 			}
 			t.pixels = pixels
-		case .Failed:
-			t.id      = 0
-			ex.failed = true
+		case .Failed, .None:
+			t.id     = 0
+			ex.error = .Render
 			return .Failed
-		case .Pending, .None:
+		case .Pending:
 			waiting = true
 		}
 	}
@@ -740,7 +772,89 @@ edit_export_poll :: proc(r: ^render.Renderer, ex: ^Edit_Export) -> render.Captur
 	return waiting ? .Pending: .Ready
 }
 
-// All tiles must be ready. For Metal, call this on the worker so joining large tiles does not delay a frame.
+Editor_Join_Work :: struct {
+	export:   Edit_Export,
+	purpose:  Edit_Export_Purpose,
+	shot:     Shot,
+	original: ^Editor_Pixel_Source, // preserve straight RGBA for an unedited export
+	link:     ^ui.Task_Box,
+	state:    Load_State,
+}
+
+editor_export_join :: proc(ed: ^Editor, purpose: Edit_Export_Purpose, original: ^Editor_Pixel_Source = nil) -> bool {
+	work := memory.new(Editor_Join_Work) or { return false }
+	link := ui.task_link(&ed.host.state)
+	if link == nil {
+		memory.free(work, context.allocator)
+		return false
+	}
+	work^ = {export = ed.export, .purpose, shot = {source = ed.shot.source, scale = ed.shot.scale},
+		original = editor_pixels_retain(original), .link}
+	ed.export = {}
+	run :: proc(data: rawptr) {
+		work := (^Editor_Join_Work)(data)
+		link := work.link
+		defer ui.task_link_release(link)
+		if intrinsics.atomic_load(&work.state) == .Running {
+			if work.original != nil {
+				work.shot      = work.original.shot
+				work.shot.rgba = slice.clone(work.shot.rgba, context.allocator) or_else nil
+			} else {
+				scale    := work.shot.scale
+				work.shot = edit_export_shot(&work.export, work.shot.source)
+				work.shot.scale = scale
+			}
+		}
+		if _, done := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Done); done {
+			ui.task_link_wake(link)
+		} else {
+			editor_export_join_free(work)
+		}
+	}
+	if !ui.chore_submit(run, work) {
+		ui.task_link_release(work.link)
+		editor_export_join_free(work)
+		return false
+	}
+	ed.export_join = work
+	ed.exporting   = true
+	host.host_settle(&ed.host)
+	#if target.OS == .Darwin { editor_export_deadline_darwin(ed, true) }
+	return true
+}
+
+editor_export_join_take :: proc(ed: ^Editor) -> bool {
+	work := ed.export_join
+	if work == nil do return false
+	if intrinsics.atomic_load(&work.state) != .Done do return true
+	ed.export_join = nil
+	#if target.OS == .Darwin { editor_export_deadline_darwin(ed, false) }
+	shot     := work.shot
+	work.shot = {}
+	purpose  := work.purpose
+	editor_export_join_free(work)
+	if shot.rgba == nil { editor_export_failed(ed, purpose) } else { editor_export_finish(ed, purpose, shot) }
+	return true
+}
+
+editor_export_join_drop :: proc(ed: ^Editor) {
+	work := ed.export_join
+	if work == nil do return
+	ed.export_join = nil
+	if _, abandoned := intrinsics.atomic_compare_exchange_strong(&work.state, .Running, .Given_Up); !abandoned {
+		editor_export_join_free(work)
+	}
+}
+
+@(private = "file")
+editor_export_join_free :: proc(work: ^Editor_Join_Work) {
+	editor_pixels_release(work.original)
+	edit_export_pixels_free(&work.export)
+	shot_free(&work.shot)
+	memory.free(work, context.allocator)
+}
+
+// All tiles must be ready. Join large tiles on a worker.
 edit_export_shot :: proc(ex: ^Edit_Export, source: Source) -> Shot {
 	defer edit_export_pixels_free(ex)
 	if ex.tiles.count == 0 do return {}

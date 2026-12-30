@@ -1,0 +1,225 @@
+#module cliche
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:slice"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "trame:tasks"
+#import "trame:testkit"
+
+// Bound fixture waits if a worker fails to reach a condition.
+WORKER_TEST_TIMEOUT :: 5 * time.Second
+
+@(private = "file")
+worker_test_out_of_memory :: proc(data: rawptr, _: memory.Allocator_Mode, _, _: int, _: rawptr, _: int, _: Source_Place) -> ([]u8, memory.Allocator_Error) {
+	(^int)(data)^ += 1
+	return nil, .Out_Of_Memory
+}
+
+@(test)
+capture_worker_saturation_keeps_scroll_payload_without_allocation :: proc(t: ^testing.T) {
+	w: Worker
+	// One RGBA pixel is enough to give a finished stitch an owned payload.
+	pixel    := u8.[17, 91, 23, 255]
+	frame    := Shot {rgba = pixel[:], size = {1, 1}, scale = 1}
+	stitched := scroll_stitch_add(&w.scroll, frame, 1)
+	if !testing.expect(t, stitched.result == .Added) do return
+	defer scroll_stitch_free(&w.scroll)
+	if !testing.expect(t, worker_start(&w, nil, nil)) do return
+	defer worker_stop(&w)
+
+	for _ in 1..<WORKER_WORK_LIMIT { testing.expect(t, worker_send(&w, Job_Crop {})) }
+
+	testing.expect(t, worker_send(&w, Job_Scroll_End {keep = true}))
+	if !testing.expect(t, tasks.wait_rest(&w.work.pool, WORKER_TEST_TIMEOUT)) do return
+
+	// Finished but unread jobs still occupy the ordinary queue. Clipboard encoding has its own queue.
+	testing.expect(t, !worker_send(&w, Job_Scroll_End {}))
+	testing.expect(t, worker_send(&w, Job_Copy_Encode {}))
+	if !testing.expect(t, tasks.wait_rest(&w.copies.pool, WORKER_TEST_TIMEOUT)) do return
+
+	attempts, taken := 0, 0
+
+	for _ in 0..<WORKER_WORK_LIMIT / WORKER_RESULT_BATCH {
+		ctx  := context
+		fail := Allocator {procedure = transmute(rawptr) worker_test_out_of_memory, data = &attempts}
+		ctx.allocator, ctx.temp_allocator = fail, fail
+		results: []Result
+		{
+			context = ctx
+			results = worker_take(&w)
+		}
+		if !testing.expect(t, len(results) == WORKER_RESULT_BATCH && w.more_results) do return
+
+		for &result in results {
+			taken += 1
+			if taken < WORKER_WORK_LIMIT {
+				shot, ok := result.(Result_Shot)
+				testing.expect(t, ok && shot.error == .Empty)
+			} else {
+				done, ok := result.(Result_Scroll_Done)
+				testing.expect(t, ok && done.has_shot && slice.equal(done.shot.rgba, pixel))
+			}
+			result_free(&result)
+		}
+	}
+
+	testing.expect_value(t, attempts, 0)
+	last := worker_take(&w)
+	if !testing.expect(t, len(last) == 1 && !w.more_results) do return
+	copy, ok := last[0].(Result_Copy_Encoded)
+	testing.expect(t, ok && len(copy.png) == 0)
+	result_free(&last[0])
+
+	// After delivery, reuse enough slots to cross the end of the message ring.
+	rounds :: WORKER_MESSAGE_LIMIT / WORKER_WORK_LIMIT + 1
+
+	for _ in 0..<rounds {
+		for _ in 0..<WORKER_WORK_LIMIT { testing.expect(t, worker_send(&w, Job_Scroll_End {})) }
+
+		if !testing.expect(t, tasks.wait_rest(&w.work.pool, WORKER_TEST_TIMEOUT)) do return
+
+		for _ in 0..<WORKER_WORK_LIMIT / WORKER_RESULT_BATCH {
+			results := worker_take(&w)
+			if !testing.expect(t, len(results) == WORKER_RESULT_BATCH) do return
+
+			for result in results {
+				dropped, ended := result.(Result_Scroll_Done)
+				testing.expect(t, ended && !dropped.has_shot)
+			}
+		}
+	}
+
+	testing.expect(t, !w.more_results && len(worker_take(&w)) == 0)
+}
+
+@(test)
+capture_worker_results_keep_order_across_frames :: proc(t: ^testing.T) {
+	w: Worker
+	last_index :: WORKER_RESULT_BATCH - 2 // Leave one batch position for the collapsed countdown.
+
+	for &item, index in w.work_items[:last_index + 1] {
+		item = {worker = &w, queue = &w.work, bit = u64(1) << u64(index), result = Result_Saved {editor = u64(index)}}
+		if index == last_index {
+			worker_post_countdown(&item, 1)
+			worker_post_countdown(&item, 0)
+			item.backend_changed = true
+		}
+		worker_post(&item)
+	}
+
+	results := worker_take(&w)
+	if !testing.expect(t, len(results) == WORKER_RESULT_BATCH && w.more_results) do return
+
+	for result, index in results[:last_index] {
+		saved, valid := result.(Result_Saved)
+		testing.expect(t, valid && saved.editor == u64(index))
+	}
+
+	countdown, progressed := results[last_index].(Result_Countdown)
+	saved, completed      := results[last_index + 1].(Result_Saved)
+	testing.expect(t, progressed && countdown.seconds == 0)
+	testing.expect(t, completed && saved.editor == u64(last_index))
+	last := worker_take(&w)
+	if !testing.expect(t, len(last) == 1 && !w.more_results) do return
+	_, updated := last[0].(Result_Opened)
+	testing.expect(t, updated)
+}
+
+@(test)
+capture_worker_does_not_overtake_a_reserved_position :: proc(t: ^testing.T) {
+	w: Worker
+	first  := Worker_Item {worker = &w, queue = &w.work, result = Result_Scroll_Done {}}
+	second := Worker_Item {worker = &w, queue = &w.copies, result = Result_Copy_Encoded {}}
+	// Pause the ordinary publisher after its reservation. Let the copy publisher commit first.
+	position := intrinsics.atomic_add(&w.message_write, u64(1))
+	attempts := 0
+	{
+		ctx := context
+		ctx.allocator      = {procedure = transmute(rawptr) worker_test_out_of_memory, data = &attempts}
+		ctx.temp_allocator = ctx.allocator
+		context = ctx
+		worker_post(&second)
+	}
+	testing.expect_value(t, attempts, 0)
+	testing.expect(t, len(worker_take(&w)) == 0)
+	intrinsics.atomic_store(&w.messages[position].item, &first)
+	results := worker_take(&w)
+	if !testing.expect(t, len(results) == 2 && !w.more_results) do return
+	_, ended  := results[0].(Result_Scroll_Done)
+	_, copied := results[1].(Result_Copy_Encoded)
+	testing.expect(t, ended && copied)
+}
+
+@(test)
+capture_worker_start_refuses_when_ready_storage_cannot_be_allocated :: proc(t: ^testing.T) {
+	w: Worker
+	attempts := 0
+	started: bool
+	{
+		ctx := context
+		ctx.allocator = {procedure = transmute(rawptr) worker_test_out_of_memory, data = &attempts}
+		context       = ctx
+		started       = worker_start(&w, nil, nil)
+	}
+	defer worker_stop(&w)
+	testing.expect(t, !started && attempts > 0)
+	testing.expect(t, !worker_send(&w, Job_Scroll_End {}))
+	testing.expect(t, worker_start(&w, nil, nil))
+}
+
+@(test)
+capture_worker_delivers_a_cancelled_save :: proc(t: ^testing.T) {
+	w: Worker
+	// Identify the attempt without using a real editor or destination.
+	control := Save_Control {attempt = {id = 1, serial = 1}, phase = .Cancelled}
+	if !testing.expect(t, worker_start(&w, nil, nil)) do return
+	defer worker_stop(&w)
+	testing.expect(t, worker_send(&w, Job_Save_As {control = &control}))
+	if !testing.expect(t, tasks.wait_rest(&w.work.pool, WORKER_TEST_TIMEOUT)) do return
+	results := worker_take(&w)
+	if !testing.expect(t, len(results) == 1) do return
+	saved, done := results[0].(Result_Saved)
+	testing.expect(t, done && saved.attempt == control.attempt && saved.path == "" && control.phase == .Cancelled)
+	result_free(&results[0])
+}
+
+@(test)
+capture_worker_close_frees_skipped_jobs_and_unread_results :: proc(t: ^testing.T) {
+	w: Worker
+	tracker: testkit.Tracking_Allocator
+	testkit.tracking_allocator_init(&tracker, context.allocator)
+	defer testkit.tracking_allocator_destroy(&tracker)
+	allocator := testkit.tracking_allocator(&tracker)
+	if !testing.expect(t, worker_start(&w, nil, nil)) do return
+	stop :: proc(w: ^Worker, allocator: Allocator) {
+		ctx := context
+		ctx.allocator = allocator
+		context       = ctx
+		worker_stop(w)
+	}
+	defer stop(&w, allocator)
+	// The close signal releases the ordinary worker while the read request is still queued.
+	gate :: proc(data: rawptr) {
+		w := (^Worker)(data)
+		assert(sync.sema_wait_with_timeout(&w.end_countdown, WORKER_TEST_TIMEOUT), "worker close gate timed out")
+	}
+	if !testing.expect(t, tasks.submit(&w.work.pool, gate, &w)) do return
+	path   := strings.clone(path_join(testkit.temp_folder(t), "skipped.png"), allocator) or_else ""
+	pixels := memory.make_slice(u8, 1, allocator) or_else nil
+	if !testing.expect(t, path != "" && pixels != nil) do return
+	testing.expect(t, worker_send(&w, Job_Picture_Load {.path}))
+	// An invalid image encodes no PNG. The result still owns the original byte.
+	testing.expect(t, worker_send(&w, Job_Copy_Encode {shot = {rgba = pixels}}))
+	if !testing.expect(t, tasks.wait_rest(&w.copies.pool, WORKER_TEST_TIMEOUT)) do return
+	testing.expect(t, tracker.current_memory_allocated > 0)
+	stop(&w, allocator)
+	testing.expect(t, tracker.current_memory_allocated == 0 && tracker.bad_free_array.count == 0)
+	testing.expect(t, len(worker_take(&w)) == 0 && !w.more_results)
+	if !testing.expect(t, worker_start(&w, nil, nil)) do return
+	worker_stop(&w)
+	testing.expect(t, tracker.bad_free_array.count == 0)
+}

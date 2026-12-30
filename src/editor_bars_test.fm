@@ -51,6 +51,7 @@ editor_wraps_picture_commands_together :: proc(t: ^testing.T) {
 	defer memory.free(ed, context.allocator)
 	edit_model_init(&ed.model, {800, 600}, 1, nil, nil)
 	defer edit_model_destroy(&ed.model)
+	ed.has_picture = true
 	s := session.start(t, { size = { 1180, 640 }, no_renderer = true, user = ed, build = proc(s: ^session.Session) {
 				editor_tools_bar((^Editor)(s.user), ui.font_size())
 			}})

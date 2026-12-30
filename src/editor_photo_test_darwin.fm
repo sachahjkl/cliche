@@ -40,6 +40,8 @@ darwin_editor_prepares_and_rebinds_photos :: proc(t: ^testing.T) {
 
 	render.set_blend_space(r, .Srgb)
 	testing.expect_value(t, editor_metal_texture(ed, r), render.Texture(0))
+	// A composition uses prepared texels; copying an unedited photo uses its source bytes.
+	edit_add(&ed.model, {kind = .Rectangle, b = {1, 1}, style = EDIT_STYLE_DEFAULT})
 	editor_export_start(ed, .Copy)
 	testing.expect(t, ed.export_wait && !ed.exporting, "wait to record the export in the new space")
 	editor_metal_follow(ed)
@@ -73,14 +75,13 @@ darwin_editor_discards_cancelled_and_failed_photo_loads :: proc(t: ^testing.T) {
 	if first == "" || next == "" || oversized == "" do return
 
 	editor_load_file(ed, first)
-	if !testing.expect(t, testkit.await(&ed.host.state, ui.posts_pending), "queue the first photo before cancelling") do return
+	if !testing.expect(t, testkit.await(&ed.metal_photo, editor_metal_ready), "finish the first photo before cancelling") do return
 	editor_close(ed)
-	_ = ui.drain_posts(&ed.host.state)
-	testing.expect(t, ed.metal_photo.ready == nil && !ed.has_picture, "a queued result cannot reopen a closed editor")
+	testing.expect(t, ed.metal_photo.work == nil && !ed.has_picture, "a finished result cannot reopen a closed editor")
 
 	editor_show(ed)
 	editor_load_file(ed, first)
-	if !testing.expect(t, testkit.await(&ed.host.state, ui.posts_pending), "queue the first photo before replacing its request") do return
+	if !testing.expect(t, testkit.await(&ed.metal_photo, editor_metal_ready), "finish the first photo before replacing its request") do return
 	editor_load_file(ed, next)
 	if !darwin_photo_test_receive(t, ed) do return
 	if !testing.expect(t, ed.has_picture && slice.equal(ed.shot.rgba, next_pixel[:]), "keep only the newest request") do return
@@ -101,10 +102,7 @@ darwin_editor_discards_cancelled_and_failed_photo_loads :: proc(t: ^testing.T) {
 
 @(private = "file")
 darwin_photo_test_receive :: proc(t: ^testing.T, ed: ^Editor) -> bool {
-	if !testing.expect(t, testkit.await(ed, proc(ed: ^Editor) -> bool {
-				_ = ui.drain_posts(&ed.host.state)
-				return ed.metal_photo.ready != nil
-			}), "receive the worker's result before the deadline") do return false
+	if !testing.expect(t, testkit.await(&ed.metal_photo, editor_metal_ready), "receive the worker's result before the deadline") do return false
 	editor_metal_follow(ed)
 	return true
 }
@@ -150,8 +148,8 @@ darwin_editor_finder_keeps_documents_separate_during_close :: proc(t: ^testing.T
 	testing.expect(t, slice.equal(third.shot.rgba, next_pixel[:]), "keep Finder's pending document")
 }
 
-@(private = "file")
 darwin_photo_test_editor :: proc(t: ^testing.T) -> ^Editor {
+	if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return nil
 	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return nil }
 	// Each real host watches the registered defaults, even when its surface is offscreen.
 	app.prefs = config.prefs_make()

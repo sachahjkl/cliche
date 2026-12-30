@@ -1,5 +1,7 @@
 #module cliche
 
+#import "base:target"
+
 // The preferences: one registry (trame:config). The user's file is <config dir>/FromentSoftware/Cliche/prefs; `--pref name=value`
 // overrides a preference for one run. A preference is applied as soon as it changes (app_prefs_changed).
 
@@ -154,8 +156,9 @@ prefs_register :: proc(p: ^config.Prefs, allocator: Allocator = context.allocato
 	d := prefs_page.STANDARD_DEFAULTS
 	d.theme, d.app_name = "cliche", APP_TITLE
 	d.finish = "flat"
+	#if target.OS == .Darwin { d.file_dialogs = .System }
 	prefs_page.standard_register(p, STANDARD_SETS, d, allocator)
-	config.register(p, PREF_DEFS)
+	#if target.OS == .Darwin { darwin_prefs_register(p) } else { config.register(p, PREF_DEFS) }
 	prefs_page.changelog_register(p) // (the version last started: What's new after an update)
 }
 

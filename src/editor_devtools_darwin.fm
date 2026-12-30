@@ -8,6 +8,7 @@ host :: #import "trame:host"
 #import "trame:platform"
 #import "trame:render"
 tasks :: #import "trame:tasks"
+#import "trame:ui"
 
 // Toolbox supplies the first port. The Finder check requests a separate port for the next editor.
 Darwin_Editor_Devtools :: struct {
@@ -22,59 +23,78 @@ Darwin_Editor_Endpoint :: struct {
 	editor: ^Editor,
 	server: Atomic(^devtools.Server),
 	port:   u16,
+	panel_registered: bool,
 }
 
-// One submission per window served by this diagnostic session.
-@(private = "file") DARWIN_EDITOR_ENDPOINTS :: 2
+// Only the Finder check needs a worker for one explicit-port submission.
+@(private = "file") FINDER_LISTENER_SUBMISSIONS :: 1
 
-editor_devtools_start_darwin :: proc(app: ^App, session: ^Darwin_Editor_Devtools) {
+editor_devtools_prepare_darwin :: proc(app: ^App, session: ^Darwin_Editor_Devtools) {
 	if !devtools.TRAME_DEVTOOLS || os.get_env("TRAME_DEVTOOLS", context.temp_allocator) == "" do return
 	base.restrict_if_elevated()
 	if base.restricted() do return
-	// Listener startup is serial. No socket bind or thread join runs during a frame.
-	tasks.start(&session.pool, {threads = 1, submission_capacity = DARWIN_EDITOR_ENDPOINTS})
+	server, phase := devtools.start_prepare(APP_NAME)
+	session.first.server.store(server, .Release)
+	if phase != .Pending do return
+	tasks.start(&session.pool, {threads = 1, submission_capacity = FINDER_LISTENER_SUBMISSIONS})
 	session.active = true
 	app.editor_devtools_darwin = session
 }
 
-editor_devtools_stop_darwin :: proc(session: ^Darwin_Editor_Devtools) {
+editor_devtools_stop_startup_darwin :: proc(session: ^Darwin_Editor_Devtools) {
 	if !session.active do return
 	_ = tasks.stop(&session.pool)
-	devtools.stop(session.second.server.load(.Acquire))
-	devtools.stop(session.first.server.load(.Acquire))
+	session.active = false
+}
+
+// The explicit-port worker can no longer publish. Trame owns cancellation of the first startup.
+editor_devtools_stop_begin_darwin :: proc(session: ^Darwin_Editor_Devtools) {
+	for endpoint in [&session.first, &session.second] {
+		state: ^ui.State
+		if ed := endpoint.editor; ed != nil {
+			ed.host.before_input = nil
+			state = &ed.host.state
+		}
+		devtools.stop_begin(endpoint.server.load(.Acquire), state)
+	}
+}
+
+editor_devtools_stop_finish_darwin :: proc(session: ^Darwin_Editor_Devtools) {
+	// If there was no second submission, its pool is still idle.
+	editor_devtools_stop_startup_darwin(session)
+	devtools.stop_finish(session.second.server.exchange(nil, .Acq_Rel))
+	devtools.stop_finish(session.first.server.exchange(nil, .Acq_Rel))
 }
 
 editor_devtools_attach_darwin :: proc(ed: ^Editor) {
 	session := (^Darwin_Editor_Devtools)(ed.app.editor_devtools_darwin)
-	if session == nil do return
+	if session == nil || ed.app.image_only || editor_devtools_keeps_darwin(ed) do return
 	if session.first.editor == nil {
 		session.first.editor = ed
-		editor_devtools_listen_darwin(session, &session.first)
+		_ = devtools.start_from_env_async(session.first.server.load(.Acquire), ed.host.win)
 	} else if session.second.editor == nil {
 		session.second.editor = ed
 	} else {
 		return
 	}
 	ed.host.before_input = editor_devtools_service_darwin
-	debug.panel(&ed.host.state, "Cliche editor", editor_debug_darwin, ed)
 }
 
 // Keep the window alive until its listener has stopped, even if the user closes it.
 editor_devtools_keeps_darwin :: proc(ed: ^Editor) -> bool {
 	session := (^Darwin_Editor_Devtools)(ed.app.editor_devtools_darwin)
-	return session != nil && session.second.editor == ed
+	return session != nil && (session.first.editor == ed || session.second.editor == ed)
 }
 
 @(private = "file")
-editor_devtools_listen_darwin :: proc(session: ^Darwin_Editor_Devtools, endpoint: ^Darwin_Editor_Endpoint) {
+editor_devtools_listen_finder_darwin :: proc(session: ^Darwin_Editor_Devtools) {
 	_ = tasks.submit(&session.pool, proc(data: rawptr) {
 			endpoint := (^Darwin_Editor_Endpoint)(data)
 			win      := endpoint.editor.host.win
-			server   := devtools.start_from_env(win, APP_NAME) if endpoint.port == 0 else
-			devtools.start(win, int(endpoint.port), APP_NAME)
+			server   := devtools.start(win, int(endpoint.port), APP_NAME)
 			endpoint.server.store(server, .Release)
 			platform.wake(win)
-		}, endpoint)
+		}, &session.second)
 }
 
 @(private = "file")
@@ -84,12 +104,18 @@ editor_devtools_service_darwin :: proc(h: ^host.Host) {
 	endpoint := &session.first if ed == session.first.editor else &session.second
 	if session.second.editor != nil && session.second.port == 0 && session.requested_port != 0 {
 		session.second.port = session.requested_port
-		editor_devtools_listen_darwin(session, &session.second)
+		editor_devtools_listen_finder_darwin(session)
+	}
+	server := endpoint.server.load(.Acquire)
+	if devtools.start_status(server) != .Ready do return
+	if !endpoint.panel_registered {
+		debug.panel(&h.state, "Cliche editor", editor_debug_darwin, ed)
+		endpoint.panel_registered = true
 	}
 	// Readbacks belong to a renderer surface. The host scopes its draw separately.
 	renderer := &h.shared.r
 	render.surface_scope(renderer, &h.surface)
-	devtools.service(endpoint.server.load(.Acquire), &h.state, renderer)
+	devtools.service(server, &h.state, renderer)
 }
 
 @(private = "file")
@@ -106,5 +132,7 @@ editor_debug_darwin :: proc(ed: ^Editor) {
 	if ed != session.first.editor do return
 	_ = debug.number("second port", &session.requested_port)
 	// The first endpoint vouches for the second endpoint's frame ID.
-	if server := session.second.server.load(.Acquire); server != nil { debug.watch("second frame", server.id) }
+	if server := session.second.server.load(.Acquire); devtools.start_status(server) == .Ready {
+		debug.watch("second frame", server.id)
+	}
 }

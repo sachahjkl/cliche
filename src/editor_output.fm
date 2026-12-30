@@ -14,10 +14,12 @@
 // The dialog's answer names the ask it is for (its serial): one that comes for an older ask, or for a picture gone
 // since, is let go.
 
+#import "base:target"
 #import "std:collections"
 #import "std:memory"
 #import "std:strings"
 config :: #import "trame:config"
+#import "trame:host"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
 png :: #import "trame:png"
@@ -34,7 +36,7 @@ Save_As_Ask :: struct {
 	app:     ^App,
 	editor:  u64,
 	serial:  u64,
-	owner:   ^platform.Window,
+	owner:   rawptr, // HWND on Windows. The worker does not keep the interface window.
 	source:  Source,
 	pattern: string, // owned
 	folder:  string, // owned ("": the default one)
@@ -49,14 +51,24 @@ editor_save_as_begin :: proc(ed: ^Editor) {
 	app := ed.app
 	if _, idle := ed.save_as.(Editor_Save_As_Idle); !idle || !ed.has_picture { return }
 	ed.save_as_serial += 1
-	ed.save_as         = Editor_Save_As_Asking {serial = ed.save_as_serial}
-	ask := (memory.new(Save_As_Ask, context.allocator) or_else nil)
+	ask := memory.new(Save_As_Ask) or {
+		editor_save_dialog_problem(ed)
+		return
+	}
+	pattern, pattern_error := strings.clone(app.settings.name_pattern, context.allocator)
+	folder, folder_error   := strings.clone(app.settings.folder, context.allocator)
+	title, title_error     := strings.clone(i18n.tr("Save the picture as"), context.allocator)
 	ask^ = {
-		.app, editor = ed.id, serial = ed.save_as_serial, owner = ed.host.win, source = ed.shot.source,
-		pattern = (strings.clone(app.settings.name_pattern, context.allocator) or_else ""),
-		folder  = (strings.clone(app.settings.folder, context.allocator) or_else ""),
-		filter  = save_as_index(app.settings.save_as_format),
-		title   = (strings.clone(i18n.tr("Save the picture as"), context.allocator) or_else ""),
+		.app, editor = ed.id, serial = ed.save_as_serial, source = ed.shot.source,
+		.pattern, .folder,
+		filter = save_as_index(app.settings.save_as_format),
+		.title,
+	}
+	#if target.OS == .Windows { ask.owner = editor_window_handle_windows(ed.host.win) }
+	if pattern_error != .None || folder_error != .None || title_error != .None {
+		save_as_ask_free(ask)
+		editor_save_dialog_problem(ed)
+		return
 	}
 	work :: proc(data: rawptr) {
 		ask         := (^Save_As_Ask)(data)
@@ -72,8 +84,13 @@ editor_save_as_begin :: proc(ed: ^Editor) {
 			{name = "JPEG", patterns = jpg_pats[:]},
 			{name = "WebP", patterns = webp_pats[:]},
 		}
+		owner: ^platform.Window
+		#if target.OS == .Windows {
+			snapshot: platform.Window
+			owner = editor_worker_window_windows(&snapshot, ask.owner)
+		}
 		ask.result = platform.save_file_dialog({
-				owner = ask.owner, title = ask.title, filters = filters[:], filter_index = ask.filter,
+				.owner, title = ask.title, filters = filters[:], filter_index = ask.filter,
 				start_dir = folder, remember_id = "cliche-save-as", suggested_name = name,
 				default_ext = SAVE_FORMAT_EXTENSION[format][1:], overwrite_prompt = true,
 			})
@@ -86,7 +103,16 @@ editor_save_as_begin :: proc(ed: ^Editor) {
 	}
 
 	lost :: proc(data: rawptr) { save_as_ask_free((^Save_As_Ask)(data)) }
-	ui.task(&ed.host.state, work, done, ask, lost)
+	if ui.task(&ed.host.state, work, done, ask, lost) {
+		ed.save_as = Editor_Save_As_Asking {serial = ed.save_as_serial}
+	} else {
+		editor_save_dialog_problem(ed)
+	}
+}
+
+@(private = "file")
+editor_save_dialog_problem :: proc(ed: ^Editor) {
+	app_announce(ed.app, .Bad, i18n.tr("The save dialog cannot open"), i18n.tr("Ctrl+S saves to the default folder."), &ed.host)
 }
 
 @(private = "file")
@@ -98,7 +124,7 @@ save_as_ask_free :: proc(ask: ^Save_As_Ask) {
 	memory.free(ask, context.allocator)
 }
 
-// The dialog's answer, in a build of its editor: a path chosen is flattened and written; cancelled, nothing.
+// The callback owns the chosen path until the editor can start its export after the frame.
 @(private = "file")
 editor_save_as_answer :: proc(app: ^App, editor, serial: u64, r: platform.Dialog_Result) {
 	ed := editor_find(app, editor)
@@ -106,21 +132,28 @@ editor_save_as_answer :: proc(app: ^App, editor, serial: u64, r: platform.Dialog
 	s, asking := ed.save_as.(Editor_Save_As_Asking)
 	if !asking || s.serial != serial do return
 	ed.save_as = Editor_Save_As_Idle {}
+	if ed.close_due || ed.drop_due do return
 	switch r.status {
 	case .Chosen:
 		if len(r.paths) == 0 || !ed.has_picture do return
 		path, format := save_as_choice(r.paths[0], r.filter)
-		// (the format chosen is the one offered first next time)
-		if format != app.settings.save_as_format {
-			app.settings.save_as_format = format
-			_ = config_set_string(app, "save.as_format", SAVE_AS_NAMES[save_as_index(format)])
-		}
-		ed.save_as = Editor_Save_As_Chosen {path = (strings.clone(path, context.allocator) or_else ""), .format}
-		editor_export_start(ed, .Save_As)
+		chosen       := strings.clone(path, context.allocator) or_else ""
+		if chosen == "" { editor_export_failed(ed, .Save_As, i18n.tr(FLOW_ERROR_TEXT[.Not_Saved])); return }
+		ed.save_as = Editor_Save_As_Chosen {path = chosen, .format}
 	case .Cancelled:
 	case .Unsupported, .Failed:
-		app_announce(app, .Bad, i18n.tr("The save dialog cannot open"), i18n.tr("Ctrl+S saves to the default folder."), &ed.host)
+		editor_save_dialog_problem(ed)
 	}
+}
+
+editor_save_as_ready :: proc(ed: ^Editor) {
+	chosen, ready := ed.save_as.(Editor_Save_As_Chosen)
+	if !ready || ed.exporting || ed.export_wait do return
+	app := ed.app
+	if chosen.format != app.settings.save_as_format {
+		_ = config_set_string(app, "save.as_format", SAVE_AS_NAMES[save_as_index(chosen.format)])
+	}
+	editor_export_start(ed, .Save_As)
 }
 
 // The flattened picture for a Save as: to the worker, with the path chosen (`shot` taken).
@@ -129,7 +162,11 @@ editor_save_as_write :: proc(ed: ^Editor, shot: Shot) {
 	s, chosen := ed.save_as.(Editor_Save_As_Chosen)
 	ed.save_as = Editor_Save_As_Idle {}
 	if !chosen { shot_free(&shot); return }
-	save_submit(ed.app, Job_Save_As {editor = ed.id, .shot, path = s.path, format = s.format, quality = ed.app.settings.quality})
+	attempt := save_submit(ed.app, Job_Save_As {editor = ed.id, .shot, path = s.path, format = s.format, quality = ed.app.settings.quality})
+	if attempt.id == 0 {
+		ed.close_after_export = false
+		app_announce(ed.app, .Bad, i18n.tr("Not saved"), i18n.tr(WORKER_BUSY_TEXT), &ed.host)
+	}
 }
 
 // The picture goes, or its export failed: a path chosen is let go; a dialog open stays, its answer let go (serial).
@@ -140,7 +177,6 @@ editor_save_as_stop :: proc(ed: ^Editor) {
 }
 
 // A preference set from the interface (written by the preferences' writer). False: refused.
-@(private = "file")
 config_set_string :: proc(app: ^App, name, value: string) -> bool {
 	if config.set_from_string(&app.prefs, name, value, .User) != .None { return false }
 	app_prefs_changed(app)
@@ -149,6 +185,21 @@ config_set_string :: proc(app: ^App, name, value: string) -> bool {
 
 ////////////////////////////////
 // Upload
+
+editor_upload_submit :: proc(ed: ^Editor, shot: Shot) {
+	app := ed.app
+	uploader, uploader_error := strings.clone(app.settings.uploader, context.allocator)
+	pattern, pattern_error   := strings.clone(app.settings.name_pattern, context.allocator)
+	job := Job(Job_Upload {editor = ed.id, .shot, .uploader, .pattern})
+	if uploader_error != .None || pattern_error != .None {
+		job_free(&job)
+	} else if worker_send(&app.worker, job) {
+		app_announce(app, .Info, i18n.tr("Uploading…"), "", &ed.host)
+		return
+	}
+	ed.close_after_export = false
+	app_announce(app, .Bad, i18n.tr("Not uploaded"), i18n.tr(WORKER_BUSY_TEXT), &ed.host)
+}
 
 // An editor's Upload, on the worker: its PNG sent to the host named (the settings' default), the file's name from the
 // pattern.
@@ -178,12 +229,12 @@ editor_uploaded :: proc(app: ^App, r: Result_Uploaded) {
 	defer { memory.free(r.url, context.allocator); memory.free(r.problem, context.allocator) }
 	window := editor_window(app, r.editor)
 	if r.url == "" {
-		app_announce(app, .Bad, i18n.tr("Not uploaded"), r.problem, window)
+		app_announce(app, .Bad, i18n.tr("Not uploaded"), r.problem, window, fallback_editor = false)
 		return
 	}
 	copied := platform.clipboard_set(app.anchor, {text = r.url})
 	app.notice_entry = history_note(app, {kind = history_kind_of(r.source), url = r.url, size = r.size})
-	app_announce(app, .Good, copied ?i18n.tr("Uploaded: the address is on the clipboard"): i18n.tr("Uploaded"), r.url, window)
+	app_announce(app, .Good, copied ?i18n.tr("Uploaded: the address is on the clipboard"): i18n.tr("Uploaded"), r.url, window, fallback_editor = false)
 }
 
 ////////////////////////////////
@@ -194,7 +245,7 @@ editor_uploaded :: proc(app: ^App, r: Result_Uploaded) {
 Print_Ask :: struct {
 	app:    ^App,
 	editor: u64,
-	owner:  ^platform.Window,
+	owner:  rawptr, // HWND on Windows. The worker does not keep the interface window.
 	shot:   Shot,
 	title:  string, // owned
 	status: platform.Print_Status,
@@ -203,27 +254,59 @@ Print_Ask :: struct {
 // The flattened picture printed (`shot` taken): the system's print dialog on the chores (it waits for the person),
 // then the page to the printer. Said when it is over.
 editor_print :: proc(ed: ^Editor, shot: Shot) {
-	ask := (memory.new(Print_Ask, context.allocator) or_else nil)
-	ask^ = {app = ed.app, editor = ed.id, owner = ed.host.win, .shot, title = (strings.clone(i18n.tr("Screenshot"), context.allocator) or_else "")}
+	#if target.OS == .Darwin {
+		editor_print_start_darwin(ed, shot)
+		return
+	}
+	ask := memory.new(Print_Ask) or {
+		discarded := shot
+		shot_free(&discarded)
+		editor_print_problem(ed)
+		return
+	}
+	ask^ = {app = ed.app, editor = ed.id, .shot}
+	#if target.OS == .Windows { ask.owner = editor_window_handle_windows(ed.host.win) }
+	ask.title = strings.clone(i18n.tr("Screenshot"), context.allocator) or {
+		print_ask_free(ask)
+		editor_print_problem(ed)
+		return
+	}
 	work :: proc(data: rawptr) {
-		ask       := (^Print_Ask)(data)
-		ask.status = platform.print_image(ask.owner, ask.title, ask.shot.rgba, ask.shot.size)
+		ask := (^Print_Ask)(data)
+		owner: ^platform.Window
+		#if target.OS == .Windows {
+			snapshot: platform.Window
+			owner = editor_worker_window_windows(&snapshot, ask.owner)
+		}
+		ask.status = platform.print_image(owner, ask.title, ask.shot.rgba, ask.shot.size)
 	}
 
 	done :: proc(data: rawptr, _: u64) {
 		ask := (^Print_Ask)(data)
 		defer print_ask_free(ask)
 		window := editor_window(ask.app, ask.editor)
-		switch ask.status {
-		case .Printed: app_announce(ask.app, .Good, i18n.tr("Sent to the printer"), "", window)
-		case .Cancelled:
-		case .Unsupported: app_announce(ask.app, .Bad, i18n.tr("Printing is not available here"), i18n.tr("The desktop has no print dialog Cliche can use (Linux: the print portal)."), window)
-		case .Failed: app_announce(ask.app, .Bad, i18n.tr("Not printed"), i18n.tr("The printer or its dialog refused the page."), window)
-		}
+		editor_print_report(ask.app, ask.status, window)
 	}
 
 	lost :: proc(data: rawptr) { print_ask_free((^Print_Ask)(data)) }
-	ui.task(&ed.host.state, work, done, ask, lost)
+	if !ui.task(&ed.host.state, work, done, ask, lost) { editor_print_problem(ed) }
+}
+
+editor_print_report :: proc(app: ^App, status: platform.Print_Status, window: ^host.Host) {
+	switch status {
+	case .Printed: app_announce(app, .Good, i18n.tr("Sent to the printer"), "", window, fallback_editor = false)
+	case .Cancelled:
+	case .Unsupported:
+		detail := ""
+		#if target.OS != .Darwin { detail = i18n.tr("The desktop has no print dialog Cliche can use (Linux: the print portal).") }
+		app_announce(app, .Bad, i18n.tr("Printing is not available here"), detail, window, fallback_editor = false)
+	case .Failed: app_announce(app, .Bad, i18n.tr("Not printed"), i18n.tr("The printer or its dialog refused the page."), window, fallback_editor = false)
+	}
+}
+
+editor_print_problem :: proc(ed: ^Editor) {
+	ed.close_after_export = false
+	app_announce(ed.app, .Bad, i18n.tr("Not printed"), i18n.tr(WORKER_BUSY_TEXT), &ed.host)
 }
 
 @(private = "file")

@@ -1,0 +1,153 @@
+#module cliche
+
+#import "base:target"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+
+// Bound the number of paths and shortcut repeats that can wait for a capture.
+INBOX_CAPACITY :: 64
+
+Inbox_Item :: struct {
+	verb:        Verb,
+	token, path: string,
+	auto_generation: u64, // Zero for an explicit command.
+}
+
+Inbox_Queue :: struct {
+	storage: [INBOX_CAPACITY]Inbox_Item,
+	items:   collections.Ring_Buffer(Inbox_Item),
+}
+
+Inbox_Admission :: enum u8 { Open, Quit_Pending, Paused }
+
+Inbox :: struct {
+	lock:      sync.Mutex,
+	queue:     Inbox_Queue,
+	admission: Atomic(Inbox_Admission), // A close callback must never wait for the listener.
+}
+
+// The app stays at its original address until the last producer has stopped.
+inbox_push :: proc(queue: ^Inbox_Queue, item: Inbox_Item) -> bool {
+	if queue.items.buffer == nil { queue.items = collections.ring_buffer_make(queue.storage) }
+	return collections.ring_push(&queue.items, item)
+}
+
+inbox_item_free :: proc(item: Inbox_Item) {
+	memory.free(item.token, os.heap_allocator())
+	memory.free(item.path, os.heap_allocator())
+}
+
+inbox_destroy :: proc(queue: ^Inbox_Queue) {
+	for {
+		item := collections.ring_pop(&queue.items) or_break
+		inbox_item_free(item)
+	}
+}
+
+// A producer owns the incoming bytes until admission succeeds. Never wake a window under the inbox lock.
+app_message :: proc(user: rawptr, message: []byte) -> bool {
+	command := command_parse(string(message)) or_return
+	#if target.OS == .Darwin {
+		if command.verb == .Setup || (command.verb == .Open_Image && !strings.has_prefix(command.path, "/")) do return false
+	} else {
+		if command.verb == .Open_Image do return false
+	}
+	heap := os.heap_allocator()
+	item := Inbox_Item {verb = command.verb}
+	if command.token != "" { item.token = strings.clone(command.token, heap) or { return false } }
+	if command.path != "" { item.path = strings.clone(command.path, heap) or { inbox_item_free(item); return false } }
+	return inbox_submit((^App)(user), item)
+}
+
+// Always consume item. Timer ticks can be dropped when the resident has no room.
+inbox_submit :: proc(app: ^App, item: Inbox_Item) -> bool {
+	sync.mutex_lock(&app.inbox.lock)
+	accepted := inbox_admit(app, item)
+	sync.mutex_unlock(&app.inbox.lock)
+	if !accepted {
+		inbox_item_free(item)
+		return false
+	}
+	if item.verb != .Ping { app_wake(app) }
+	return true
+}
+
+@(private = "file")
+inbox_admit :: proc(app: ^App, item: Inbox_Item) -> bool {
+	inbox := &app.inbox
+	if inbox.admission.load(.Acquire) != .Open do return false
+	if item.verb == .Ping do return true
+	if item.verb == .Quit {
+		// Reserve Quit even when all capture slots are taken. A simultaneous window close has priority.
+		_, accepted := inbox.admission.compare_exchange(.Open, .Quit_Pending, .Acq_Rel, .Acquire)
+		return accepted
+	}
+	#if target.OS == .Darwin {
+		resident := &app.resident
+		if item.verb == .Finish_Scrolling {
+			if !resident.finish_ready || resident.finish_pending do return false
+			resident.finish_pending = true
+			return true
+		}
+		// Moving a capture to the deferred queue cannot fail or release a slot to another process.
+		if inbox.queue.items.count + resident.capture_commands.items.count >= INBOX_CAPACITY do return false
+	}
+	return inbox_push(&inbox.queue, item)
+}
+
+inbox_pause :: proc(app: ^App, paused: bool) {
+	app.inbox.admission.store(paused ? .Paused: .Open, .Release)
+}
+
+// Only the interface reads the capture state. The listener sees the published ability to finish this run.
+inbox_due :: proc(app: ^App) -> bool {
+	inbox := &app.inbox
+	if inbox.admission.load(.Acquire) == .Paused do return false
+	// A producer is publishing. The next event pass can try again without losing its wake.
+	if !sync.mutex_try_lock(&inbox.lock) do return true
+	defer sync.mutex_unlock(&inbox.lock)
+	#if target.OS == .Darwin {
+		resident := &app.resident
+		resident.finish_ready = app_scroll_can_finish(&app.scroll)
+		if !resident.finish_ready { resident.finish_pending = false }
+		if resident.finish_pending || darwin_capture_command_ready(app) do return true
+	}
+	return inbox.queue.items.count > 0 || inbox.admission.load(.Acquire) == .Quit_Pending
+}
+
+@(private = "file")
+inbox_take :: proc(app: ^App) -> (item: Inbox_Item, ok: bool) {
+	inbox := &app.inbox
+	if !sync.mutex_try_lock(&inbox.lock) do return
+	defer sync.mutex_unlock(&inbox.lock)
+	if inbox.admission.load(.Acquire) == .Paused do return
+	#if target.OS == .Darwin {
+		resident := &app.resident
+		if resident.finish_pending {
+			resident.finish_pending, resident.finish_ready = false, false
+			if app_scroll_can_finish(&app.scroll) do return { verb = .Finish_Scrolling }, true
+		}
+		if darwin_capture_command_ready(app) { return collections.ring_pop(&resident.capture_commands.items) }
+	}
+	item, ok = collections.ring_pop(&inbox.queue.items)
+	if !ok {
+		_, quitting := inbox.admission.compare_exchange(.Quit_Pending, .Paused, .Acq_Rel, .Acquire)
+		if quitting do return { verb = .Quit }, true
+		return
+	}
+	#if target.OS == .Darwin {
+		if darwin_capture_command_hold(app, item) do return {}, false
+	}
+	return
+}
+
+app_inbox :: proc(app: ^App) {
+	if app.quit do return
+	item := inbox_take(app) or { return }
+	defer inbox_item_free(item)
+	if item.auto_generation != 0 && !auto_capture_current(&app.auto_capture, item.auto_generation) do return
+	app_command(app, item.verb, item.token, item.path)
+}

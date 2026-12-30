@@ -108,3 +108,35 @@ darwin_editor_menu_lists_before_capture_and_refuses_an_invalid_selection :: proc
 	editor_capture_follow_darwin(ed)
 	testing.expect(t, ed.screen_capture.work == nil, "refuse Capture without a selected display")
 }
+
+@(test)
+darwin_editor_menu_offers_the_resident_and_shared_picture_actions :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app, context.allocator)
+	ed := memory.new(Editor) or { testing.expect(t, false, "allocate the editor"); return }
+	defer memory.free(ed, context.allocator)
+	ed.app, ed.visible, ed.has_picture = app, true, true
+
+	model := editor_menu_model_darwin(ed)
+	has_settings, has_desk, has_insert, has_rotate: bool
+
+	for item in model.items[:model.count] {
+		switch item.command {
+		case HISTORY_ACTIONS[.Settings].id:
+			has_settings = item.menu == .Application && !item.disabled
+		case "show_capture_desk":
+			has_desk = item.menu == .Window && !item.disabled
+		case EDITOR_ACTIONS[.Insert_File].id:
+			has_insert = item.menu == .Edit && !item.disabled
+		case EDITOR_ACTIONS[.Rotate_Right].id:
+			has_rotate = item.menu == .Edit && !item.disabled
+		}
+	}
+
+	testing.expect(t, has_settings && has_desk && has_insert && has_rotate,
+		"the resident editor publishes app navigation, insertion and transforms")
+	testing.expect(t, editor_menu_choose_darwin(ed, EDITOR_ACTIONS[.Insert_File].id),
+		"the native item routes to the shared insertion action")
+	testing.expect(t, ed.action_due.? == .Insert_File && ed.file_panel == nil,
+		"the menu only queues work until after the frame")
+}

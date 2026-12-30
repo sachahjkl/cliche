@@ -35,12 +35,26 @@ documentation (`README.md` at the root) and not the map of the code (`docs/archi
 On a tag push, publication requires the master CI run for the same commit.
 Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
 
+On macOS, injected capture and print fixtures exercise the resident and editor without asking for system access.
+Finder opens two documents in one private debug instance. A secondary launch checks that the resident answers over IPC.
+Capture the second editor while its endpoint is still open.
+The installed release bundle gets a separate History window test. Wait until History has loaded before checking the
+window in WindowServer and asking the resident to quit. This test captures only its own window.
+Both screenshots and the tested disk image are required CI outputs.
+
 The Pages deployment waits for the build job to finish. GitHub can omit a new archive from the list during the upload job.
 A separate deployment job can retry with the same archive.
 
 ## File Index
 
-- [features/darwin-editor.md](features/darwin-editor.md): foreground image editing, export and explicit capture of one display
+- [features/darwin-resident.md](features/darwin-resident.md): the capture desk, application menus, Finder and instance ownership on macOS
+- [features/darwin-capture.md](features/darwin-capture.md): capture permissions, recording controls and partial recordings on macOS
+- [features/darwin-editor.md](features/darwin-editor.md): image editing, export and display selection on macOS
+- [features/editor-print.md](features/editor-print.md): edited pixels, native print dialog and window lifetime
+- [features/worker-results.md](features/worker-results.md): bounded jobs, result ownership and shutdown
+- [features/workflow-admission.md](features/workflow-admission.md): workflow writes, retries and uploader mutations
+- [features/history-admission.md](features/history-admission.md): history changes and thumbnail requests under load
+- [features/image-admission.md](features/image-admission.md): ownership of accepted and refused editor images
 - [infrastructure/https.md](infrastructure/https.md): why HTTPS uploads depend on Trame's Formula version
 
 - [features/auto-capture.md](features/auto-capture.md): a capture every N seconds; a thread that posts the capture's

@@ -509,6 +509,8 @@ editor_order_and_delete_all :: proc(t: ^testing.T) {
 	testing.expect(t, edit_order(&m, .Front))
 	testing.expect_value(t, m.doc.selected, 2)
 	testing.expect_value(t, m.doc.shapes.data[2].a, Edit_Vec {10, 10})
+	testing.expect(t, !edit_can_order(&m, .Front) && !edit_can_order(&m, .Forward), "order commands follow the selection after a move")
+	testing.expect(t, edit_can_order(&m, .Back) && edit_can_order(&m, .Backward), "a frontmost selection can go back")
 	testing.expect(t, !edit_order(&m, .Forward))
 	testing.expect(t, edit_order(&m, .Backward))
 	testing.expect_value(t, m.doc.selected, 1)

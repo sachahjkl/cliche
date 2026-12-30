@@ -1,0 +1,75 @@
+#+build darwin
+#module cliche
+
+#import "std:strings"
+#import "std:testing"
+capture :: #import "trame:capture"
+#import "trame:testkit"
+
+@(test)
+capture_worker_darwin_launch_leaves_screen_access_alone :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			w: Worker
+			// A refused open must be visible only after a capture command.
+			refuse :: proc(_: Allocator) -> (^capture.Session, capture.Error) { return nil, .Denied }
+			result := worker_do(&Worker_Item {worker = &w, job = Job_Open {}}, refuse)
+			defer result_free(&result)
+			opened, ready := result.(Result_Opened)
+			testing.expect(t, ready && opened.backend == .None && opened.error == .None && w.session == nil)
+			shot, direct := worker_do(&Worker_Item {worker = &w, job = Job_Grab {source = .Screen}}, refuse).(Result_Shot)
+			testing.expect(t, direct && shot.error == .Denied)
+			testing.expect(t, strings.contains(FLOW_ERROR_TEXT[shot.error], "Screen Recording"))
+			testing.expect_value(t, RECORD_ERROR_TEXT[.Denied], FLOW_ERROR_TEXT[.Denied])
+		}, t)
+}
+
+@(test)
+capture_worker_darwin_requires_both_controls_and_the_same_display :: proc(t: ^testing.T) {
+	// A small display to the left of the main display exercises negative desktop coordinates.
+	left_display_id :: 17
+	main_display_id :: 41
+	standard_scale :: 1 // One physical pixel per logical point.
+	retina\ _scale :: 2 // Two physical pixels per logical point.
+	left         := capture.Output {id = left_display_id, rect = {-800, 0, 800, 600}, scale = standard_scale}
+	main_display := capture.Output {id = main_display_id, rect = {0, 0, 1440, 900}, scale = retina_scale}
+	outputs      := []capture.Output {left, main_display}
+	// The main display holds three quarters of this selection.
+	request   := Rect {-100, 100, 400, 280}
+	selection := darwin_record_selection(outputs, request)
+	testing.expect_value(t, selection.display, main_display.id)
+	testing.expect_value(t, selection.region, Rect {0, 100, 300, 280})
+	testing.expect_value(t, selection.scale, f32(retina_scale))
+	testing.expect(t, darwin_record_selection_valid(selection, outputs))
+	testing.expect(t, !darwin_record_selection_valid(selection, []capture.Output {left}))
+	moved        := main_display
+	moved.rect.y += 1
+	testing.expect(t, !darwin_record_selection_valid(selection, []capture.Output {moved}))
+	unscaled      := selection
+	unscaled.scale = 0
+	testing.expect(t, !darwin_record_selection_valid(unscaled, outputs))
+
+	// Use distinct window numbers to detect omission or reuse independently of display geometry.
+	controls_window\ _id :: u64(72)
+	outline_window\  _id :: u64(81)
+	testing.expect(t, !darwin_record_exclusions_valid(selection.excluded))
+	testing.expect(t, !darwin_record_exclusions_valid({controls_window_id, 0}))
+	testing.expect(t, !darwin_record_exclusions_valid({0, outline_window_id}))
+	testing.expect(t, !darwin_record_exclusions_valid({controls_window_id, controls_window_id}))
+	testing.expect(t, darwin_record_exclusions_valid({controls_window_id, outline_window_id}))
+}
+
+@(test)
+capture_worker_darwin_only_the_control_bar_takes_clicks :: proc(t: ^testing.T) {
+	// Keep the interactive window on a secondary display above and to the left of the origin.
+	output := Rect {-1024, -768, 1024, 768}
+	region := Rect {-420, -210, 400, 200}
+	bar    := [310, 52]
+	normal_font :: 16 // Logical pixels per em in the fixture.
+	area := record_control_area(output, region, bar, normal_font)
+	testing.expect(t, area[0] >= int(output.x) && area[0] + bar.x <= 0)
+	testing.expect(t, area[1] >= int(output.y) && area[1] + bar.y < int(region.y))
+	testing.expect(t, area[2] == bar.x && area[3] == bar.y)
+	// A collapsed display cannot host the confirmation controls.
+	testing.expect_value(t, record_control_area({}, region, bar, normal_font), [4]int {})
+}

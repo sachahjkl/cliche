@@ -1,10 +1,17 @@
 #module cliche
 
-#import "std:collections"
+#import "base:target"
 #import "std:memory"
 #import "std:os"
+#import "std:strings"
 #import "std:testing"
+#import "trame:base"
+#import "trame:config"
+#import "trame:host"
 instance :: #import "trame:instance"
+#import "trame:prefs_page"
+#import "trame:testkit"
+#import "trame:ui"
 
 // An installer's `cliche --quit` reaches the instance's handler as instance.MESSAGE_QUIT: the interface's next turn ends
 // the loop as the Quit action does. A ping (`--status`) only proves that cliche answers: it changes nothing.
@@ -15,13 +22,15 @@ the_messages_of_an_installer :: proc(t: ^testing.T) {
 	context       = ctx
 	app := (memory.new(App, context.allocator) or_else nil)
 	defer memory.free(app, context.allocator)
-	defer collections.destroy(&app.inbox)
+	defer inbox_destroy(&app.inbox.queue)
 
-	app_message(app, transmute([]u8) string(instance.MESSAGE_PING))
+	testing.expect(t, app_message(app, transmute([]u8) string(instance.MESSAGE_PING)))
+	testing.expect(t, !inbox_due(app), "a ping needs no window work")
 	app_inbox(app)
 	testing.expect(t, !app.quit, "a ping does not end cliche")
 
-	app_message(app, transmute([]u8) string(instance.MESSAGE_QUIT))
+	testing.expect(t, app_message(app, transmute([]u8) string(instance.MESSAGE_QUIT)))
+	testing.expect(t, !app_message(app, transmute([]u8) string(instance.MESSAGE_PING)), "queued Quit stops admission")
 	testing.expect(t, !app.quit, "the handler's thread does not touch the interface's state")
 	app_inbox(app)
 	testing.expect(t, app.quit, "a quit ends cliche as its Quit does")
@@ -29,4 +38,50 @@ the_messages_of_an_installer :: proc(t: ^testing.T) {
 	c, ok := command_parse(command_format({verb = .Quit}))
 	testing.expect(t, ok && c.verb == .Quit, "cliche's own quit is the shared message")
 	testing.expect_value(t, command_format({verb = .Ping}), instance.MESSAGE_PING)
+}
+
+#if target.OS != .Darwin {
+	@(test)
+	resident_setup_shutdown_detaches_before_destroying_the_renderer :: proc(t: ^testing.T) {
+		ctx := context
+		ctx.allocator = os.heap_allocator()
+		context       = ctx
+		app := memory.new(App) or { testing.expect(t, false, "allocate the resident"); return }
+		defer memory.free(app, context.allocator)
+		app.prefs = config.prefs_make()
+		prefs_register(&app.prefs)
+		app.settings = prefs_read(&app.prefs)
+		app_keymap_start(app)
+		licence_init(app, memory = true)
+		views_start(app, "")
+		prefs_page.install_init(&app.install, &app.prefs, setup_options())
+		app.install.running = strings.clone("/fixtures/cliche") or_else ""
+		program: host.Program_Start
+		ended := false
+		defer {
+			if !ended {
+				app_posts_close(app)
+				prefs_page.install_end_begin(&app.install)
+				app_windows_close(app)
+				app_finish(app, &program)
+			}
+			app_free(app)
+		}
+		if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return
+		if !testing.expect(t, history_window_open(app, headless = true)) do return
+		if !testing.expect(t, app.install.watch != 0 && app.install.mark_renderer != nil && app.install.running != "") do return
+		base.interface_thread_mark()
+		before := base.blocking_count_here()
+
+		app_posts_close(app)
+		testing.expect(t, !ui.post(&app.history_window.host.state, proc(_: rawptr, _: u64) {}))
+		prefs_page.install_end_begin(&app.install)
+		testing.expect(t, app.install.watch == 0 && app.install.mark_renderer == nil)
+		testing.expect(t, app.install.running != "", "only the worker releases the installation data")
+		app_windows_close(app)
+		app_finish(app, &program)
+		ended = true
+		testing.expect(t, app.install.running == "" && app.shared.hosts == nil)
+		testing.expect_value(t, base.blocking_count_here(), before)
+	}
 }

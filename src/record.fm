@@ -18,6 +18,7 @@
 // "<name>.part" and renamed at the end: a reader never takes a half file for a whole one.
 
 #import "base:intrinsics"
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
@@ -25,13 +26,13 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
-thread :: #import "std:threads"
 capture :: #import "trame:capture"
 #import "trame:fsx"
 gif :: #import "trame:gif"
 h264 :: #import "trame:h264"
 i18n :: #import "trame:i18n"
 mux :: #import "trame:mux"
+tasks :: #import "trame:tasks"
 timefmt :: #import "trame:timefmt"
 
 Record_Format :: enum u8 { Mp4, Gif }
@@ -43,6 +44,7 @@ Record_Error :: enum u8 {
 	None,
 	Unsupported, // this desktop cannot stream the source (the portal backend, a window with wlr-screencopy)
 	Denied,
+	Controls, // The user cannot confirm or stop the recording on this display.
 	Gone, // the screen or the window went away
 	Failed, // the system stopped the capture
 	No_Encoder, // no H.264 encoder on this system (no GPU encoder, no openh264)
@@ -54,10 +56,11 @@ Record_Error :: enum u8 {
 RECORD_ERROR_TEXT := [Record_Error]string {
 	.None = "",
 	.Unsupported = i18n.later("this desktop offers no way to record this"),
-	.Denied = i18n.later("the recording was refused"),
+	.Denied = RECORD_DENIED_TEXT,
+	.Controls = i18n.later("Cliche cannot show the recording controls. Choose another display or region."),
 	.Gone = i18n.later("the screen or the window is gone"),
 	.Failed = i18n.later("the system stopped the recording"),
-	.No_Encoder = i18n.later("this system has no H.264 encoder (a GPU's, or openh264)"),
+	.No_Encoder = RECORD_ENCODER_TEXT,
 	.Encoder = i18n.later("the video encoder failed"),
 	.Empty = i18n.later("the recording was stopped before it began"),
 	.Not_Saved = i18n.later("the recording could not be saved"),
@@ -99,8 +102,7 @@ Record_Event :: union {
 	Record_Stop, Record_Discard, Record_Finished, Record_Fail, Record_Reset,
 }
 
-// The state after `e` in `r`. ok false: `e` means nothing in `r`, and `r` stays. The same command walks the flow: a
-// trigger chooses the region, again it starts the recording, again it stops it.
+// On macOS, repeated capture commands cannot confirm a recording.
 record_step :: proc(r: Record_Flow, e: Record_Event) -> (next: Record_Flow, ok: bool) {
 	switch s in r {
 	case Record_Idle, Record_Done, Record_Failed:
@@ -119,7 +121,9 @@ record_step :: proc(r: Record_Flow, e: Record_Event) -> (next: Record_Flow, ok: 
 	case Record_Ready:
 		#partial switch v in e {
 		case Record_Format_Set: return Record_Ready {v.format}, true
-		case Record_Start, Record_Trigger: return Record_Starting {s.format}, true
+		case Record_Start: return Record_Starting {s.format}, true
+		case Record_Trigger:
+			#if !RECORD_CONTROLS_REQUIRED { return Record_Starting { s.format }, true }
 		case Record_Cancelled: return Record_Idle {}, true
 		case Record_Fail: return Record_Failed {s.format, v.error}, true
 		}
@@ -293,9 +297,12 @@ record_notice_body :: proc(path: string, bytes, length_ms: i64, allocator: Alloc
 @(private = "file") RECORD_TICK :: time.Second
 
 // What a recording is asked to be. The strings are the recorder's once it is started.
+#if target.OS != .Darwin { Darwin_Record_Selection :: struct {} }
+
 Record_Job :: struct {
 	format:    Record_Format,
 	source:    capture.Stream_Source,
+	selection: Darwin_Record_Selection,
 	kind:      Source, // the source's word in the file name (%s)
 	fps:       int, // MP4: frames a second at the most
 	gif_fps:   int,
@@ -312,74 +319,100 @@ Record_Opened :: struct { width, height: int }
 Record_Tick :: struct { elapsed_ms: i64, bytes: i64 }
 // The recording is over: its file (owned; "" when nothing was saved, or when it was cancelled: then with no error), its
 // size and its length.
-Record_Ended :: struct { error: Record_Error, path: string, bytes: i64, length_ms: i64 }
+Record_Ended :: struct { error, interrupted: Record_Error, path: string, bytes: i64, length_ms: i64, size: [2]int }
 
 Record_Message :: union { Record_Opened, Record_Tick, Record_Ended }
 
+// Pending progress replaces the last tick. The opening and final result must both survive a busy window.
+Record_Messages :: struct {
+	items: [3]Record_Message,
+	count: int,
+}
+
 Recorder :: struct {
-	thread:    ^thread.Thread,
+	pool:      tasks.Pool,
+	busy:      bool, // The window owns this flag until it takes the final result.
 	job:       Record_Job, // the recorder thread's
-	stop:      bool, // atomic: asked by the interface's thread
-	cancel:    bool, // atomic: with `stop`, the file is deleted, not saved
+	request:   Record_Request,
 	mutex:     sync.Mutex,
-	messages:  collections.Array(Record_Message), // guarded by `mutex`
+	messages:  Record_Messages, // guarded by `mutex`
 	wake:      proc(user: rawptr),
 	wake_user: rawptr,
 }
 
-// Starts a recording of `job` (its strings are the recorder's now). False: the thread cannot start (the job is freed).
-recorder_start :: proc(r: ^Recorder, job: Record_Job, wake: proc(user: rawptr), wake_user: rawptr) -> bool {
-	if r.thread != nil { record_job_free(&r.job) }
+@(private)
+Record_Request :: enum u8 { Run, Stop, Cancel, Commit }
+
+recorder_init :: proc(r: ^Recorder) {
+	// A second recording must wait for the first one's final result.
+	capacity :: 1
+	if collections.reserve(&r.pool.ready, capacity) != .None ||
+	collections.reserve(&r.pool.threads, capacity) != .None {
+		collections.destroy(&r.pool.ready)
+		collections.destroy(&r.pool.threads)
+		return
+	}
+	tasks.start(&r.pool, {threads = capacity, submission_capacity = capacity})
+	if r.pool.threads.data[0] == nil {
+		tasks.stop(&r.pool)
+		r.pool = {}
+	}
+}
+
+// Each request transfers its strings, including a request that cannot start.
+recorder_start :: proc(r: ^Recorder, job: Record_Job, wake: proc(user: rawptr), wake_user: rawptr,
+	work: tasks.Work = recorder_run) -> bool {
+	if r.busy {
+		rejected := job
+		record_job_free(&rejected)
+		return false
+	}
 	r.job = job
-	intrinsics.atomic_store(&r.stop, false)
-	intrinsics.atomic_store(&r.cancel, false)
+	intrinsics.atomic_store(&r.request, .Run)
 	r.wake, r.wake_user = wake, wake_user
-	r.thread = thread.create(recorder_run)
-	if r.thread == nil {
+	if !tasks.submit(&r.pool, work, r) {
 		record_job_free(&r.job)
 		return false
 	}
-	r.thread.data = r
-	thread.start(r.thread)
+	r.busy = true
 	return true
 }
 
 // Asks the recording to end: the recorder closes its file and posts Record_Ended. Returns at once.
 recorder_stop :: proc(r: ^Recorder) {
-	intrinsics.atomic_store(&r.stop, true)
+	_, _ = intrinsics.atomic_compare_exchange_strong(&r.request, .Run, .Stop)
 }
 
-// Asks the recording to end with nothing kept: the recorder deletes its ".part" file and posts a Record_Ended with no
-// path and no error. Returns at once.
-recorder_cancel :: proc(r: ^Recorder) {
-	intrinsics.atomic_store(&r.cancel, true)
-	intrinsics.atomic_store(&r.stop, true)
+// Returns false once a Stop or the decision to publish has won.
+recorder_cancel :: proc(r: ^Recorder) -> bool {
+	previous, claimed := intrinsics.atomic_compare_exchange_strong(&r.request, .Run, .Cancel)
+	return claimed || previous == .Cancel
 }
 
-// Waits for the recorder's thread to end (at once after its Record_Ended; at the quit, once its file is closed), then
-// frees what it held. The messages not taken are dropped.
-recorder_join :: proc(r: ^Recorder) {
-	if r.thread == nil do return
-	intrinsics.atomic_store(&r.stop, true)
-	thread.join(r.thread)
-	thread.destroy(r.thread)
-	r.thread = nil
-	record_job_free(&r.job)
+// Only shutdown waits for the recorder. Keep messages when the interface still needs to deliver the final result.
+recorder_join :: proc(r: ^Recorder, keep_messages: bool = false) {
+	if r.pool.o.threads == 0 do return
+	recorder_stop(r)
+	tasks.stop(&r.pool)
+	if keep_messages {
+		r.pool = {}
+		return
+	}
 
-	for &m in collections.to_slice(&r.messages) { record_message_free(&m) }
+	for &message in r.messages.items[:r.messages.count] { record_message_free(&message) }
 
-	collections.destroy(&r.messages)
-	r.messages = {}
+	r^ = {}
 }
 
-// The messages since the last call, in order (temp allocator; what each holds is the caller's).
-recorder_take :: proc(r: ^Recorder) -> []Record_Message {
-	sync.mutex_lock(&r.mutex)
+// A producer that holds the lock will wake the window again after unlocking.
+recorder_take :: proc(r: ^Recorder, out: ^Record_Messages) -> []Record_Message {
+	if !sync.mutex_try_lock(&r.mutex) do return nil
 	defer sync.mutex_unlock(&r.mutex)
-	out := (memory.make_slice(Record_Message, r.messages.count, context.temp_allocator) or_else nil)
-	copy(out, collections.to_slice(&r.messages))
-	collections.clear(&r.messages)
-	return out
+	if r.messages.count == 0 do return nil
+	out^       = r.messages
+	r.messages = {}
+	if _, ended := out.items[out.count - 1].(Record_Ended); ended { r.busy = false }
+	return out.items[:out.count]
 }
 
 record_message_free :: proc(m: ^Record_Message) {
@@ -394,43 +427,85 @@ record_job_free :: proc(j: ^Record_Job) {
 	j^ = {}
 }
 
-@(private = "file")
+@(private)
 recorder_post :: proc(r: ^Recorder, m: Record_Message) {
+	// Once the window takes Record_Ended, the next request can replace both wake fields.
+	wake, user := r.wake, r.wake_user
 	sync.mutex_lock(&r.mutex)
-	_ = collections.append(&r.messages, m)
+	messages := &r.messages
+	if _, tick := m.(Record_Tick); tick && messages.count > 0 {
+		if _, previous := messages.items[messages.count - 1].(Record_Tick); previous { messages.count -= 1 }
+	}
+	messages.items[messages.count] = m
+	messages.count += 1
 	sync.mutex_unlock(&r.mutex)
-	r.wake(r.wake_user)
+	if wake != nil { wake(user) }
 }
 
 @(private = "file")
-recorder_run :: proc(t: ^thread.Thread) {
-	r     := (^Recorder)(t.data)
-	ended := record(r)
+recorder_run :: proc(data: rawptr) {
+	r := (^Recorder)(data)
+	recorder_finish(r, record(r))
+}
+
+@(private)
+recorder_finish :: proc(r: ^Recorder, ended: Record_Ended) {
+	record_job_free(&r.job)
 	recorder_post(r, ended)
-	memory.free_all(context.temp_allocator)
 }
 
 // One recording, from the stream's first frame to the file renamed. What it allocates outside the temporary
 // allocator is freed here; the path given back is the caller's.
 @(private = "file")
 record :: proc(r: ^Recorder) -> Record_Ended {
-	job         := &r.job
+	job := &r.job
+	switch intrinsics.atomic_load(&r.request) {
+	case .Cancel: return {}
+	case .Stop: return {error = .Empty}
+	case .Run, .Commit:
+	}
 	s, open_err := capture.open()
 	if open_err != .None { return { error = record_error_of(open_err) } }
 	defer capture.close(s)
 	fps := job.format == .Gif ?job.gif_fps: job.fps
-	st, stream_err := capture.stream_open(s, job.source, {.fps, cursor = job.cursor})
-	if stream_err != .None { return { error = record_error_of(stream_err) } }
-	defer capture.stream_close(st)
+	#if target.OS == .Darwin {
+		return darwin_record_stream(r, s, fps)
+	} else {
+		st, stream_err := capture.stream_open(s, job.source, {.fps, cursor = job.cursor})
+		if stream_err != .None { return { error = record_error_of(stream_err) } }
+		defer capture.stream_close(st)
+		return record_stream(r, fps, st, proc(data: rawptr, timeout: time.Duration) -> (capture.Stream_Frame, bool, capture.Error) {
+				return capture.stream_next((^capture.Stream)(data), timeout)
+			})
+	}
+}
 
+@(private)
+record_stream :: proc(r: ^Recorder, fps: int, data: rawptr,
+	next: proc(data: rawptr, timeout: time.Duration) -> (capture.Stream_Frame, bool, capture.Error),
+	first_limit: time.Duration = 0) -> Record_Ended {
+	job := &r.job
 	// The first frame gives the size of the file's picture; the clock starts with it.
 	first: capture.Stream_Frame
+	waiting := time.monotonic_now()
 
 	for {
-		if intrinsics.atomic_load(&r.cancel) do return {}
-		if intrinsics.atomic_load(&r.stop) do return { error = .Empty }
-		f, ok, err := capture.stream_next(st, RECORD_POLL)
+		switch intrinsics.atomic_load(&r.request) {
+		case .Cancel: return {}
+		case .Stop: return {error = .Empty}
+		case .Run, .Commit:
+		}
+		poll := RECORD_POLL
+		if first_limit > 0 {
+			remaining := first_limit - time.monotonic_since(waiting)
+			if remaining <= 0 do return { error = .Failed }
+			poll = min(poll, remaining)
+		}
+		f, ok, err := next(data, poll)
+		request    := intrinsics.atomic_load(&r.request)
+		if request == .Cancel do return {}
 		if err != .None do return { error = record_error_of(err) }
+		if request == .Stop do return { error = .Empty }
 		if ok { first = f; break }
 	}
 
@@ -452,17 +527,18 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 	recorder_post(r, Record_Opened {k.width, k.height})
 
 	last_tick := started
+	interrupted: Record_Error
 
-	for !intrinsics.atomic_load(&r.stop) {
+	for intrinsics.atomic_load(&r.request) == .Run {
 		elapsed := time.monotonic_since(started)
 		if job.max_ms > 0 && i64(elapsed) >= job.max_ms * i64(time.Millisecond) do break
 		if time.monotonic_since(last_tick) >= RECORD_TICK {
 			last_tick = time.monotonic_now()
 			recorder_post(r, Record_Tick {i64(elapsed / time.Millisecond), k.bytes})
 		}
-		f, ok, err := capture.stream_next(st, RECORD_POLL)
-		// (the source went away, a window closed: what was recorded is kept, as after a stop)
-		if err != .None do break
+		f, ok, err := next(data, RECORD_POLL)
+		// A stream error does not invalidate frames already encoded.
+		if err != .None { interrupted = record_error_of(err); break }
 		if !ok do continue
 		if failed = sink_frame(&k, f); failed != .None {
 			sink_free(&k)
@@ -472,15 +548,20 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 		memory.free_all(context.temp_allocator)
 	}
 
-	if intrinsics.atomic_load(&r.cancel) {
+	if intrinsics.atomic_load(&r.request) == .Cancel {
 		sink_free(&k)
 		_ = os.remove(part)
 		return {}
 	}
-	end := i64(time.monotonic_since(started))
+	end  := i64(time.monotonic_since(started))
+	size := [2]int {k.width, k.height}
 	if failed = sink_close(&k, end); failed != .None {
 		_ = os.remove(part)
 		return {error = failed}
+	}
+	if !recorder_commit(r) {
+		_ = os.remove(part)
+		return {}
 	}
 	path := record_rename(part, folder, name)
 	if path == "" {
@@ -489,7 +570,16 @@ record :: proc(r: ^Recorder) -> Record_Ended {
 	}
 	bytes := k.bytes
 	if info, err := os.stat(path, context.temp_allocator); err == .None { bytes = info.size }
-	return {.path, .bytes, length_ms = end / i64(time.Millisecond)}
+	return {.path, .bytes, .interrupted, .size, length_ms = end / i64(time.Millisecond)}
+}
+
+@(private)
+recorder_commit :: proc(r: ^Recorder) -> bool {
+	previous, claimed := intrinsics.atomic_compare_exchange_strong(&r.request, .Run, .Commit)
+	if claimed do return true
+	if previous != .Stop do return false
+	_, claimed = intrinsics.atomic_compare_exchange_strong(&r.request, .Stop, .Commit)
+	return claimed
 }
 
 // Prepares the folder, the target file name, and a uniquely reserved ".part" file (all owned).
@@ -577,8 +667,8 @@ sink_open :: proc(k: ^Record_Sink, job: ^Record_Job, width, height, fps: int, pa
 		// (streamed to the file: a long recording is never held whole in memory)
 		if !gif.begin(&k.gif, k.width, k.height, 0, {}, sink_gif_write, k) { return .Not_Saved }
 		k.gif_open = true
-		_ = collections.resize(&k.pending, k.width * k.height * 4)
-		_ = collections.resize(&k.scaled, k.width * k.height * 4)
+		if collections.resize(&k.pending, k.width * k.height * 4) != .None ||
+		collections.resize(&k.scaled, k.width * k.height * 4) != .None do return .Not_Saved
 	}
 	return .None
 }
@@ -596,7 +686,7 @@ sink_frame :: proc(k: ^Record_Sink, f: capture.Stream_Frame) -> Record_Error {
 	sw, sh         := k.source_size.x, k.source_size.y
 	pixels, stride := f.pixels, int(f.stride)
 	if int(f.width) != sw || int(f.height) != sh {
-		_ = collections.resize(&k.fit, sw * sh * 4)
+		if collections.resize(&k.fit, sw * sh * 4) != .None do return .Encoder
 		copy_fit(collections.to_slice(&k.fit), sw, sh, f.pixels, int(f.width), int(f.height), stride)
 		pixels, stride = collections.to_slice(&k.fit), sw * 4
 	}
@@ -628,7 +718,7 @@ sink_packets :: proc(k: ^Record_Sink, packets: []h264.Packet) -> Record_Error {
 				return .Not_Saved
 			}
 		}
-		_ = collections.resize(&k.held, len(p.data))
+		if collections.resize(&k.held, len(p.data)) != .None do return .Not_Saved
 		copy(collections.to_slice(&k.held), p.data)
 		k.held_at, k.held_key, k.has_held = at, p.keyframe, true
 		k.bytes += i64(len(p.data))
@@ -647,10 +737,9 @@ sink_close :: proc(k: ^Record_Sink, end: i64) -> (err: Record_Error) {
 		if flush_err == .None {
 			if e := sink_packets(k, packets); e != .None { return e }
 		}
-		if k.has_held {
-			if mux.add_packet(k.muxer, k.track, collections.to_slice(&k.held), f64(k.held_at) / f64(time.Second), packet_duration(k.held_at, end, k.fps), k.held_key) != .None {
-				return .Not_Saved
-			}
+		if !k.has_held do return .Encoder
+		if mux.add_packet(k.muxer, k.track, collections.to_slice(&k.held), f64(k.held_at) / f64(time.Second), packet_duration(k.held_at, end, k.fps), k.held_key) != .None {
+			return .Not_Saved
 		}
 		_, finalize_err := mux.finalize(k.muxer)
 		k.muxer = nil // (finalize freed it)

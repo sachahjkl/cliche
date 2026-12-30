@@ -1,4 +1,4 @@
-// cliche: screenshots for Linux (Wayland first) and Windows, on trame.
+// Cliche keeps a resident capture desk and editors on Trame.
 //
 // One process for the session lives in the notification area. A start of `cliche --region` when it runs hands
 // it the command and ends at once: on Wayland the compositor binds a key to that command.
@@ -106,7 +106,9 @@ run :: proc(all_args: []string) -> cli.Exit {
 // The running cliche is handed `c`; when none runs, this process becomes it and runs `c` itself.
 @(private = "file")
 start :: proc(prefs: ^config.Prefs, c: Command) -> cli.Exit {
-	outcome, owner := instance.acquire({name = INSTANCE_NAME, wait_ms = ACQUIRE_WAIT_MS}, transmute([]u8) command_format(c))
+	message := command_format(c)
+	if message == "" do return .Failed
+	outcome, owner := instance.acquire({name = INSTANCE_NAME, wait_ms = ACQUIRE_WAIT_MS}, transmute([]u8) message)
 	switch outcome {
 	case .First:
 		if !app_run(prefs, owner, c) do return .Failed
@@ -116,7 +118,7 @@ start :: proc(prefs: ^config.Prefs, c: Command) -> cli.Exit {
 		_ = os.write_standard_error("cliche: another copy of cliche runs\n")
 		return .Failed
 	case .Unresponsive:
-		_ = os.write_standard_error("cliche: a cliche runs and does not answer\n")
+		_ = os.write_standard_error("cliche: the running Cliche refused the command or did not answer\n")
 		return .Failed
 	}
 	return .Failed

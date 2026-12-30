@@ -1,0 +1,363 @@
+#module cliche
+
+#import "std:collections"
+#import "std:log"
+#import "std:memory"
+#import "std:os"
+time :: #import "std:temporal"
+config :: #import "trame:config"
+host :: #import "trame:host"
+i18n :: #import "trame:i18n"
+instance :: #import "trame:instance"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+tasks :: #import "trame:tasks"
+#import "trame:ui"
+
+// Allow a slow encoder, native completion or local write to finish, but do not retain the profile indefinitely.
+@(private = "file") RESIDENT_SHUTDOWN_BOUND :: 60 * time.Second
+
+Darwin_Resident :: struct {
+	startup_workflows: Result_Workflows,
+	devtools: Darwin_Editor_Devtools,
+	palette_path, uploaders_path: string,
+	documents:        collections.Queue(Darwin_Document_Batch),
+	capture_commands: Inbox_Queue,
+	finish_ready, finish_pending: bool, // Guarded by the inbox lock.
+	document_index, panel_index:  int,
+	native_panel:  ^platform.Darwin_Panel_Request,
+	panel_result:  platform.Dialog_Result,
+	panel_purpose: Darwin_History_Panel,
+	panel_workflow, panel_node: u64,
+	folder_request:       Maybe(Darwin_Folder_Request),
+	capture_from_history: bool,
+	desk_grab:       Maybe(Job_Grab),
+	history_menu:    Darwin_History_Menu,
+	open_due:        bool,
+	quit_requested:  bool,
+	quit_editor:     u64,
+	closing_storage: bool,
+	storage_close:   ui.Storage_Close,
+}
+
+Darwin_Document_Batch :: struct {
+	batch:  platform.Open_Batch,
+	editor: u64,
+}
+
+darwin_resident_start :: proc(app: ^App) {
+	if !platform.set_resident_window(app.anchor) { log.error("Cliche could not register its macOS resident window") }
+	platform.darwin_set_document_owner(app.anchor, true)
+	darwin_resident_menu_publish(app)
+}
+
+darwin_resident_input :: proc(app: ^App) {
+	if platform.take_resident_quit(app.anchor) { app_request_quit(app) }
+	if platform.take_resident_reopen(app.anchor) && !app.resident.quit_requested { history_window_show(app) }
+	anchor_batch := platform.take_open_batch(app.anchor)
+	if len(anchor_batch.paths) > 0 { darwin_queue_documents(app, anchor_batch) }
+	if platform.open_batch_pending(app.anchor) { platform.wake(app.anchor) }
+	darwin_resident_menu_input(app)
+}
+
+darwin_desk_grab_submit :: proc(app: ^App) {
+	job, ok := app.resident.desk_grab.?
+	if !ok do return
+	app.resident.desk_grab = nil
+	_ = app_submit_grab(app, job)
+}
+
+// An IPC capture accepted while a previous one is active must survive until the flow is ready.
+// The recording and auto-capture toggles act on their current state, as do the auto-capture ticks.
+@(private = "file")
+DARWIN_QUEUED_CAPTURES :: bit_set[Verb] {.Region, .Screen, .Window, .All_Screens, .Last_Region, .Color, .Ruler, .Qr, .Ocr, .Edit}
+
+darwin_capture_command_hold :: proc(app: ^App, item: Inbox_Item) -> bool {
+	if item.auto_generation != 0 || item.verb not_in DARWIN_QUEUED_CAPTURES do return false
+	if !flow_busy(app.flow) && !scroll_busy(&app.scroll) do return false
+	queued := inbox_push(&app.resident.capture_commands, item)
+	assert(queued)
+	return queued
+}
+
+darwin_capture_command_ready :: proc(app: ^App) -> bool {
+	return app.resident.capture_commands.items.count > 0 && !flow_busy(app.flow) && !scroll_busy(&app.scroll)
+}
+
+darwin_history_documents :: proc(h: ^host.Host, batch: platform.Open_Batch) {
+	darwin_queue_documents((^App)(h.user), batch)
+}
+
+darwin_editor_documents :: proc(h: ^host.Host, batch: platform.Open_Batch) {
+	ed := (^Editor)(h.user)
+	darwin_queue_documents(ed.app, batch, ed.id)
+}
+
+@(private = "file")
+darwin_queue_documents :: proc(app: ^App, batch: platform.Open_Batch, editor: u64 = 0) {
+	if collections.queue_push_back(&app.resident.documents, Darwin_Document_Batch { .batch, .editor }) == .None {
+		platform.wake(app.anchor)
+		return
+	}
+	rejected := batch
+	platform.open_batch_destroy(&rejected)
+	app_announce(app, .Bad, i18n.tr("Could not queue these images"), i18n.tr("Open the images in a new request."))
+}
+
+darwin_documents_take :: proc(app: ^App) {
+	if app.resident.quit_requested || app.quit do return
+	resident := &app.resident
+	queue    := &resident.documents
+	if document := collections.queue_front_ptr(queue); document != nil {
+		path := document.batch.paths[resident.document_index]
+		ed   := editor_find(app, document.editor) if resident.document_index == 0 else nil
+		if ed != nil && ed.visible && !platform.is_closed(ed.host.win) && !editor_closing_darwin(ed) &&
+		ed.file_panel == nil && !ed.has_picture && !ed.metal_photo.loading {
+			editor_load_file(ed, path)
+		} else {
+			// A kept host can still be the window that received this batch before its document closed.
+			darwin_open_image(app, path, new_window = document.editor != 0)
+		}
+		resident.document_index += 1
+		if resident.document_index == len(document.batch.paths) {
+			finished, _ := collections.queue_pop_front(queue)
+			platform.open_batch_destroy(&finished.batch)
+			resident.document_index = 0
+		}
+	} else if paths := resident.panel_result.paths; len(paths) > 0 {
+		end := len(paths)
+		if resident.panel_purpose == .Image { end = resident.panel_index + 1 }
+		history_panel_files_darwin(app, paths[resident.panel_index:end])
+		resident.panel_index = end
+		if end == len(paths) {
+			platform.dialog_result_destroy(&resident.panel_result, os.heap_allocator())
+			resident.panel_index = 0
+		}
+	}
+	// Opening a window can allocate its renderer resources. Open at most one image per event turn.
+	if collections.queue_len(queue) > 0 || len(resident.panel_result.paths) > 0 { platform.wake(app.anchor) }
+}
+
+darwin_open_image :: proc(app: ^App, path: string, new_window: bool = false) {
+	if !editor_open_file(app, path, new_window = new_window) {
+		app_announce(app, .Bad, i18n.tr("Could not open an editor window"), i18n.tr("Try opening the image again from Finder."))
+	}
+}
+
+darwin_quit_request :: proc(app: ^App) {
+	if app.resident.quit_requested do return
+	inbox_pause(app, true)
+	app.resident.quit_requested = true
+	darwin_quit_redraw_recording(app)
+	if app.editors.count == 0 && app.saves.ops.active.count == 0 && !record_busy(app.record) && !scroll_busy(&app.scroll) { app.quit = true }
+}
+
+@(private = "file")
+darwin_quit_redraw_recording :: proc(app: ^App) {
+	app.record_overlay.decision = .None
+	record_overlay_redraw(app)
+	if app.history_window.visible { host.host_settle(&app.history_window.host) }
+}
+
+darwin_quit_follow :: proc(app: ^App) {
+	resident := &app.resident
+	if !resident.quit_requested do return
+	// A menu callback only requests Quit. Cancel the worker's deadline after the host finishes the frame.
+	if scroll_busy(&app.scroll) {
+		app_scroll_cancel(app)
+		return
+	}
+	if resident.quit_editor != 0 {
+		if ed := editor_find(app, resident.quit_editor); ed != nil && ed.visible {
+			// A cancelled close leaves the editor visible with no pending close or question.
+			if editor_closing_darwin(ed) do return
+			resident.quit_requested, resident.quit_editor = false, 0
+			inbox_pause(app, false)
+			platform.darwin_set_document_owner(app.anchor, true)
+			darwin_quit_redraw_recording(app)
+			platform.wake(app.anchor)
+			return
+		}
+		resident.quit_editor = 0
+	}
+
+	for ed in collections.to_slice(&app.editors) {
+		if !ed.visible do continue
+		resident.quit_editor = ed.id
+		platform.raise_window(ed.host.win)
+		editor_close_asked(ed)
+		host.host_settle(&ed.host)
+		platform.wake(ed.host.win)
+		return
+	}
+
+	#partial switch _ in app.record {
+	case Record_Choosing: app_region_cancelled(app)
+	case Record_Ready: app_record_drop_selection(app)
+	case Record_Starting, Record_Recording: app_record_stop(app, user_action = false)
+	}
+	// Save replies release editor-owned pixels, including replies to a now-hidden editor.
+	if app.saves.ops.active.count == 0 { app.quit = true }
+}
+
+@(private = "file")
+Darwin_Shutdown :: struct {
+	app:     ^App,
+	program: ^host.Program_Start,
+	replies_retired: bool,
+}
+
+darwin_startup_failed :: proc(app: ^App, program: ^host.Program_Start) {
+	// No AppKit host opened, so run_startup is still available.
+	editor_devtools_stop_begin_darwin(&app.resident.devtools)
+	cleanup := Darwin_Shutdown {.app, .program}
+	if !tasks.run_startup(proc(data: rawptr) {
+			state := (^Darwin_Shutdown)(data)
+			app   := state.app
+			instance.serve_closing_begin(app.server)
+			editor_devtools_stop_finish_darwin(&app.resident.devtools)
+			recorder_join(&app.recorder)
+			worker_stop(&app.worker)
+			if !ui.chores_stop() { os.exit(1) }
+			_ = config.user_writer_stop(&app.prefs_writer, &app.prefs)
+			workflows_free(&app.resident.startup_workflows.workflows)
+			memory.free(app.resident.startup_workflows.problem, context.allocator)
+			prefs_page.themes_file_destroy(&app.themes_file)
+			ui.views_destroy(&app.views)
+			instance.serve_stop(app.server)
+			host.program_end(state.program)
+		}, &cleanup) {
+		log.error("Cliche could not start its cleanup worker")
+		os.exit(1)
+	}
+}
+
+darwin_resident_end :: proc(app: ^App, program: ^host.Program_Start) {
+	instance.serve_closing_begin(app.server)
+	platform.wait_deadline_clear(app)
+	app_posts_close(app)
+
+	for window := app.shared.hosts; window != nil; window = window.next {
+		if window.open_batch != nil || window.open_documents != nil { platform.darwin_set_document_owner(window.win, false) }
+	}
+
+	platform.darwin_set_document_owner(app.anchor, false)
+
+	for ed in collections.to_slice(&app.editors) {
+		editor_export_deadline_darwin(ed, false)
+		editor_panel_discard_darwin(ed)
+		editor_print_cancel_darwin(ed)
+		editor_capture_cancel_darwin(ed)
+	}
+
+	history_panel_discard_darwin(app)
+	app_shortcuts_stop(app)
+
+	for window := app.shared.hosts; window != nil; window = window.next {
+		platform.darwin_close_panels(window.win)
+	}
+
+	// No host can build again. Keep the anchor for the recording notice.
+	// The Finder listener can still publish until its explicit-port worker has joined.
+	recording := app.recorder.busy
+	if recording || app.resident.devtools.second.port != 0 {
+		if !platform.run_shutdown(darwin_resident_quiesce, app, RESIDENT_SHUTDOWN_BOUND) {
+			log.error("Cliche could not start the recording and listener shutdown worker")
+			os.exit(1)
+		}
+	}
+	editor_devtools_stop_begin_darwin(&app.resident.devtools)
+	if recording { app_record_messages(app) }
+	platform.darwin_close_panels(app.anchor)
+
+	cleanup := Darwin_Shutdown {.app, .program}
+	// A producer can still borrow a window or the licence store if shutdown fails.
+	if !platform.run_shutdown(darwin_resident_join, &cleanup, RESIDENT_SHUTDOWN_BOUND) {
+		log.error("Cliche could not start the window shutdown worker")
+		os.exit(1)
+	}
+	if !cleanup.replies_retired {
+		log.error("Cliche could not finish the pending window tasks")
+		os.exit(1)
+	}
+	app.resident.closing_storage = true
+
+	for window := app.shared.hosts; window != nil; window = window.next {
+		ui.file_pickers_destroy_begin(&window.state, &app.resident.storage_close)
+	}
+
+	app_windows_close(app)
+	if !platform.run_shutdown(darwin_resident_finish, &cleanup, RESIDENT_SHUTDOWN_BOUND) {
+		log.error("Cliche could not start the storage shutdown worker")
+		os.exit(1)
+	}
+	ctx       := context
+	ctx.logger = {}
+	context    = ctx
+	_ = platform.set_resident_window(nil)
+	platform.destroy_window(app.anchor)
+}
+
+darwin_resident_posts_discard :: proc(app: ^App) -> bool {
+	for window := app.shared.hosts; window != nil; window = window.next {
+		if !ui.post_discard_closed(&window.state) do return false
+	}
+
+	return true
+}
+
+@(private = "file")
+darwin_resident_quiesce :: proc(data: rawptr) {
+	app := (^App)(data)
+	editor_devtools_stop_startup_darwin(&app.resident.devtools)
+	if app.recorder.busy { recorder_join(&app.recorder, keep_messages = true) }
+}
+
+@(private = "file")
+darwin_resident_join :: proc(data: rawptr) {
+	state     := (^Darwin_Shutdown)(data)
+	app       := state.app
+	ctx       := context
+	ctx.logger = state.program.logger
+	context    = ctx
+	auto_capture_stop(&app.auto_capture)
+	recorder_join(&app.recorder)
+	editor_devtools_stop_finish_darwin(&app.resident.devtools)
+	workflows_save(app, shutting_down = true)
+	worker_stop(&app.worker, drain = true)
+	if !config.user_writer_stop(&app.prefs_writer, &app.prefs) { log.errorf("{} cannot be written", app.prefs_path) }
+	// The platform watchdog covers the whole join, including the chores and their native completions.
+	if !ui.chores_stop(bound = 0) || !darwin_resident_posts_discard(app) do return
+	saves_destroy(&app.saves)
+	workflows_stop(app)
+	if app.has_desktop { desktop_free(&app.desktop) }
+	state.replies_retired = true
+}
+
+@(private = "file")
+darwin_resident_finish :: proc(data: rawptr) {
+	state     := (^Darwin_Shutdown)(data)
+	app       := state.app
+	ctx       := context
+	ctx.logger = state.program.logger
+	context    = ctx
+	ui.storage_close_finish(&app.resident.storage_close)
+	prefs_page.themes_file_destroy(&app.themes_file)
+	licence_destroy(app)
+	instance.serve_stop(app.server)
+	host.program_end(state.program)
+}
+
+darwin_resident_free :: proc(resident: ^Darwin_Resident) {
+	for {
+		batch := collections.queue_pop_front(&resident.documents) or_break
+		platform.open_batch_destroy(&batch.batch)
+	}
+
+	collections.queue_destroy(&resident.documents)
+
+	inbox_destroy(&resident.capture_commands)
+	platform.dialog_result_destroy(&resident.panel_result, os.heap_allocator())
+	memory.free(resident.palette_path, os.heap_allocator())
+	memory.free(resident.uploaders_path, os.heap_allocator())
+}

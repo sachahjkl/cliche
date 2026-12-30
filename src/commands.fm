@@ -4,6 +4,7 @@
 // Wayland this is how a shortcut works: the compositor binds a key to `cliche --region`, whose process hands the verb to
 // the running cliche and ends at once.
 
+#import "base:target"
 #import "std:strings"
 instance :: #import "trame:instance"
 
@@ -11,15 +12,20 @@ INSTANCE_NAME :: "cliche.main"
 SEND_WAIT\  _MS :: 1000
 ACQUIRE_WAIT_MS :: 1500
 
-Verb :: enum u8 { Ping, Region, Screen, Window, All_Screens, Last_Region, Color, Ruler, Auto_Capture, Scrolling_Capture, Qr, Ocr, Record, Record_Gif, Edit, Upload_Clipboard, Upload_File, History, Workflows, Settings, Setup, Quit }
+Verb :: enum u8 { Ping, Region, Screen, Window, All_Screens, Last_Region, Color, Ruler, Auto_Capture, Scrolling_Capture, Finish_Scrolling, Qr, Ocr, Record, Record_Gif, Edit, Upload_Clipboard, Upload_File, History, Workflows, Settings, Setup, Quit, Open_Image }
 
 // (the two uploads' words are their triggers' too: TRIGGER_NAMES)
 VERB_NAMES := [Verb]string {
 	.Ping = "ping", .Region = "region", .Screen = "screen", .Window = "window", .All_Screens = "all-screens", .Last_Region = "last-region", .Color = "color",
 	.Ruler = "ruler", .Auto_Capture = "auto-capture", .Scrolling_Capture = "scrolling-capture",
+	.Finish_Scrolling = "scrolling-capture-finish",
 	.Qr = "qr", .Ocr = "ocr", .Record = "record", .Record_Gif = "record-gif", .Edit = "edit", .Upload_Clipboard = "upload-clipboard", .Upload_File = "upload-file",
 	.History = "history", .Workflows = "workflows", .Settings = "settings", .Setup = "setup", .Quit = "quit",
+	.Open_Image = "open-image",
 }
+
+// The whole suffix is the path. Do not split it at spaces or normalize its Unicode.
+OPEN_IMAGE_MESSAGE :: "open-image "
 
 // The verbs whose window takes the keyboard: the launcher's activation token goes with them (Wayland). (The last region
 // opens the region's overlay when none was chosen yet.)
@@ -28,6 +34,7 @@ VERBS_WITH_TOKEN :: bit_set[Verb] {.Region, .Last_Region, .Color, .Ruler, .Scrol
 Command :: struct {
 	verb:  Verb,
 	token: string, // the activation token the second start was given ("" none); the message's bytes, not owned
+	path:  string, // an image path relative to the sender's working directory only until it formats the message
 }
 
 // The verb of a command-line flag ("--region"), ok false for another argument.
@@ -35,7 +42,8 @@ verb_of_flag :: proc(arg: string) -> (v: Verb, ok: bool) {
 	if !strings.has_prefix(arg, "--") do return
 
 	for name, verb in VERB_NAMES {
-		if verb != .Ping && name == arg[2:] do return verb, true
+		#if target.OS != .Darwin { if verb == .Finish_Scrolling do continue }
+		if verb != .Ping && verb != .Open_Image && name == arg[2:] do return verb, true
 	}
 
 	return
@@ -52,6 +60,10 @@ verb_message :: proc(v: Verb) -> string {
 }
 
 command_format :: proc(c: Command, allocator: Allocator = context.temp_allocator) -> string {
+	if c.verb == .Open_Image {
+		if c.path == "" || strings.contains_any(c.path, "\x00") do return ""
+		return strings.concatenate([]string {OPEN_IMAGE_MESSAGE, c.path}, allocator) or_else ""
+	}
 	if c.verb in VERBS_WITH_TOKEN && c.token != "" && !strings.contains_any(c.token, " \n") {
 		return strings.concatenate([]string {verb_message(c.verb), " ", c.token}, allocator) or_else ""
 	}
@@ -59,10 +71,18 @@ command_format :: proc(c: Command, allocator: Allocator = context.temp_allocator
 }
 
 command_parse :: proc(text: string) -> (c: Command, ok: bool) {
+	if strings.contains_any(text, "\x00") do return
+	if strings.has_prefix(text, OPEN_IMAGE_MESSAGE) {
+		path := text[len(OPEN_IMAGE_MESSAGE):]
+		if path == "" do return
+		return {verb = .Open_Image, .path}, true
+	}
 	f, _ := strings.fields(text, context.temp_allocator)
 	if len(f) == 0 || len(f) > 2 do return
 
 	for v in Verb {
+		if v == .Open_Image do continue
+		#if target.OS != .Darwin { if v == .Finish_Scrolling do continue }
 		if verb_message(v) != f[0] do continue
 		if len(f) == 2 {
 			if v not_in VERBS_WITH_TOKEN do return
@@ -83,5 +103,6 @@ cliche_quit :: proc() -> bool { return instance.quit({ name = INSTANCE_NAME }) }
 
 // Hands `c` to the running cliche. False when none runs.
 command_send :: proc(c: Command) -> bool {
-	return instance.send({name = INSTANCE_NAME, wait_ms = SEND_WAIT_MS}, transmute([]u8) command_format(c)) == .Forwarded
+	message := command_format(c)
+	return message != "" && instance.send({name = INSTANCE_NAME, wait_ms = SEND_WAIT_MS}, transmute([]u8) message) == .Forwarded
 }

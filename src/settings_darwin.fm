@@ -1,0 +1,56 @@
+#module cliche
+
+#import "trame:config"
+#import "trame:i18n"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+
+// Control-Shift avoids both macOS screenshot chords and the VoiceOver modifier.
+@(private = "file")
+DARWIN_SHORTCUT_DEFAULTS := [Shortcut_Action]string {
+	.Screen = "Ctrl+Shift+1", .Region = "Ctrl+Shift+2", .Record = "Ctrl+Shift+3",
+	.Record_Gif = "Ctrl+Shift+4", .Window = "Ctrl+Shift+5", .Ocr = "Ctrl+Shift+6",
+	.Qr = "Ctrl+Shift+7", .Last_Region = "Ctrl+Shift+8", .Color = "Ctrl+Shift+9",
+}
+
+darwin_prefs_register :: proc(prefs: ^config.Prefs) {
+	for name in [prefs_page.MENU_PREF, prefs_page.AUTOSTART_PREF, "update.auto", "update.channel", "update.base_url"] {
+		ref := config.ref_of(prefs, name)
+		if ref != config.NO_REF { config.entry(prefs, ref).def.hidden = true }
+	}
+
+	for original in PREF_DEFS {
+		def := original
+		if def.name == "general.tray_click" {
+			def.default.s   = "history"
+			def.title       = i18n.later("Menu bar icon")
+			def.description = i18n.later("Choose what a primary click does. Use a secondary click to show all commands.")
+		}
+
+		for name, action in SHORTCUT_PREFS {
+			if def.name != name do continue
+			def.default.s = DARWIN_SHORTCUT_DEFAULTS[action]
+			break
+		}
+
+		config.register(prefs, {def})
+	}
+}
+
+darwin_shortcut_problem :: proc(keys: string) -> string {
+	key, valid := platform.hotkey_parse(keys)
+	if keys == "" do return ""
+	if !valid || key.key == .Print {
+		return i18n.tr("Use a key available on a Mac keyboard. Print Screen cannot be registered.")
+	}
+	if key.super && key.mods == { .Shift } && key.key >= .N3 && key.key <= .N6 {
+		return i18n.tr("macOS uses Command-Shift-3 through Command-Shift-6 for screenshots by default. Choose a different shortcut.")
+	}
+	if key.super && key.key == .Tab && (key.mods == {} || key.mods == { .Shift }) {
+		return i18n.tr("macOS reserves Command-Tab for switching apps. Choose a different shortcut.")
+	}
+	if key.super && key.key == .Escape && key.mods == { .Alt } {
+		return i18n.tr("macOS reserves Command-Option-Escape for Force Quit. Choose a different shortcut.")
+	}
+	return ""
+}

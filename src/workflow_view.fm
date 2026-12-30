@@ -134,7 +134,7 @@ workflow_mode_enter :: proc(app: ^App) {
 	if workflows_find(&app.workflows, m.shown) == nil { workflow_show(app, app.workflows.set.list.count > 0 ?app.workflows.set.list.data[0].id: 0) }
 	m.fit_due = true
 	// (the uploaders' folder may have changed since: the Upload node's list is read again on the worker)
-	worker_send(&app.worker, Job_Uploaders {})
+	settings_refresh_uploaders(app)
 }
 
 workflow_mode_leave :: proc(app: ^App) {
@@ -146,7 +146,7 @@ workflow_mode_leave :: proc(app: ^App) {
 	ui.view_close(&app.views, WORKFLOW_DELETE_VIEW)
 	// (a Capture step's keys left while being recorded: the global shortcuts take theirs again)
 	shortcuts.hold(app.shortcuts, false)
-	workflows_save(app)
+	app.desk.save_request = .After_Frame
 }
 
 // `cliche --workflows`: the main window, shown, in the Workflows mode.
@@ -272,7 +272,10 @@ workflow_view_follow :: proc(app: ^App, run: ^Run) {
 
 workflow_view_run_ended :: proc(app: ^App, run: ^Run) {
 	workflow_view_follow(app, run)
-	if run.preview { workflow_view_status(app, i18n.tr("The preview ran on the newest capture of the history: nothing was copied, saved or sent.")) }
+	if run.preview {
+		summary := run_summary(run)
+		workflow_view_status(app, summary.failed ?summary.body: i18n.tr("The preview ran on the newest capture of the history: nothing was copied, saved or sent."))
+	}
 }
 
 // A node's thumbnail from the worker (`rgba` is not kept: the texture holds a copy).
@@ -313,6 +316,7 @@ workflow_keys :: proc(app: ^App) {
 
 // `arguments`: a command's values from the palette's form, in its arguments' order (nil: from a key or a button).
 workflow_action :: proc(app: ^App, a: Workflow_Action, arguments: []string = nil) {
+	if a != .Back && (!app.workflows_loaded || app.workflows_problem != "") do return
 	m  := &app.history_window.workflow_mode
 	wf := workflows_find(&app.workflows, m.shown)
 	switch a {
@@ -328,7 +332,7 @@ workflow_action :: proc(app: ^App, a: Workflow_Action, arguments: []string = nil
 	case .Fit: m.fit_due = true
 	case .Preview:
 		if wf == nil do return
-		if !workflow_preview(app, wf) { workflow_view_status(app, i18n.tr("The history holds no picture to run the workflow on.")) } else { workflow_view_status(app, i18n.tr("Running on the newest capture…")) }
+		app.desk.preview_requested = wf.id
 	}
 }
 
@@ -337,9 +341,14 @@ workflow_action :: proc(app: ^App, a: Workflow_Action, arguments: []string = nil
 workflow_build :: proc(app: ^App, em: f32) {
 	m       := &app.history_window.workflow_mode
 	m.typing = false
+	if !app.workflows_loaded || app.workflows_problem != "" {
+		workflow_bar(app, em)
+		workflow_footer(app, em)
+		return
+	}
 	if m.save_key == 0 { m.save_key = ui.key_from_string(0, "workflow_save") }
-	if app.workflows_save_due && ui.timer_due(m.save_key) {
-		workflows_save(app)
+	if app.desk.save_request == .After_Gesture && ui.timer_due(m.save_key) {
+		app.desk.save_request   = .After_Frame
 		m.inspector.last_change = {} // (the next change of the same parameter is a step of its own)
 	}
 	workflow_add_take(app)
@@ -383,14 +392,16 @@ workflow_bar :: proc(app: ^App, em: f32) {
 		// pinned at its end)
 		ui.next({width = ui.fill(), height = ui.px(math.round(em * 2.2))})
 		if ui.toolbar("workflow_tools", { overflow = .Fold }) {
-			if ui.toolbar_group("edit", { title = i18n.tr("Workflows"), priority = 1 }) {
-				if ui.toolbar_tool("add_node", { command = WORKFLOW_ACTIONS[.Add_Node], disabled = m.shown == 0 }) { workflow_action(app, .Add_Node) }
-				if ui.toolbar_tool("undo", { command = WORKFLOW_ACTIONS[.Undo], disabled = !undo.can_undo(&m.history) }) { workflow_action(app, .Undo) }
-				if ui.toolbar_tool("redo", { command = WORKFLOW_ACTIONS[.Redo], disabled = !undo.can_redo(&m.history) }) { workflow_action(app, .Redo) }
-				if ui.toolbar_tool("fit", { command = WORKFLOW_ACTIONS[.Fit] }) { workflow_action(app, .Fit) }
-			}
-			if ui.toolbar_group("run", { title = i18n.tr("Run on the last capture"), priority = 2, separator = true }) {
-				if ui.toolbar_tool("preview", { command = WORKFLOW_ACTIONS[.Preview], words = true, face = .Raised, disabled = m.shown == 0 }) { workflow_action(app, .Preview) }
+			if app.workflows_loaded && app.workflows_problem == "" {
+				if ui.toolbar_group("edit", { title = i18n.tr("Workflows"), priority = 1 }) {
+					if ui.toolbar_tool("add_node", { command = WORKFLOW_ACTIONS[.Add_Node], disabled = m.shown == 0 }) { workflow_action(app, .Add_Node) }
+					if ui.toolbar_tool("undo", { command = WORKFLOW_ACTIONS[.Undo], disabled = !undo.can_undo(&m.history) }) { workflow_action(app, .Undo) }
+					if ui.toolbar_tool("redo", { command = WORKFLOW_ACTIONS[.Redo], disabled = !undo.can_redo(&m.history) }) { workflow_action(app, .Redo) }
+					if ui.toolbar_tool("fit", { command = WORKFLOW_ACTIONS[.Fit] }) { workflow_action(app, .Fit) }
+				}
+				if ui.toolbar_group("run", { title = i18n.tr("Run on the last capture"), priority = 2, separator = true }) {
+					if ui.toolbar_tool("preview", { command = WORKFLOW_ACTIONS[.Preview], words = true, face = .Raised, disabled = m.shown == 0 }) { workflow_action(app, .Preview) }
+				}
 			}
 			if ui.toolbar_group("window", { pinned = true }) {
 				if ui.toolbar_tool("palette", { command = ui.palette_command() }) { history_palette_show(app) }
@@ -408,11 +419,26 @@ workflow_footer :: proc(app: ^App, em: f32) {
 	if ui.row(id = "###workflow_footer") {
 		ui.space(ui.SPACE_3)
 		text := m.status
-		if app.workflows_problem != "" { text = app.workflows_problem }
-		tag := app.workflows_problem != "" ?"bad": "weak"
+		tag  := "weak"
+		if !app.workflows_loaded {
+			text = app.desk.load_queued ?i18n.tr("Loading workflows…"): i18n.tr(WORKER_BUSY_TEXT)
+		}
+		if app.desk.write_failed {
+			text, tag = i18n.tr("The workflows cannot be written"), "bad"
+		}
+		if app.desk.write_refused {
+			text, tag = i18n.tr(WORKER_BUSY_TEXT), "bad"
+		}
+		if text == "" && app.history_window.settings_mode.uploader_refresh_refused {
+			text, tag = i18n.tr(WORKER_BUSY_TEXT), "bad"
+		}
+		if app.workflows_problem != "" { text, tag = app.workflows_problem, "bad" }
 		if ui.tags(tag) {
 			ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, flags = {.Selectable}}) // (content: a run's message, a problem)
 			ui.label(fmt.temp("{}###workflow_status", ui.text_shown(text)))
+		}
+		if app.desk.write_failed && ui.button("workflow_retry_save", i18n.tr("Retry")).clicked {
+			app.desk.save_request = .After_Frame
 		}
 	}
 }

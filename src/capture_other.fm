@@ -1,0 +1,25 @@
+#+build !darwin
+#module cliche
+
+capture :: #import "trame:capture"
+i18n :: #import "trame:i18n"
+
+// Keep the compositor connection warm between captures.
+CAPTURE_KEEP_SESSION :: true
+// Some compositors expose window bounds but can only return a desktop image.
+CAPTURE_CROP_WINDOW :: true
+// Where overlays are unavailable, the shortcut or tray action stops a recording.
+RECORD_CONTROLS_REQUIRED :: false
+
+CAPTURE_DENIED\ _TEXT :: #run i18n.later("the capture was refused")
+RECORD_DENIED\  _TEXT :: #run i18n.later("the recording was refused")
+CAPTURE_OCR\    _TEXT :: #run i18n.later("this system reads no text: install Tesseract and its languages (Linux), or a Windows language with text recognition")
+RECORD_ENCODER\ _TEXT :: #run i18n.later("this system has no H.264 encoder (a GPU's, or openh264)")
+
+grab_missing_source :: proc() -> Flow_Error { return .Empty }
+
+grab_display_frame :: proc(s: ^capture.Session, outputs: []capture.Output = nil, region: Maybe(Rect) = nil) -> (capture.Frame, capture.Error) {
+	_ = outputs
+	_ = region
+	return capture.desktop(s)
+}

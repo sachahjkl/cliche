@@ -7,13 +7,15 @@
 // grows: a capture session belongs to the thread that opened it, and each job sees the ones before it done.
 
 #import "base:intrinsics"
+#import "base:target"
 #import "std:collections"
+#import "std:log"
+#import "std:math"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
-thread :: #import "std:threads"
 capture :: #import "trame:capture"
 flowgraph :: #import "trame:flowgraph"
 png :: #import "trame:png"
@@ -22,7 +24,7 @@ host :: #import "trame:host"
 setup :: #import "trame:setup"
 tasks :: #import "trame:tasks"
 
-Job_Open :: struct {} // the capture session, at start: ready before it is needed
+Job_Open :: struct {} // Resolve the save folder. Only persistent backends open a session here.
 // The desktop (Region, Color), or a shot (the other sources), after delay_ms counted down; `cursor`: the pointer in the
 // picture; `rect`: a Last_Region's rectangle (logical).
 Job_Grab :: struct { source: Source, delay_ms: int, cursor: bool, rect: Rect }
@@ -56,7 +58,7 @@ Job_Setup_Updated :: struct { version: string } // an update in place: the insta
 
 Job :: union { Job_History, Job_Open, Job_Grab, Job_Crop, Job_Save, Job_Save_As, Job_Upload, Job_Copy_Encode, Job_Write, Job_Node, Job_Thumbnail, Job_Workflows_Load, Job_Picture_Load, Job_Open_Folder, Job_Integrate, Job_Uploaders, Job_Import_Uploader, Job_Save_Uploader, Job_Delete_Uploader, Job_Setup_Facts, Job_Setup_Updated, Job_Run_Input, Job_Combine, Job_Scroll_Frame, Job_Scroll_End }
 
-// The session is open (or why not); the folder screenshots go to when save.folder is empty (owned).
+// An empty folder leaves the previous destination intact when a capture reports a backend change.
 Result_Opened :: struct { error: capture.Error, backend: capture.Backend, default_folder: string }
 
 // The desktop for a region: its picture (RGBA after the worker's swap), the outputs and the windows (owned).
@@ -91,7 +93,7 @@ Result_Picture :: struct { shot: Shot, workflow: u64, ok: bool }
 
 // The uploaders found (owned): every parsed uploader, the host/shortener/sharer names, and what was wrong with the
 // others; `imported`: the name of one just imported or saved.
-Result_Uploaders :: struct { list: []Uploader, names: []string, shorteners: []string, sharers: []string, problems: []string, imported: string, import_problem: string }
+Result_Uploaders :: struct { list: []Uploader, names: []string, shorteners: []string, sharers: []string, problems: []string, imported: string, import_problem: string, mutation: Uploader_Mutation }
 
 Result_Written :: struct { ok: bool, path: string } // (path owned)
 
@@ -106,17 +108,37 @@ Result_Countdown :: struct { seconds: int }
 
 Result :: union { Result_History, Result_Opened, Result_Desktop, Result_Shot, Result_Saved, Result_Uploaded, Result_Copy_Encoded, Result_Thumbnail, Result_Written, Result_Node, Result_Workflows, Result_Picture, Result_Integrated, Result_Uploaders, Result_Setup_Facts, Result_Countdown, Result_Run_Input, Result_Combined, Result_Scroll_Frame, Result_Scroll_Done }
 
-Worker :: struct {
+// Keep four frames of ordinary results and one independent frame of clipboard results in flight.
+WORKER_RESULT_BATCH :: 16
+WORKER_WORK_LIMIT :: 4 * WORKER_RESULT_BATCH
+WORKER_COPY_LIMIT :: WORKER_RESULT_BATCH
+// Ordinary jobs can hold one countdown entry in addition to their completion.
+WORKER_MESSAGE_LIMIT :: 2 * WORKER_WORK_LIMIT + WORKER_COPY_LIMIT
+
+Worker_Queue :: struct {
 	pool:      tasks.Pool,
-	copy_pool: tasks.Pool, // pure-CPU clipboard PNG encoding: never waits behind history/save/capture
-	started:   bool, // (an editor of clichetool shots has none: the user's preferences are not its)
-	stopping:  bool, // (atomic) the jobs that wait are handed back, not run
-	mutex:     sync.Mutex,
-	results:   collections.Array(Result), // guarded by `mutex`
-	left:      collections.Array(Job), // guarded by `mutex`: the jobs not run, freed by worker_stop on the interface's thread
-	wake:      proc(user: rawptr),
-	wake_user: rawptr,
-	pointer:   proc() -> (Point, bool), // where the pointer is on the desktop, when the system says (pointer_*.fm)
+	items:     []Worker_Item,
+	available: u64,
+}
+
+Worker :: struct {
+	work:        Worker_Queue,
+	copies:      Worker_Queue, // Clipboard PNG encoding never waits behind history, saves or captures.
+	started:     bool, // (an editor of clichetool shots has none: the user's preferences are not its)
+	closing:     bool, // The owner has sealed admission before taking the final snapshot.
+	final_write: Job_Write,
+	stopping:    bool, // Publishes drain to both pools.
+	drain:       bool,
+	end_countdown: sync.Sema,
+	work_items:    [WORKER_WORK_LIMIT]Worker_Item,
+	copy_items:    [WORKER_COPY_LIMIT]Worker_Item,
+	messages:      [WORKER_MESSAGE_LIMIT]Worker_Message,
+	message_write, message_read: u64,
+	batch:        [WORKER_RESULT_BATCH]Result,
+	more_results: bool, // The window must take another batch before waiting for input.
+	wake:         proc(user: rawptr),
+	wake_user:    rawptr,
+	pointer:      proc() -> (Point, bool), // where the pointer is on the desktop, when the system says (pointer_*.fm)
 
 	// the worker's thread only
 	history:       History_Disk, // the history's copy and its file
@@ -124,92 +146,240 @@ Worker :: struct {
 	scroll:        Scroll_Stitch, // the scrolling capture's stitch
 	session:       ^capture.Session,
 	session_error: capture.Error,
+	reported_backend: capture.Backend,
 }
 
-// A job handed to the pool (the heap's: the pool's thread frees it).
+@(private)
+Worker_Item :: struct {
+	worker:    ^Worker,
+	queue:     ^Worker_Queue,
+	bit:       u64,
+	job:       Job,
+	result:    Result,
+	countdown: int, // Seconds plus one; zero means no pending countdown entry.
+	backend:   capture.Backend,
+	backend_changed: bool,
+}
+
 @(private = "file")
-Worker_Item :: struct { w: ^Worker, job: Job }
-
-worker_start :: proc(w: ^Worker, wake: proc(user: rawptr), wake_user: rawptr) {
-	heap := os.heap_allocator()
-	w.results.allocator = heap
-	w.left.allocator    = heap
-	w.wake, w.wake_user = wake, wake_user
-	w.pointer = pointer_on_desktop
-	tasks.start(&w.pool, {threads = 1, submission_capacity = 4096})
-	tasks.start(&w.copy_pool, {threads = 1, submission_capacity = 4096})
-	w.started = true
+Worker_Message :: struct {
+	item:      ^Worker_Item, // Published last; nil means the position is not ready.
+	countdown: bool,
 }
 
-// Ends the thread once the job it runs is done; the jobs left are dropped here, where their pictures may be let go.
-worker_stop :: proc(w: ^Worker) {
-	if !w.started do return
-	intrinsics.atomic_store(&w.stopping, true)
-	// (last in the queue: the session closes on the thread that opened it, after every job left is handed back)
-	_ = tasks.add(&w.pool, worker_close, w)
-	tasks.stop(&w.copy_pool)
-	tasks.stop(&w.pool)
-
-	for &j in collections.to_slice(&w.left) { job_free(&j) }
-
-	collections.destroy(&w.left)
-
-	for &r in collections.to_slice(&w.results) { result_free(&r) }
-
-	collections.destroy(&w.results)
-}
-
-@(active, nonblocking)
-worker_send :: proc(w: ^Worker, j: Job) -> bool {
-	heap := os.heap_allocator()
-	it   := (memory.new(Worker_Item, heap) or_else nil)
-	it^   = {w, j}
-	// Shots have no worker. The frame can submit work without locking either pool.
-	pool := &w.pool
-	if _, is_copy := j.(Job_Copy_Encode); is_copy { pool = &w.copy_pool }
-	if !w.started || !tasks.submit(pool, worker_item_run, it) {
-		job_free(&it.job)
-		memory.free(it, heap)
+@(private = "file")
+worker_pool_start :: proc(pool: ^tasks.Pool, capacity: int) -> bool {
+	// The pool moves submissions to the ready list. Reserve that list before accepting requests.
+	if collections.reserve(&pool.ready, capacity) != .None {
+		pool.ready = {}
 		return false
 	}
+	// If storing the thread handle fails, the pool cannot join that thread.
+	threads :: 1 // Each pool serializes its jobs and owns its thread-local resources.
+	if collections.reserve(&pool.threads, threads) != .None {
+		collections.destroy(&pool.ready)
+		pool^ = {}
+		return false
+	}
+	tasks.start(pool, {.threads, submission_capacity = capacity})
+	if pool.threads.data[0] != nil do return true
+	tasks.stop(pool)
+	pool^ = {}
+	return false
+}
+
+worker_start :: proc(w: ^Worker, wake: proc(user: rawptr), wake_user: rawptr) -> bool {
+	if w.started do return false
+	work_capacity :: WORKER_WORK_LIMIT + 1 // The final cleanup follows the last admitted job.
+	if !worker_pool_start(&w.work.pool, work_capacity) do return false
+	if !worker_pool_start(&w.copies.pool, WORKER_COPY_LIMIT) {
+		tasks.stop(&w.work.pool)
+		w.work.pool = {}
+		return false
+	}
+	w.work.items        = w.work_items[:]
+	w.copies.items      = w.copy_items[:]
+	w.work.available    = max(u64)
+	w.copies.available  = (u64(1) << WORKER_COPY_LIMIT) - 1
+	w.wake, w.wake_user = wake, wake_user
+	w.pointer = pointer_on_desktop
+	w.started = true
 	return true
 }
 
-// The results since the last call, in order (temp allocator; what each holds is the caller's).
-worker_take :: proc(w: ^Worker) -> []Result {
-	sync.mutex_lock(&w.mutex)
-	defer sync.mutex_unlock(&w.mutex)
-	out := (memory.make_slice(Result, w.results.count, context.temp_allocator) or_else nil)
-	copy(out, collections.to_slice(&w.results))
-	collections.clear(&w.results)
-	return out
+// The window has stopped submitting work. Close thread-local resources after the last accepted write.
+worker_stop :: proc(w: ^Worker, drain: bool = false) {
+	if !w.started do return
+	w.started = false
+	w.drain   = drain
+	intrinsics.atomic_store(&w.stopping, true)
+	sync.sema_post(&w.end_countdown)
+	// tasks.add can overtake submissions that the worker has yet to admit.
+	submitted := tasks.submit(&w.work.pool, worker_close, w)
+	assert(submitted, "worker_stop: missing cleanup slot")
+	tasks.stop(&w.copies.pool)
+	tasks.stop(&w.work.pool)
+
+	// A cancelled job can still own pixels borrowed by the other pool until both pools join.
+	for queue in ([]^Worker_Queue { &w.work, &w.copies }) {
+		for &item in queue.items {
+			job_free(&item.job)
+			if drain {
+				if written, ok := item.result.(Result_Written); ok && !written.ok {
+					log.errorf("{} cannot be written", written.path)
+				}
+			}
+			result_free(&item.result)
+			item = {}
+		}
+	}
+
+	w.work, w.copies = {}, {}
+	w.messages       = {}
+	w.batch = {}
+	w.message_read, w.message_write     = 0, 0
+	w.more_results, w.stopping, w.drain = false, false, false
+	w.closing       = false
+	w.end_countdown = {}
+	w.session_error, w.reported_backend = {}, {}
+}
+
+// The window owns admission and delivery. It hands that ownership to shutdown after the loop stops.
+@(active, nonblocking)
+worker_send :: proc(w: ^Worker, j: Job) -> bool {
+	if w.started && !w.closing {
+		queue := &w.work
+		if _, is_copy := j.(Job_Copy_Encode); is_copy { queue = &w.copies }
+		if available := intrinsics.atomic_load(&queue.available); available != 0 {
+			index := math.trailing_zeros(available)
+			bit   := u64(1) << index
+			// Other threads only return slots. Only this thread can claim this bit.
+			_     = intrinsics.atomic_sub(&queue.available, bit)
+			item := &queue.items[index]
+			item^ = {worker = w, .queue, .bit, job = j}
+			if tasks.submit(&queue.pool, worker_item_run, item) do return true
+			item.job = nil
+			worker_release(item)
+		}
+	}
+	rejected := j
+	job_free(&rejected)
+	return false
+}
+
+// The same owner that submitted jobs seals both pools before preparing the final write.
+worker_close_admission :: proc(w: ^Worker) {
+	if w.started { w.closing = true }
+}
+
+// Transfer one snapshot to the reserved cleanup callback. Refusal also consumes it.
+worker_write_on_close :: proc(w: ^Worker, write: Job_Write) -> bool {
+	if w.started && w.closing && w.final_write.path == "" {
+		w.final_write = write
+		return true
+	}
+	discarded := Job(write)
+	job_free(&discarded)
+	return false
 }
 
 @(private = "file")
-worker_post :: proc(w: ^Worker, r: Result) {
-	sync.mutex_lock(&w.mutex)
-	_ = collections.append(&w.results, r)
-	sync.mutex_unlock(&w.mutex)
-	w.wake(w.wake_user)
+worker_release :: proc(item: ^Worker_Item) {
+	_ = intrinsics.atomic_or(&item.queue.available, item.bit)
+}
+
+// The slice lasts until the next take. The caller owns the payloads.
+worker_take :: proc(w: ^Worker) -> []Result {
+	count := 0
+
+	for _ in 0..<WORKER_RESULT_BATCH {
+		message := &w.messages[w.message_read % WORKER_MESSAGE_LIMIT]
+		item    := intrinsics.atomic_load(&message.item)
+		if item == nil do break
+		countdown := message.countdown
+		if !countdown && item.result != nil {
+			w.batch[count] = item.result
+			count         += 1
+			item.result    = nil
+			// Keep the head in place if its backend update needs the next frame.
+			if count == WORKER_RESULT_BATCH && item.backend_changed do break
+		}
+		intrinsics.atomic_store(&message.item, nil)
+		w.message_read += 1
+		if countdown {
+			// Retire the position first. A producer can queue another tick once it sees zero.
+			w.batch[count] = Result_Countdown {intrinsics.atomic_exchange(&item.countdown, 0) - 1}
+			count         += 1
+		} else {
+			if item.backend_changed {
+				w.batch[count] = Result_Opened {backend = item.backend}
+				count         += 1
+			}
+			worker_release(item)
+		}
+		if count == WORKER_RESULT_BATCH do break
+	}
+
+	w.more_results = intrinsics.atomic_load(&w.messages[w.message_read % WORKER_MESSAGE_LIMIT].item) != nil
+	if count == 0 do return nil
+	return w.batch[:count]
+}
+
+@(private)
+worker_post :: proc(item: ^Worker_Item, countdown: bool = false) {
+	w        := item.worker
+	position := intrinsics.atomic_add(&w.message_write, u64(1))
+	message  := &w.messages[position % WORKER_MESSAGE_LIMIT]
+	message.countdown = countdown
+	intrinsics.atomic_store(&message.item, item)
+	if w.wake != nil { w.wake(w.wake_user) }
+}
+
+@(private)
+worker_post_countdown :: proc(item: ^Worker_Item, seconds: int) {
+	if intrinsics.atomic_exchange(&item.countdown, seconds + 1) == 0 {
+		worker_post(item, countdown = true)
+	}
+}
+
+// Loading before an edit prevents the next write from replacing the previous history with one entry.
+@(private)
+worker_finish_on_quit :: proc(job: Job) -> bool {
+	#partial switch value in job {
+	case Job_History:
+		#partial switch _ in value {
+		case History_Load, History_Add, History_Remove, History_Trim, History_Delete: return true
+		}
+	case Job_Write, Job_Save, Job_Save_As, Job_Import_Uploader, Job_Save_Uploader, Job_Delete_Uploader: return true
+	}
+	return false
 }
 
 @(private = "file")
 worker_item_run :: proc(data: rawptr) {
-	it := (^Worker_Item)(data)
-	w  := it.w
-	if intrinsics.atomic_load(&w.stopping) {
-		sync.mutex_lock(&w.mutex)
-		_ = collections.append(&w.left, it.job)
-		sync.mutex_unlock(&w.mutex)
-	} else {
-		worker_do(w, it.job)
-	}
-	memory.free(it, os.heap_allocator())
+	item     := (^Worker_Item)(data)
+	w        := item.worker
+	stopping := intrinsics.atomic_load(&w.stopping)
+	if stopping && !(w.drain && worker_finish_on_quit(item.job)) do return
+	_, grab    := item.job.(Job_Grab)
+	item.result = worker_do(item)
+	item.job    = nil
+	// A stopped countdown can still have an unread tick.
+	if item.result != nil || grab { worker_post(item) } else { worker_release(item) }
 }
 
 @(private = "file")
 worker_close :: proc(data: rawptr) {
 	w := (^Worker)(data)
+	if w.final_write.path != "" {
+		write        := w.final_write
+		w.final_write = {}
+		if w.drain && !write_file(write.path, transmute([]u8) write.text) {
+			log.errorf("{} cannot be written during shutdown", write.path)
+		}
+		memory.free(write.path, context.allocator)
+		memory.free(write.text, context.allocator)
+	}
 	capture.close(w.session)
 	w.session = nil
 	history_disk_free(&w.history)
@@ -217,116 +387,130 @@ worker_close :: proc(data: rawptr) {
 	scroll_stitch_free(&w.scroll) // (a scrolling capture still going at quit)
 }
 
-@(private = "file")
-worker_do :: proc(w: ^Worker, j: Job) {
-	switch v in j {
+@(private)
+worker_do :: proc(item: ^Worker_Item, open: proc(Allocator) -> (^capture.Session, capture.Error) = capture.open) -> Result {
+	w := item.worker
+	switch v in item.job {
 	case Job_Open:
-		worker_session(w)
-		worker_post(w, Result_Opened {w.session_error, w.session != nil ?w.session.backend: .None, save_folder_default()})
+		#if CAPTURE_KEEP_SESSION {
+			if worker_session(w, open) { w.reported_backend = w.session.backend }
+		}
+		return Result_Opened {w.session_error, w.reported_backend, save_folder_default()}
 	case Job_Grab:
 		// (the workflow's delay: a menu opened meanwhile is in the picture; the worker has nothing else to do then)
-		worker_countdown(w, v.delay_ms)
-		if !worker_session(w) {
-			if v.source in SOURCES_SELECTED { worker_post(w, Result_Desktop { error = w.session_error }) } else { worker_post(w, Result_Shot { error = flow_error_of(w.session_error) }) }
-			return
+		worker_countdown(item, v.delay_ms)
+		if intrinsics.atomic_load(&w.stopping) do return nil
+		if !worker_session(w, open) {
+			if v.source in SOURCES_SELECTED { return Result_Desktop { error = w.session_error } }
+			return Result_Shot {error = flow_error_of(w.session_error)}
 		}
+		defer worker_capture_end(item)
 		capture.set_cursor(w.session, v.cursor)
 		switch v.source {
-		case .Region, .Color, .Ruler: worker_post(w, grab_desktop(w.session))
-		case .Screen: worker_post(w, grab_screen(w.session, w.pointer))
-		case .Window: worker_post(w, grab_window(w.session))
-		case .All_Screens: worker_post(w, grab_all(w.session))
-		case .Last_Region: worker_post(w, grab_rect(w.session, v.rect))
+		case .Region, .Color, .Ruler: return grab_desktop(w.session)
+		case .Screen: return grab_screen(w.session, w.pointer)
+		case .Window: return grab_window(w.session)
+		case .All_Screens: return grab_all(w.session)
+		case .Last_Region: return grab_rect(w.session, v.rect)
 		}
-		capture.set_cursor(w.session, false)
 	case Job_Scroll_Frame:
-		if !worker_session(w) {
-			worker_post(w, Result_Scroll_Frame {error = flow_error_of(w.session_error)})
-			return
+		#if target.OS == .Darwin {
+			if v.stop_sampling != nil {
+				return scroll_frame_work(&w.scroll, nil, v)
+			}
 		}
-		worker_post(w, scroll_frame_work(&w.scroll, w.session, v))
+		if !worker_session(w, open) {
+			return Result_Scroll_Frame {error = flow_error_of(w.session_error)}
+		}
+		defer worker_capture_end(item)
+		return scroll_frame_work(&w.scroll, w.session, v)
 	case Job_Scroll_End:
-		worker_post(w, scroll_end_work(&w.scroll, v.keep))
+		return scroll_end_work(&w.scroll, v.keep)
 	case Job_Crop:
-		out, ok := capture.crop(v.frame, v.rect)
-		if !ok { worker_post(w, Result_Shot { error = .Empty }); return }
-		worker_post(w, Result_Shot {shot = shot_of_frame(&out, .Region)})
+		return grab_crop(v.frame, v.rect, .Region)
 	case Job_Save:
 		job := v
-		worker_post(w, Result_Saved {editor = v.editor, attempt = v.control.attempt, saved = save_shot(&job)})
+		return Result_Saved {editor = v.editor, attempt = v.control.attempt, saved = save_shot(&job)}
 	case Job_Save_As:
 		job := v
-		worker_post(w, Result_Saved {editor = v.editor, attempt = v.control.attempt, saved = save_as_shot(&job)})
+		return Result_Saved {editor = v.editor, attempt = v.control.attempt, saved = save_as_shot(&job)}
 	case Job_Upload:
 		job := v
-		worker_post(w, editor_upload_work(&job))
+		return editor_upload_work(&job)
 	case Job_Thumbnail:
 		job := v
-		worker_post(w, thumbnail_work(&job))
+		return thumbnail_work(&job)
 	case Job_Copy_Encode:
 		job := v
 		if job.export.recorded { job.shot = edit_export_shot(&job.export, job.shot.source) }
-		worker_post(w, Result_Copy_Encoded {editor = job.editor, shot = job.shot, png = png.encode(job.shot.rgba, job.shot.size.x, job.shot.size.y, .Fast)})
+		return Result_Copy_Encoded {editor = job.editor, shot = job.shot, png = png.encode(job.shot.rgba, job.shot.size.x, job.shot.size.y, .Fast)}
 	case Job_Write:
 		ok := write_file(v.path, transmute([]u8) v.text)
 		memory.free(v.text, context.allocator)
-		worker_post(w, Result_Written {ok, v.path})
+		return Result_Written {ok, v.path}
 	case Job_Node:
 		job := v
-		worker_post(w, node_work(&job, &w.fonts))
+		return node_work(&job, &w.fonts)
 	case Job_Run_Input:
 		job := v
-		worker_post(w, run_input_work(&job))
+		return run_input_work(&job)
 	case Job_Combine:
 		job := v
-		worker_post(w, combine_work(&job))
+		return combine_work(&job)
 	case Job_Workflows_Load:
 		list, problem := workflows_load()
-		worker_post(w, Result_Workflows {list, problem})
+		return Result_Workflows {list, problem}
 	case Job_Picture_Load:
-		worker_post(w, picture_load(v.path, v.workflow))
-		memory.free(v.path, context.allocator)
+		defer memory.free(v.path, context.allocator)
+		return picture_load(v.path, v.workflow)
 	case Job_Open_Folder:
 		folder := v.folder != "" ?v.folder: save_folder_default(context.temp_allocator)
 		_       = os.make_directory_all(folder)
 		_       = platform.open_path(folder)
 		memory.free(v.folder, context.allocator)
 	case Job_History:
-		if r, has := history_job_run(&w.history, v); has { worker_post(w, r) }
+		if r, has := history_job_run(&w.history, v); has { return r }
 	case Job_Uploaders:
-		worker_post(w, uploaders_result("", ""))
+		return uploaders_result("", "")
 	case Job_Import_Uploader:
 		name, problem := uploader_import(v.path, context.temp_allocator)
 		memory.free(v.path, context.allocator)
-		worker_post(w, uploaders_result(name, problem))
+		return uploaders_result(name, problem)
 	case Job_Save_Uploader:
 		u := v.uploader
 		name, problem := uploader_save(u, v.existing_file, context.temp_allocator)
 		uploader_destroy(&u, context.allocator)
 		memory.free(v.existing_file, context.allocator)
-		worker_post(w, uploaders_result(name, problem))
+		result         := uploaders_result(name, problem)
+		result.mutation = .Save
+		return result
 	case Job_Delete_Uploader:
 		problem := uploader_delete(v.file, context.temp_allocator)
 		memory.free(v.file, context.allocator)
-		worker_post(w, uploaders_result("", problem))
+		result         := uploaders_result("", problem)
+		result.mutation = .Delete
+		return result
 	case Job_Integrate:
 		problem := integration_apply(v.menu, v.autostart)
-		worker_post(w, Result_Integrated {problem != "" ? (strings.clone(problem, context.allocator) or_else ""): ""})
+		return Result_Integrated {problem != "" ? (strings.clone(problem, context.allocator) or_else ""): ""}
 	case Job_Setup_Facts:
-		worker_post(w, Result_Setup_Facts {installed = setup.facts(setup_options()).running_it})
+		return Result_Setup_Facts {installed = setup.facts(setup_options()).running_it}
 	case Job_Setup_Updated:
 		ok, why := setup.updated(setup_options(), v.version)
 		memory.free(v.version, context.allocator)
-		worker_post(w, Result_Integrated {ok ?"": (strings.concatenate([]string {"the update is in place, but ", why}, context.allocator) or_else "")})
+		return Result_Integrated {ok ?"": (strings.concatenate([]string {"the update is in place, but ", why}, context.allocator) or_else "")}
 	}
+	return nil
 }
 
-// Waits `delay_ms` as countdown_plan says, each second left said to the interface (Result_Countdown).
 @(private = "file")
-worker_countdown :: proc(w: ^Worker, delay_ms: int) {
-	for step in countdown_plan(delay_ms) {
-		worker_post(w, Result_Countdown {step.say})
-		if step.wait_ms > 0 { thread.sleep(time.Duration(step.wait_ms) * time.Millisecond) }
+worker_countdown :: proc(item: ^Worker_Item, delay_ms: int) {
+	countdown := Worker_Countdown {remaining = delay_ms}
+
+	for countdown.remaining > 0 {
+		step := countdown_step(&countdown)
+		worker_post_countdown(item, step.say)
+		if step.wait_ms > 0 && sync.sema_wait_with_timeout(&item.worker.end_countdown, time.Duration(step.wait_ms) * time.Millisecond) do return
 	}
 }
 
@@ -336,24 +520,33 @@ COUNTDOWN_CLEAR_MS :: 300
 // A step of a countdown: the seconds left to say, then how long to wait.
 Countdown_Step :: struct { say, wait_ms: int }
 
+@(private = "file")
+Worker_Countdown :: struct { remaining: int, clearing: bool }
+
+@(private = "file")
+countdown_step :: proc(countdown: ^Worker_Countdown) -> Countdown_Step {
+	second :: 1000 // Milliseconds per second.
+	remaining := countdown.remaining
+	if countdown.clearing {
+		countdown.remaining = 0
+		return {0, remaining}
+	}
+	seconds := (remaining - 1) / second + 1
+	countdown.clearing = seconds == 1
+	wait := countdown.clearing ?max(remaining - COUNTDOWN_CLEAR_MS, 0): remaining - (seconds - 1) * second
+	countdown.remaining -= wait
+	return {seconds, wait}
+}
+
 // A delay as the steps of its countdown: each whole second left said (the first step is the part before the first whole
 // second), then 0 said COUNTDOWN_CLEAR_MS before the end, for the notice to go before the picture. The waits add up
 // to `delay_ms`. Empty with no delay. Temp allocator.
 countdown_plan :: proc(delay_ms: int) -> []Countdown_Step {
-	if delay_ms <= 0 do return nil
-	seconds := (delay_ms + 999) / 1000
-	out     := collections.array_make(Countdown_Step, seconds + 1, context.temp_allocator)
-	first   := delay_ms - (seconds - 1) * 1000
+	countdown := Worker_Countdown {remaining = delay_ms}
+	out       := collections.array_make(Countdown_Step, 0, context.temp_allocator)
 
-	for s := seconds; s >= 1; s -= 1 {
-		wait := s == seconds ?first: 1000
-		if s > 1 {
-			_ = collections.append(&out, Countdown_Step {s, wait})
-			continue
-		}
-		clear_ms := min(COUNTDOWN_CLEAR_MS, wait)
-		_         = collections.append(&out, Countdown_Step {s, wait - clear_ms})
-		_         = collections.append(&out, Countdown_Step {0, clear_ms})
+	for countdown.remaining > 0 {
+		if collections.append(&out, countdown_step(&countdown)) != .None do return nil
 	}
 
 	return collections.to_slice(&out)
@@ -361,12 +554,28 @@ countdown_plan :: proc(delay_ms: int) -> []Countdown_Step {
 
 // The session, opened at the first need. False: none can open here (session_error says why).
 @(private = "file")
-worker_session :: proc(w: ^Worker) -> bool {
+worker_session :: proc(w: ^Worker, open: proc(Allocator) -> (^capture.Session, capture.Error)) -> bool {
 	if w.session != nil do return true
-	w.session, w.session_error = capture.open()
+	w.session, w.session_error = open(context.allocator)
 	// (RGBA from the capture itself: the textures, the clipboard and the PNG encoder take it, and no pass swaps it)
 	if w.session != nil { capture.set_pixel_order(w.session, .RGBA) }
 	return w.session != nil
+}
+
+@(private = "file")
+worker_capture_end :: proc(item: ^Worker_Item) {
+	w := item.worker
+	if w.session.backend != w.reported_backend {
+		w.reported_backend   = w.session.backend
+		item.backend         = w.reported_backend
+		item.backend_changed = true
+	}
+	#if CAPTURE_KEEP_SESSION {
+		capture.set_cursor(w.session, false)
+	} else {
+		capture.close(w.session)
+		w.session = nil
+	}
 }
 
 job_free :: proc(j: ^Job) {
@@ -449,7 +658,7 @@ desktop_free :: proc(d: ^Result_Desktop) {
 
 // Copies of the session's lists (they are valid only until its next read).
 outputs_clone :: proc(outs: []capture.Output) -> []capture.Output {
-	out := (memory.make_slice(capture.Output, len(outs), context.allocator) or_else nil)
+	out := memory.make_slice(capture.Output, len(outs), context.allocator) or { return nil }
 
 	for o, i in outs {
 		out[i]      = o
@@ -460,7 +669,7 @@ outputs_clone :: proc(outs: []capture.Output) -> []capture.Output {
 }
 
 windows_clone :: proc(wins: []capture.Window) -> []capture.Window {
-	out := (memory.make_slice(capture.Window, len(wins), context.allocator) or_else nil)
+	out := memory.make_slice(capture.Window, len(wins), context.allocator) or { return nil }
 
 	for wi, i in wins {
 		out[i]        = wi

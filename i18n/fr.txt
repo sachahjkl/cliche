@@ -79,6 +79,12 @@ fr Capturer une zone et la modifier
 en Auto capture every {} s
 fr Capture automatique toutes les {} s
 
+en Finish scrolling capture
+fr Terminer la capture avec défilement
+
+en Cancel scrolling capture
+fr Annuler la capture avec défilement
+
 en Scrolling capture
 fr Capture avec défilement
 
@@ -118,6 +124,9 @@ fr Hébergeurs ShareX
 en A ShareX uploader
 fr Un hébergeur ShareX
 
+en The uploader cannot be imported
+fr Impossible d’importer l’hébergeur
+
 en Auto capture stopped
 fr Capture automatique arrêtée
 
@@ -129,6 +138,27 @@ fr Capture automatique : {} toutes les {} s
 
 en The tray's menu stops it.
 fr Le menu de l'icône l'arrête.
+
+en Allow Cliche to record the screen in System Settings > Privacy & Security > Screen Recording.
+fr Dans Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, autorisez Cliche à enregistrer l’écran.
+
+en Text recognition is unavailable. Check the recognition language in Settings.
+fr La reconnaissance de texte est indisponible. Vérifiez la langue de reconnaissance dans les réglages.
+
+en VideoToolbox cannot encode this recording. Select GIF or try a smaller region.
+fr VideoToolbox ne peut pas encoder cet enregistrement. Choisissez le format GIF ou une zone plus petite.
+
+en the capture was refused
+fr la capture a été refusée
+
+en the recording was refused
+fr l'enregistrement a été refusé
+
+en this system reads no text: install Tesseract and its languages (Linux), or a Windows language with text recognition
+fr ce système ne lit pas de texte : installez Tesseract et ses langues (Linux), ou une langue de Windows avec la reconnaissance de texte
+
+en this system has no H.264 encoder (a GPU's, or openh264)
+fr ce système n'a pas d'encodeur H.264 (celui d'un GPU, ou openh264)
 
 en Select and move
 fr Sélectionner et déplacer
@@ -352,6 +382,15 @@ fr Non enregistrée
 en Saved
 fr Enregistrée
 
+en The picture could not be made
+fr L'image n'a pas pu être créée
+
+en Undo the picture change or try a smaller size.
+fr Annulez la modification de l’image ou choisissez une taille plus petite.
+
+en The picture could not be trimmed
+fr Impossible de rogner l’image
+
 en Nothing to trim
 fr Rien à rogner
 
@@ -364,14 +403,32 @@ fr Rien à coller
 en The clipboard holds no picture and no text.
 fr Le presse-papiers ne contient ni image ni texte.
 
+en The clipboard text could not be inserted
+fr Impossible d’insérer le texte du presse-papiers
+
 en The clipboard's picture cannot be read
 fr L'image du presse-papiers ne peut pas être lue
+
+en The image could not be inserted
+fr Impossible d’insérer l’image
+
+en The image is too large for the editor or its pixel data is incomplete.
+fr L’image est trop grande pour l’éditeur ou ses données de pixels sont incomplètes.
 
 en Pictures
 fr Images
 
 en Insert a picture
 fr Insérer une image
+
+en History is not available in this window.
+fr L’historique est indisponible dans cette fenêtre.
+
+en The capture history is still loading. Try again.
+fr Le chargement de l’historique des captures continue. Réessayez.
+
+en Cannot insert the last screenshot
+fr Impossible d’insérer la dernière capture d’écran
 
 en The history has no screenshot with its file.
 fr L'historique n'a aucune capture d'écran avec son fichier.
@@ -382,17 +439,35 @@ fr Seules les images s'ouvrent ici
 en PNG, JPEG, WebP and BMP files, each in an editor of its own.
 fr Les fichiers PNG, JPEG, WebP et BMP, chacun dans son propre éditeur.
 
+en Some images did not open
+fr Certaines images ne se sont pas ouvertes
+
+en Open the remaining images in a separate request.
+fr Ouvrez les images restantes séparément.
+
+en The image could not be opened
+fr Impossible d’ouvrir l’image
+
 en The editor's keys
 fr Les touches de l'éditeur
 
-en The picture could not be made
-fr L'image n'a pas pu être créée
+en An image or a redaction could not be rendered. The edits are still open.
+fr Impossible d’appliquer une image ou un masquage. Vos modifications restent ouvertes dans l’éditeur.
 
-en Nothing was done with it.
-fr Rien n'en a été fait.
+en The rendered pixels do not match the picture size. The edits are still open.
+fr La taille de l’image obtenue diffère de la taille prévue. Vos modifications restent ouvertes dans l’éditeur.
 
-en Uploading…
-fr Mise en ligne…
+en Undo the failed picture change before exporting.
+fr Avant d’exporter l’image, annulez la modification qui a échoué.
+
+en The renderer could not export all effects. Try a smaller shadow or undo the last change.
+fr Certains effets n’ont pas pu être exportés. Réduisez la taille de l’ombre ou annulez la dernière modification.
+
+en The picture could not be exported
+fr Impossible d’exporter l’image
+
+en The picture cannot go to the clipboard
+fr L'image ne peut pas aller dans le presse-papiers
 
 en Reading the picture…
 fr Lecture de l'image…
@@ -420,6 +495,9 @@ fr Tourner, inverser, redimensionner ou rogner l'image
 
 en Zoom
 fr Zoom
+
+en Cancel export
+fr Annuler l’exportation
 
 en Screen Capture…
 fr Capture d’écran…
@@ -703,17 +781,11 @@ fr {} (Entrée)
 en Copied to the clipboard
 fr Copiée dans le presse-papiers
 
-en The picture cannot go to the clipboard
-fr L'image ne peut pas aller dans le presse-papiers
-
 en The capture editor could not open.
 fr Impossible d’ouvrir l’éditeur de capture.
 
-en Cliche needs Screen Recording access in System Settings under Privacy & Security.
-fr Dans Réglages Système, ouvrez Confidentialité et sécurité. Autorisez Cliche à enregistrer l’écran.
-
-en Screen capture is unavailable. It requires macOS 14 or later.
-fr La capture d’écran nécessite macOS 14 ou une version ultérieure.
+en ScreenCaptureKit is unavailable on this Mac.
+fr ScreenCaptureKit est indisponible sur ce Mac.
 
 en The selected display is no longer available.
 fr L’écran sélectionné n’est plus disponible.
@@ -745,20 +817,17 @@ fr Écran suivant
 en Capture
 fr Capture
 
-en Some images did not open
-fr Certaines images ne se sont pas ouvertes
-
-en Open the remaining images in a separate request.
-fr Ouvrez les images restantes séparément.
-
 en Open an image
 fr Ouvrir une image
 
-en The image could not be opened
-fr Impossible d’ouvrir l’image
-
 en Save the picture as
 fr Enregistrer l'image sous
+
+en Export canceled
+fr Exportation annulée
+
+en Capture desk
+fr Bureau de capture
 
 en The save dialog cannot open
 fr La fenêtre d'enregistrement ne peut pas s'ouvrir
@@ -766,11 +835,14 @@ fr La fenêtre d'enregistrement ne peut pas s'ouvrir
 en Ctrl+S saves to the default folder.
 fr Ctrl+S enregistre dans le dossier par défaut.
 
-en no uploader is set up
-fr aucun hébergeur n'est configuré
+en Uploading…
+fr Mise en ligne…
 
 en Not uploaded
 fr Non mise en ligne
+
+en no uploader is set up
+fr aucun hébergeur n'est configuré
 
 en Uploaded: the address is on the clipboard
 fr En ligne : l'adresse est dans le presse-papiers
@@ -784,11 +856,11 @@ fr Capture d'écran
 en Sent to the printer
 fr Envoyée à l'imprimante
 
-en Printing is not available here
-fr L'impression n'est pas disponible ici
-
 en The desktop has no print dialog Cliche can use (Linux: the print portal).
 fr Le bureau n'a pas de fenêtre d'impression que Cliche peut utiliser (Linux : le portail d'impression).
+
+en Printing is not available here
+fr L'impression n'est pas disponible ici
 
 en Not printed
 fr Non imprimée
@@ -798,9 +870,6 @@ fr L'imprimante ou sa fenêtre a refusé la page.
 
 en this desktop offers no way to capture this
 fr ce bureau ne permet pas de capturer ceci
-
-en the capture was refused
-fr la capture a été refusée
 
 en the screen or the window is gone
 fr l'écran ou la fenêtre n'existe plus
@@ -822,9 +891,6 @@ fr l'image n'a pas pu être mise en ligne
 
 en no text could be read in the picture
 fr aucun texte n'a pu être lu dans l'image
-
-en this system reads no text: install Tesseract and its languages (Linux), or a Windows language with text recognition
-fr ce système ne lit pas de texte : installez Tesseract et ses langues (Linux), ou une langue de Windows avec la reconnaissance de texte
 
 en no workflow runs for this capture: choose one in the Workflows of the main window
 fr aucun scénario ne s'exécute pour cette capture : choisissez-en un dans les Scénarios de la fenêtre principale
@@ -870,6 +936,27 @@ fr Mises en ligne
 
 en the file cannot be read
 fr le fichier ne peut pas être lu
+
+en Stop and save
+fr Arrêter et sauvegarder
+
+en Stop auto capture
+fr Arrêter la capture automatique
+
+en A file panel is already open
+fr Une fenêtre de sélection de fichier est déjà ouverte
+
+en Finish or close the current panel and try again.
+fr Terminez la sélection ou fermez la fenêtre, puis réessayez.
+
+en The file panel could not open
+fr Impossible d’ouvrir la fenêtre de sélection de fichier
+
+en Close other file panels, then try again.
+fr Fermez les autres fenêtres de sélection de fichier, puis réessayez.
+
+en Files to upload
+fr Fichiers à mettre en ligne
 
 en Name
 fr Nom
@@ -952,11 +1039,32 @@ fr Non combinées
 en Pictures combined
 fr Images combinées
 
+en Could not add the capture to the history
+fr Impossible d’ajouter la capture à l’historique
+
+en Removed from the history
+fr Retirée de l'historique
+
+en {} removed from the history
+fr {} retirées de l'historique
+
+en The file stays.
+fr Le fichier reste.
+
+en The files stay.
+fr Les fichiers restent.
+
+en The file is deleted
+fr Le fichier est supprimé
+
+en {} files are deleted
+fr {} fichiers sont supprimés
+
+en Could not delete all files
+fr Certains fichiers n’ont pas pu être supprimés
+
 en The picture cannot be read
 fr L'image ne peut pas être lue
-
-en Stop and save
-fr Arrêter et sauvegarder
 
 en Record
 fr Enregistrer
@@ -1009,6 +1117,9 @@ fr Cliquez sur l'icône de Cliche dans la zone de notification, ou lancez cliche
 en Reading the history…
 fr Lecture de l'historique…
 
+en The history could not be read. Reopen this window to try again.
+fr Impossible de lire l’historique. Rouvrez cette fenêtre pour réessayer.
+
 en No capture yet
 fr Aucune capture pour l'instant
 
@@ -1046,17 +1157,11 @@ fr Aucune sélection
 en Select a capture to see it here.
 fr Sélectionnez une capture pour la voir ici.
 
-en The file is missing
-fr Le fichier est manquant
-
 en No picture
 fr Aucune image
 
-en The file is deleted
-fr Le fichier est supprimé
-
-en {} files are deleted
-fr {} fichiers sont supprimés
+en The file is missing
+fr Le fichier est manquant
 
 en Delete {} files for good?
 fr Supprimer définitivement {} fichiers ?
@@ -1088,23 +1193,23 @@ fr Le texte est dans le presse-papiers
 en The texts are on the clipboard
 fr Les textes sont dans le presse-papiers
 
+en Cliche's keys
+fr Les touches de Cliche
+
 en Combining the pictures…
 fr Combinaison des images…
 
-en Removed from the history
-fr Retirée de l'historique
+en Could not queue the history action
+fr Impossible de mettre l’action sur l’historique en attente
 
-en {} removed from the history
-fr {} retirées de l'historique
+en Try again.
+fr Réessayez.
 
-en The file stays.
-fr Le fichier reste.
+en Manage Cliche.app in Finder
+fr Gérer Cliche.app dans le Finder
 
-en The files stay.
-fr Les fichiers restent.
-
-en Cliche's keys
-fr Les touches de Cliche
+en To start Cliche at login, add it in System Settings > General > Login Items.
+fr Pour lancer Cliche à l’ouverture de session, ajoutez-le dans Réglages Système > Général > Ouverture.
 
 en Captures
 fr Captures
@@ -1136,14 +1241,11 @@ fr Fermer l'image épinglée
 en this desktop offers no way to record this
 fr ce bureau ne permet pas d'enregistrer ceci
 
-en the recording was refused
-fr l'enregistrement a été refusé
+en Cliche cannot show the recording controls. Choose another display or region.
+fr Cliche ne peut pas afficher les commandes d’enregistrement. Choisissez un autre écran ou une autre zone.
 
 en the system stopped the recording
 fr le système a arrêté l'enregistrement
-
-en this system has no H.264 encoder (a GPU's, or openh264)
-fr ce système n'a pas d'encodeur H.264 (celui d'un GPU, ou openh264)
 
 en the video encoder failed
 fr l'encodeur vidéo a échoué
@@ -1172,8 +1274,14 @@ fr GIF sauvegardé
 en Recording saved
 fr Enregistrement sauvegardé
 
+en Partial recording saved
+fr Enregistrement partiel sauvegardé
+
 en No recording
 fr Aucun enregistrement
+
+en One display selected
+fr Un écran sélectionné
 
 ctx record button
 en Record
@@ -1206,6 +1314,18 @@ fr Arrêter et sauvegarder ({})
 en Cancel: the recording is deleted
 fr Annuler : l'enregistrement est supprimé
 
+en Could not queue these images
+fr Impossible de mettre ces images en attente
+
+en Open the images in a new request.
+fr Ouvrez les images dans une nouvelle demande.
+
+en Could not open an editor window
+fr Impossible d’ouvrir une fenêtre de l’éditeur
+
+en Try opening the image again from Finder.
+fr Réessayez d’ouvrir l’image depuis le Finder.
+
 en no picture came in
 fr aucune image n'est arrivée
 
@@ -1221,6 +1341,15 @@ fr Ce bureau ne permet à aucun programme de tourner la molette dans la fenêtre
 en No scrolling capture
 fr Aucune capture avec défilement
 
+en Preparing scrolling capture…
+fr Préparation de la capture avec défilement…
+
+en Scroll back to the last captured part.
+fr Revenez à la dernière partie capturée.
+
+en Scroll down slowly, then choose Finish.
+fr Faites défiler lentement vers le bas, puis choisissez Terminer.
+
 en Escape or Cliche's icon stops it.
 fr Échap ou l'icône de Cliche l'arrête.
 
@@ -1229,6 +1358,9 @@ fr L'icône de Cliche l'arrête.
 
 en Keep the pointer over the page
 fr Gardez le pointeur sur la page
+
+en Scrolling capture stopped early
+fr Capture avec défilement interrompue
 
 en Scrolling capture cancelled
 fr Capture avec défilement annulée
@@ -1413,11 +1545,35 @@ fr Prélever une couleur à l'écran : un clic la copie sous la forme #rrggbb, M
 en Measure on the frozen screen: a drag draws a line with its length in pixels and its angle (Shift: a multiple of 45°). Escape ends it; nothing is captured.
 fr Mesurer sur l'écran figé : un glisser trace une ligne avec sa longueur en pixels et son angle (Maj : un multiple de 45°). Échap y met fin ; rien n'est capturé.
 
+en Menu bar icon
+fr Icône de la barre des menus
+
+en Choose what a primary click does. Use a secondary click to show all commands.
+fr Choisissez l’action du clic principal. Un clic secondaire affiche toutes les commandes.
+
+en Use a key available on a Mac keyboard. Print Screen cannot be registered.
+fr Choisissez une touche du clavier du Mac. La touche Impr. écran est indisponible.
+
+en macOS uses Command-Shift-3 through Command-Shift-6 for screenshots by default. Choose a different shortcut.
+fr Par défaut, macOS utilise les raccourcis de Commande + Maj + 3 à Commande + Maj + 6 pour les captures. Choisissez un autre raccourci.
+
+en macOS reserves Command-Tab for switching apps. Choose a different shortcut.
+fr macOS réserve Commande + Tab au changement d’application. Choisissez un autre raccourci.
+
+en macOS reserves Command-Option-Escape for Force Quit. Choose a different shortcut.
+fr macOS réserve Commande + Option + Échap à la commande Forcer à quitter. Choisissez un autre raccourci.
+
+en Cliche is busy. Try again.
+fr Cliche est occupé. Réessayez.
+
 en Request URL must start with http:// or https://
 fr L'URL de requête doit commencer par http:// ou https://
 
 en File form name is required for MultipartFormData uploads
 fr Le champ de fichier est requis pour les envois MultipartFormData
+
+en The uploader cannot be deleted
+fr Impossible de supprimer l’hébergeur
 
 en Remove
 fr Retirer
@@ -1490,6 +1646,9 @@ fr Ajouter un paramètre
 
 en Save uploader
 fr Enregistrer
+
+en Deleting the uploader…
+fr Suppression de l’hébergeur…
 
 en New uploader…
 fr Nouvel hébergeur…
@@ -1578,6 +1737,9 @@ fr Rechercher des mises à jour
 en Back to the history (Escape)
 fr Retour à l'historique (Échap)
 
+en The folder cannot be opened
+fr Impossible d’ouvrir le dossier
+
 en Capture the window
 fr Capturer la fenêtre
 
@@ -1617,14 +1779,23 @@ fr Par exemple : {}
 en Now: {}
 fr Actuellement : {}
 
+en To start Cliche at login, add Cliche.app in System Settings > General > Login Items.
+fr Pour lancer Cliche à l’ouverture de session, ajoutez Cliche.app dans Réglages Système > Général > Ouverture.
+
 en Choose a folder…
 fr Choisir un dossier…
+
+en macOS can reserve shortcuts or give them to another app. If a shortcut does not bind, choose different keys. Change Apple's shortcuts in System Settings > Keyboard > Keyboard Shortcuts.
+fr macOS peut réserver un raccourci ou l’attribuer à une autre application. Si le raccourci reste indisponible, choisissez d’autres touches. Modifiez les raccourcis d’Apple dans Réglages Système > Clavier > Raccourcis clavier.
 
 en The desktop keeps Cliche's shortcuts while Cliche runs. It may ask you to confirm them, and you may change the keys in its own settings.
 fr Le bureau garde les raccourcis de Cliche tant que Cliche tourne. Il peut vous demander de les confirmer, et vous pouvez changer les touches dans ses propres réglages.
 
 en Windows gives these keys to Cliche in every program. Keys that another program holds cannot be used.
 fr Windows donne ces touches à Cliche dans tous les programmes. Les touches qu'un autre programme tient ne peuvent pas servir.
+
+en Global shortcuts could not start. Reopen Cliche and try again. You can still use the capture menu.
+fr Impossible d’activer les raccourcis globaux. Rouvrez Cliche et réessayez. Le menu de capture reste disponible.
 
 en This desktop gives programs no shortcuts of their own. Bind keys to these commands in its settings (Hyprland: bind = CTRL, Print, exec, cliche --region; sway: bindsym Ctrl+Print exec cliche --region):
 fr Ce bureau ne donne pas de raccourcis propres aux programmes. Associez des touches à ces commandes dans ses réglages (Hyprland : bind = CTRL, Print, exec, cliche --region ; sway : bindsym Ctrl+Print exec cliche --region) :
@@ -1812,6 +1983,9 @@ fr Une mesure
 en Edit then share
 fr Modifier puis partager
 
+en The workflows cannot be written
+fr Impossible d’enregistrer les scénarios
+
 en Reading text…
 fr Lecture du texte…
 
@@ -1826,6 +2000,12 @@ fr cette étape ne peut pas s'exécuter ici
 
 en the picture cannot go to the clipboard
 fr l'image ne peut pas aller dans le presse-papiers
+
+en Running on the newest capture…
+fr Exécution sur la capture la plus récente…
+
+en The history holds no picture to run the workflow on.
+fr L'historique ne contient aucune image sur laquelle exécuter le scénario.
 
 en The newest capture of the history cannot be read.
 fr La capture la plus récente de l'historique ne peut pas être lue.
@@ -1863,8 +2043,8 @@ fr Rien à mettre en ligne
 en The clipboard holds no picture, no file and no text.
 fr Le presse-papiers ne contient ni image, ni fichier, ni texte.
 
-en Files to upload
-fr Fichiers à mettre en ligne
+en The file dialog cannot open.
+fr Impossible d’ouvrir la fenêtre de sélection de fichier.
 
 en New workflow
 fr Nouveau scénario
@@ -2493,11 +2673,11 @@ fr Capture d'écran copiée dans le presse-papiers
 en A picture
 fr Une image
 
-en {} cannot be read: the default workflows are in its place.
-fr {} ne peut pas être lu : les scénarios par défaut sont à sa place.
+en {} cannot be read. Cliche uses the default workflows and leaves the file unchanged.
+fr Impossible de lire {}. Cliche utilise les scénarios par défaut et conserve le fichier intact.
 
-en {} cannot be read ({}): it is kept as {}, and the default workflows are in its place.
-fr {} ne peut pas être lu ({}) : il est gardé sous le nom {}, et les scénarios par défaut sont à sa place.
+en {} cannot be read ({}). Cliche uses the default workflows and leaves the file unchanged.
+fr Impossible de lire {} ({}). Cliche utilise les scénarios par défaut et conserve le fichier intact.
 
 en The workflow's new name.
 fr Le nouveau nom du scénario.
@@ -2520,11 +2700,11 @@ fr Renommer le scénario
 en The preview ran on the newest capture of the history: nothing was copied, saved or sent.
 fr L'aperçu s'est exécuté sur la capture la plus récente de l'historique : rien n'a été copié, enregistré ni envoyé.
 
-en The history holds no picture to run the workflow on.
-fr L'historique ne contient aucune image sur laquelle exécuter le scénario.
+en Loading workflows…
+fr Chargement des scénarios…
 
-en Running on the newest capture…
-fr Exécution sur la capture la plus récente…
+en Retry
+fr Réessayer
 
 en No workflow
 fr Aucun scénario

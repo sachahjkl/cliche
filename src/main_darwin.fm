@@ -4,94 +4,138 @@
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
+#import "std:strings"
 cli :: #import "trame:cli"
-prefs_page :: #import "trame:prefs_page"
-#import "trame:ui"
+config :: #import "trame:config"
+instance :: #import "trame:instance"
+tasks :: #import "trame:tasks"
 
-DARWIN_USAGE :: `cliche: image editor for macOS
+DARWIN_USAGE :: `cliche: screenshots and screen recorder
 
-  cliche                 open the editor
-  cliche --open <file>   open a PNG, JPEG, WebP or BMP file in the editor
+  cliche                 show the capture desk
+  cliche --open <file>   open an image in the editor
+  cliche --history       show the captures kept
+  cliche --workflows     edit what happens after each capture
+  cliche --settings      open Settings
+  cliche --status        report whether Cliche answers
+  cliche --quit          ask Cliche to quit
   cliche --version       show the version
 
-Use Open to choose an image and Save As to choose the destination PNG file.
-Use Screen Capture in the editor to capture one display on macOS 14 or later.
+Capture commands: --region, --screen, --window, --all-screens, --last-region,
+--color, --ruler, --auto-capture, --scrolling-capture, --qr, --ocr, --record,
+--record-gif and --edit. Upload commands: --upload-clipboard and --upload-file.
+After you scroll the page, use --scrolling-capture-finish to save it.
+--pref name=value sets a preference for this run.
 `
 
 @(private = "file")
-DARWIN_CAPTURE_VERBS :: bit_set[Verb] {
-	.Region, .Screen, .Window, .All_Screens, .Last_Region, .Color, .Ruler, .Auto_Capture, .Scrolling_Capture,
-	.Qr, .Ocr, .Record, .Record_Gif, .Edit,
+Darwin_Launch :: struct {
+	args:     []string,
+	prefs:    config.Prefs,
+	owner:    instance.Owner,
+	command:  Command,
+	exit:     cli.Exit,
+	resident: bool,
 }
 
 run_darwin :: proc(args: []string) -> cli.Exit {
-	if len(args) == 0 do return editor_run_darwin("")
-	switch args[0] {
-	case "version", "--version":
-		if len(args) != 1 do return .Usage
-		fmt.println("cliche {}", APP_VERSION)
-		return .Done
-	case "help", "-h", "--help":
-		if len(args) != 1 do return .Usage
-		_ = os.write_standard_output(DARWIN_USAGE)
-		return .Done
-	case "--open":
-		if len(args) == 2 && args[1] != "" do return editor_run_darwin(args[1])
-	case:
-		if verb, ok := verb_of_flag(args[0]); ok && verb in DARWIN_CAPTURE_VERBS {
-			_ = os.write_standard_error("cliche: this command is unavailable on macOS; use Screen Capture in the editor for one display\n")
-			return .Failed
-		}
-	}
-	_ = os.write_standard_error(DARWIN_USAGE)
-	return .Usage
+	launch := Darwin_Launch {.args}
+	if !tasks.run_startup(darwin_launch_prepare, &launch) do return .Failed
+	defer config.prefs_destroy(&launch.prefs)
+	defer memory.free(launch.command.path, os.heap_allocator())
+	if !launch.resident do return launch.exit
+	return app_run(&launch.prefs, launch.owner, launch.command) ? .Done: .Failed
 }
 
+// Resolve the caller's file path before the instance receives it. Only the resident reads saved preferences.
 @(private = "file")
-editor_run_darwin :: proc(path: string) -> cli.Exit {
-	app := (memory.new(App, os.heap_allocator()) or_else nil)
-	if app == nil do return .Failed
-	defer memory.free(app, os.heap_allocator())
-	defer app_free(app)
-	app.image_only = true
-	_, _ = prefs_open(&app.prefs, nil)
-	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
-	app.settings       = prefs_read(&app.prefs)
-	app.announcer.mode = .Window
-	app_keymap_start(app)
-	ui.keymap_known(&app.keymap, {EDITOR_OPEN_DARWIN})
-	prefs_page.themes_file_init(&app.themes_file, themes_file(), themes())
-	views_start(app, "")
-	defer {
-		app_windows_close(app)
-		ui.chores_stop()
-		prefs_page.themes_file_destroy(&app.themes_file)
+darwin_launch_prepare :: proc(data: rawptr) {
+	launch      := (^Darwin_Launch)(data)
+	launch.prefs = config.prefs_make()
+	prefs_register(&launch.prefs)
+	args, problems := config.apply_args(&launch.prefs, launch.args, context.temp_allocator)
+
+	for problem in collections.to_slice(&problems) { fmt.eprintln("cliche: {}", problem) }
+
+	command, exit := darwin_launch_command(collections.to_slice(&args))
+	launch.exit    = exit
+	if exit == .Usage {
+		_ = os.write_standard_error(DARWIN_USAGE)
+		return
 	}
-	devtools: Darwin_Editor_Devtools
-	editor_devtools_start_darwin(app, &devtools)
-	defer editor_devtools_stop_darwin(&devtools)
-
-	ed := editor_open(app, headless = false)
-	if ed == nil do return .Failed
-	app.anchor = ed.host.win
-	worker_start(&app.worker, app_wake, app)
-	defer {
-		worker_stop(&app.worker)
-		saves_destroy(&app.saves)
+	arg := args.count > 0 ?args.data[0]: ""
+	switch arg {
+	case "version", "--version": fmt.println("cliche {}", APP_VERSION); return
+	case "help", "-h", "--help": _ = os.write_standard_output(DARWIN_USAGE); return
+	case "--status":
+		if cliche_running() {
+			fmt.println("Cliche is running.")
+		} else {
+			fmt.println("Cliche is not running or did not answer.")
+			launch.exit = .Failed
+		}
+		return
+	case "--quit":
+		if !cliche_quit() {
+			_ = os.write_standard_error("cliche: no running copy accepted Quit\n")
+			launch.exit = .Failed
+		}
+		return
+	case "--scrolling-capture-finish":
+		if !command_send(command) {
+			_ = os.write_standard_error("cliche: Start a scrolling capture before you finish it.\n")
+			launch.exit = .Failed
+		}
+		return
+	case "--setup", "--install", "--uninstall":
+		_ = os.write_standard_error("cliche: Manage Cliche.app in Finder. To start Cliche at login, add it in System Settings > General > Login Items.\n")
+		launch.exit = .Failed
+		return
 	}
-	if path != "" { editor_load_file(ed, path) }
-	editor_show(ed)
-
-	for {
-		shown := false
-
-		for editor in collections.to_slice(&app.editors) { if editor.visible { shown = true; break } }
-
-		if !shown && app.saves.ops.active.count == 0 do break
-		app_wait(app)
-		app_results(app)
-		app_frames(app)
+	if command.verb == .Open_Image {
+		// Join only the sender's working directory. Leave the input path spelling intact.
+		if strings.has_prefix(command.path, "/") {
+			command.path = strings.clone(command.path, os.heap_allocator()) or_else ""
+		} else {
+			directory   := os.working_directory(context.temp_allocator) or_else ""
+			command.path = directory != "" ? (strings.concatenate([]string {directory, "/", command.path}, os.heap_allocator()) or_else ""): ""
+		}
+		if command.path == "" {
+			_ = os.write_standard_error("cliche: Cannot resolve the image path. Pass an absolute path.\n")
+			launch.exit = .Failed
+			return
+		}
 	}
+	launch.command = command
+	message       := command_format(command)
+	if message == "" { launch.exit = .Failed; return }
+	outcome, owner := instance.acquire({name = INSTANCE_NAME, wait_ms = ACQUIRE_WAIT_MS}, transmute([]u8) message)
+	switch outcome {
+	case .First:
+		launch.owner, launch.resident = owner, true
+		_, file_problems := config.load_file(&launch.prefs, prefs_file(), .User)
 
-	return .Done
+		for problem in collections.to_slice(&file_problems) { fmt.eprintln("cliche: {}", problem) }
+	case .Forwarded:
+	case .Other_Instance:
+		_ = os.write_standard_error("cliche: another copy of Cliche is running\n")
+		launch.exit = .Failed
+	case .Unresponsive:
+		_ = os.write_standard_error("cliche: the running Cliche refused the command or did not answer\n")
+		launch.exit = .Failed
+	}
+}
+
+darwin_launch_command :: proc(args: []string) -> (Command, cli.Exit) {
+	if len(args) == 0 do return { verb = .History }, .Done
+	if args[0] == "--open" {
+		if len(args) != 2 || args[1] == "" do return {}, .Usage
+		return {verb = .Open_Image, path = args[1]}, .Done
+	}
+	if len(args) != 1 do return {}, .Usage
+	switch args[0] {
+	case "--status", "--install", "--uninstall", "version", "--version", "help", "-h", "--help": return {}, .Done
+	}
+	if verb, ok := verb_of_flag(args[0]); ok do return { .verb }, .Done
+	return {}, .Usage
 }

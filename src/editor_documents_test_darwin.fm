@@ -56,13 +56,13 @@ foreground_editor_bounds_finder_paths_across_batches :: proc(t: ^testing.T) {
 	}
 	first: [EDITOR_DROP_MOST - 1]string
 	slice.fill(first, PATH)
-	if !testing.expect(t, editor_queue_documents_darwin(&queue, first), "accept a batch below the window limit") do return
-	testing.expect(t, !editor_queue_documents_darwin(&queue, {LAST_ACCEPTED, REFUSED}), "report the unopened path")
+	if !testing.expect(t, editor_queue_paths(&queue, first), "accept a batch below the window limit") do return
+	testing.expect(t, !editor_queue_paths(&queue, {LAST_ACCEPTED, REFUSED}), "report the unopened path")
 	if !testing.expect_value(t, queue.count, EDITOR_DROP_MOST) do return
 
 	for path in collections.to_slice(&queue)[:len(first)] { testing.expect_value(t, path, PATH) }
 
 	testing.expect_value(t, queue.data[len(first)], LAST_ACCEPTED)
-	testing.expect(t, !editor_queue_documents_darwin(&queue, {REFUSED}), "refuse further opens until the queue drains")
+	testing.expect(t, !editor_queue_paths(&queue, {REFUSED}), "refuse further opens until the queue drains")
 	testing.expect_value(t, queue.count, EDITOR_DROP_MOST)
 }
