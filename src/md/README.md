@@ -47,7 +47,11 @@ window in WindowServer and asking the resident to quit. This test captures only 
 Both screenshots and the tested disk image are required CI outputs.
 
 The Pages deployment waits for the build job to finish. GitHub can omit a new archive from the list during the upload job.
-A separate deployment job can retry with the same archive.
+A separate job deploys the verified archive.
+
+The site takes its download version from the changelog. Packaging can still be in progress when master changes.
+Keep the current site until both public downloads and signed updates pass Trame's checks.
+After a release, rebuild from the current master so a delayed notification cannot restore an older page.
 
 ## File Index
 
