@@ -3,6 +3,22 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.40.1] - 2026-12-31 18:25
+
+### Added
+- **Updates on Apple Silicon**: Check for updates in the app. After an update installs, restart the app when you are ready.
+- **Open screen recording settings on macOS.** After a refusal, open the privacy pane from History or the editor. If Cliche is missing, use + to add it or try dragging its icon.
+- **Download Cliche for Mac.** The site offers a DMG and its SHA-256 checksum for Apple Silicon on macOS 13 or later.
+Capture requires macOS 14 or later. Apple has not notarized the app. macOS can block the first launch.
+
+### Changed
+- **Choose a download on the home page.** On a desktop, the button downloads the file for your system.
+Use the arrow to choose another file. On mobile, the button opens the full list.
+
+### Fixed
+- **Restart after a Linux update**: Cliche opens the updated executable when it restarts.
+- **Apple Silicon downloads**: New releases include the tested Mac disk image and its SHA-256 checksum alongside the Linux and Windows downloads.
+
 ## [0.40.0] - 2026-12-31 04:43
 
 ### Added
@@ -617,6 +633,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.40.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.40.1
 [0.40.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.40.0
 [0.39.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.39.1
 [0.39.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.39.0
