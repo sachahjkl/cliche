@@ -366,6 +366,7 @@ app_prepare :: proc(data: rawptr) {
 		config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
 		prefs_page.themes_file_init(&app.themes_file, themes_file(), themes())
 		app.resident.palette_path   = palette_choices_path(PALETTE_CHOICES_FILE, false, heap)
+		app.resident.bundle         = platform.application_bundle_path(heap)
 		app.resident.uploaders_path = uploaders_folder(heap)
 		app.resident.startup_workflows.workflows, app.resident.startup_workflows.problem = workflows_load_from(app.workflows_path)
 		views_start(app, views_path())
@@ -686,6 +687,9 @@ app_take_token :: proc(app: ^App) -> string {
 app_step :: proc(app: ^App, e: Flow_Event) -> bool {
 	next, ok := flow_step(app.flow, e)
 	if ok { app.flow = next }
+	#if target.OS == .Darwin {
+		if _, captured := e.(Flow_Captured); ok && captured { app.resident.capture_denied = false }
+	}
 	return ok
 }
 
@@ -996,13 +1000,20 @@ app_chain :: proc(app: ^App, shot: Shot) {
 // What cliche did (copied, saved, recorded), said as the person chose (general.messages): a notification of the
 // system, else a toast of `window` (where it was asked: an editor; nil: the main window when it is shown). With no
 // window to show a toast in, the console only.
-app_announce :: proc(app: ^App, kind: ui.Toast_Kind, title: string, body: string = "", window: ^host.Host = nil, fallback_editor: bool = true) {
+app_announce :: proc(app: ^App, kind: ui.Toast_Kind, title: string, body: string = "", window: ^host.Host = nil, fallback_editor: bool = true, capture_denied: bool = false) {
 	// (this notification replaces the one before: a click on it opens nothing of the last run's, but its history)
 	workflow_notice_forget(app)
 	h         := window
 	in_window := false
+	actions: []platform.Notification_Action
+	activate: proc(_: rawptr)
 	#if target.OS == .Darwin {
-		if h == nil && kind == .Bad && !app.image_only && !app.history_window.visible &&
+		if capture_denied {
+			app.resident.capture_denied = true
+			actions  = {{CAPTURE_SETTINGS_ACTION, ui.permission_settings_label(.Screen_Recording)}}
+			activate = proc(_: rawptr) { ui.open_permission_settings(.Screen_Recording) }
+		}
+		if h == nil && (kind == .Bad || capture_denied) && !app.image_only && !app.history_window.visible &&
 		app.anchor != nil && !app.resident.quit_requested && !app.quit {
 			// A rejected external command still needs a visible explanation without notifications.
 			history_window_show(app)
@@ -1017,13 +1028,13 @@ app_announce :: proc(app: ^App, kind: ui.Toast_Kind, title: string, body: string
 		log.infof("{}{}{}", title, body != "" ?": ": "", body)
 		if app.announcer.mode == .Off && kind != .Bad do return
 		if app.announcer.mode != .Window && !app.announcer.missing {
-			platform.notify_async(app.anchor, {.title, .body, silent = true, replace = app.announcer.last})
+			platform.notify_async(app.anchor, {.title, .body, .actions, silent = true, replace = app.announcer.last})
 		}
 		return
 	}
 	// (the toasts of the window chosen, whichever interface is in use; not kept: that window may close)
 	app.announcer.state = &h.state
-	ui.announce(&app.announcer, kind, title, body, in_window = in_window)
+	ui.announce(&app.announcer, kind, title, body, action = activate, in_window = in_window, system_actions = actions)
 	app.announcer.state = nil
 	h.settle = max(h.settle, 3)
 }
@@ -1042,7 +1053,7 @@ app_outcome :: proc(app: ^App) {
 		}
 		body := FLOW_ERROR_TEXT[s.error]
 		log.warn(body)
-		app_announce(app, .Bad, title, i18n.tr(body))
+		app_announce(app, .Bad, title, i18n.tr(body), capture_denied = s.error == .Denied)
 	}
 	app_step(app, Flow_Reset {})
 }
@@ -1083,6 +1094,10 @@ app_anchor_events :: proc(app: ^App) {
 		}
 		if shortcuts.feed(app.shortcuts, e) do continue
 		#if target.OS == .Darwin {
+			if e.kind == .Notification_Action && e.notification.action == CAPTURE_SETTINGS_ACTION {
+				ui.open_permission_settings(.Screen_Recording)
+				continue
+			}
 			if e.kind == .Clipboard_Data {
 				if e.clipboard.write {
 					_ = clipboard_reply_take(app, e.clipboard)

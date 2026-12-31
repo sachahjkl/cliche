@@ -15,6 +15,7 @@ Editor_Darwin_Capture :: struct {
 	selected: int,
 	action:   Editor_Capture_Action,
 	problem:  string,
+	denied:   bool,
 }
 
 @(private = "file")
@@ -153,6 +154,7 @@ editor_capture_follow_darwin :: proc(ed: ^Editor) {
 	if work.result.backend != .None { ed.app.backend = work.result.backend }
 	if work.result.error != .None {
 		state.problem = editor_capture_problem(work.result.error, work.display != nil)
+		state.denied  = work.result.error == .Denied
 		return
 	}
 	if work.display == nil {
@@ -228,6 +230,7 @@ editor_capture_controls_darwin :: proc(ed: ^Editor, empty: bool) {
 			editor_capture_choices(state)
 		} else {
 			if state.problem != "" { ui.label(state.problem) }
+			if state.denied { capture_permission_help(ed.app) }
 			label := empty && state.problem == "" ?i18n.tr("Screen Capture…"): i18n.tr("List Displays")
 			if ui.button("capture_list", label).clicked { state.action = .List }
 			if state.problem != "" && ui.button("capture_dismiss", i18n.tr("Dismiss")).clicked { state.action = .Cancel }

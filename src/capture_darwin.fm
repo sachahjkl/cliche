@@ -4,6 +4,10 @@
 #import "std:memory"
 capture :: #import "trame:capture"
 i18n :: #import "trame:i18n"
+#import "trame:ui"
+
+// Workflow questions use action IDs 1 and 2.
+CAPTURE_SETTINGS_ACTION :: 3
 
 // Screen Recording access can change while the desk is idle. Check it on each explicit request.
 CAPTURE_KEEP_SESSION :: false
@@ -12,7 +16,7 @@ CAPTURE_CROP_WINDOW :: false
 // The user must have a way to confirm and stop the recording on this display.
 RECORD_CONTROLS_REQUIRED :: true
 
-CAPTURE_DENIED\ _TEXT :: #run i18n.later("Allow Cliche to record the screen in System Settings > Privacy & Security > Screen Recording.")
+CAPTURE_DENIED\ _TEXT :: #run i18n.later("Screen Recording access is off for Cliche.")
 RECORD_DENIED\  _TEXT :: CAPTURE_DENIED_TEXT
 CAPTURE_OCR\    _TEXT :: #run i18n.later("Text recognition is unavailable. Check the recognition language in Settings.")
 RECORD_ENCODER\ _TEXT :: #run i18n.later("VideoToolbox cannot encode this recording. Select GIF or try a smaller region.")
@@ -55,4 +59,12 @@ grab_display_frame :: proc(s: ^capture.Session, outputs: []capture.Output = nil,
 		return {}, error
 	}
 	return capture.selected_desktop(s, ids)
+}
+
+// The resident and the standalone editor share the same recovery action.
+@(active, nonblocking)
+capture_permission_help :: proc(app: ^App) {
+	if ui.permission_help(.Screen_Recording, app.resident.bundle) {
+		ui.open_permission_settings(.Screen_Recording)
+	}
 }

@@ -31,6 +31,15 @@ record_test_menu_item_darwin :: proc(app: ^App, command: string) -> (platform.Me
 }
 
 @(test)
+record_partial_denial_keeps_the_permission_action :: proc(t: ^testing.T) {
+	app: App
+	app.announcer.mode = .Window
+	app.record         = Record_Done {.Mp4}
+	app_record_told(&app, "partial.mp4", 1024, 1000, interrupted = .Denied)
+	testing.expect(t, app.resident.capture_denied && !record_busy(app.record))
+}
+
+@(test)
 record_darwin_menu_and_settings_follow_the_recording_phase :: proc(t: ^testing.T) {
 	ui.use(nil) // AppKit can query History before any frame selects a UI state.
 	app: App
@@ -103,6 +112,7 @@ record_darwin_history_dispatch_admits_only_one_explicit_start :: proc(t: ^testin
 	testing.expect_value(t, app.recorder.messages.count, 1)
 	app.history_window.visible = false // Deliver the failure without a native notification or a toast.
 	app_record_messages(&app)
+	testing.expect(t, app.resident.capture_denied)
 	testing.expect_value(t, app.record, Record_Flow(Record_Idle {}))
 	testing.expect(t, !app.recorder.busy && !app.history_window.hide_due)
 }

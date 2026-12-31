@@ -241,6 +241,7 @@ app_record_end :: proc(app: ^App) {
 app_record_told :: proc(app: ^App, path: string, bytes, length_ms: i64, interrupted: Record_Error = .None, size: [2]int = {}) {
 	title, body: string
 	failed := false
+	denied := interrupted == .Denied
 	#partial switch s in app.record {
 	case Record_Done:
 		title = s.format == .Gif ?i18n.tr("GIF saved"): i18n.tr("Recording saved")
@@ -255,12 +256,13 @@ app_record_told :: proc(app: ^App, path: string, bytes, length_ms: i64, interrup
 			failed = true
 		}
 	case Record_Failed:
+		denied      = s.error == .Denied
 		title, body = i18n.tr("No recording"), i18n.tr(RECORD_ERROR_TEXT[s.error])
 		failed      = true
 		log.warn(body)
 	}
 	if title != "" && (app.settings.record_notify || failed) {
-		app_announce(app, failed ? .Bad: .Good, title, body, fallback_editor = false)
+		app_announce(app, failed ? .Bad: .Good, title, body, fallback_editor = false, capture_denied = denied)
 	}
 	app_record_step(app, Record_Reset {})
 }

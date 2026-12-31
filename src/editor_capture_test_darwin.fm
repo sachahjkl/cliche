@@ -47,7 +47,7 @@ darwin_editor_capture_keeps_the_newest_answer_after_cancel :: proc(t: ^testing.T
 	testing.expect(t, ed.screen_capture.work == next && !intrinsics.atomic_load(&next.ready), "an older answer cannot mark the new answer ready")
 	editor_capture_post(next)
 	editor_capture_follow_darwin(ed)
-	testing.expect(t, ed.screen_capture.work == nil && ed.screen_capture.problem == editor_capture_problem(.Denied, false),
+	testing.expect(t, ed.screen_capture.denied && ed.screen_capture.work == nil && ed.screen_capture.problem == editor_capture_problem(.Denied, false),
 		"only the current answer can update the editor")
 }
 

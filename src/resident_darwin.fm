@@ -18,6 +18,8 @@ tasks :: #import "trame:tasks"
 @(private = "file") RESIDENT_SHUTDOWN_BOUND :: 60 * time.Second
 
 Resident :: struct {
+	bundle:         string,
+	capture_denied: bool,
 	startup_workflows: Result_Workflows,
 	devtools: Editor_Devtools,
 	palette_path, uploaders_path: string,
@@ -355,6 +357,8 @@ darwin_resident_finish :: proc(data: rawptr) {
 }
 
 resident_free :: proc(resident: ^Resident) {
+	memory.free(resident.bundle, os.heap_allocator())
+
 	for {
 		batch := collections.queue_pop_front(&resident.documents) or_break
 		platform.open_batch_destroy(&batch.batch)

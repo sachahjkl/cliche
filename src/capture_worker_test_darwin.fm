@@ -2,9 +2,36 @@
 #module cliche
 
 #import "std:strings"
+#import "std:memory"
 #import "std:testing"
 capture :: #import "trame:capture"
 #import "trame:testkit"
+
+@(test)
+capture_denial_keeps_the_action_until_a_successful_capture :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app)
+	defer app_free(app)
+	app.announcer.mode         = .Window
+	app.history_window.visible = true
+
+	for reason in [Flow_Error.Failed, .Denied] {
+		app.flow = Flow_Capturing {.Screen}
+		item    := &app.worker.work_items[0]
+		item^    = {worker = &app.worker, queue = &app.worker.work, bit = 1, result = Result_Shot {error = reason}}
+		worker_post(item)
+		app_results(app)
+		state := &app.history_window.host.state
+		if !testing.expect(t, state.toast_serial > 0 && state.toast_serial <= u64(len(state.toasts))) do return
+		toast := state.toasts[state.toast_serial - 1]
+		testing.expect_value(t, toast.action != nil, reason == .Denied)
+		testing.expect_value(t, app.resident.capture_denied, reason == .Denied)
+	}
+
+	app.flow = Flow_Capturing {.Screen}
+	testing.expect(t, app_step(app, Flow_Captured {}))
+	testing.expect(t, !app.resident.capture_denied)
+}
 
 @(test)
 capture_worker_darwin_launch_leaves_screen_access_alone :: proc(t: ^testing.T) {

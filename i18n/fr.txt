@@ -139,8 +139,8 @@ fr Capture automatique : {} toutes les {} s
 en The tray's menu stops it.
 fr Le menu de l'icône l'arrête.
 
-en Allow Cliche to record the screen in System Settings > Privacy & Security > Screen Recording.
-fr Dans Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran, autorisez Cliche à enregistrer l’écran.
+en Screen Recording access is off for Cliche.
+fr Cliche n’a pas accès à l’enregistrement de l’écran.
 
 en Text recognition is unavailable. Check the recognition language in Settings.
 fr La reconnaissance de texte est indisponible. Vérifiez la langue de reconnaissance dans les réglages.

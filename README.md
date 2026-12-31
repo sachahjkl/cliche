@@ -131,7 +131,9 @@ If the checksum matches, open the DMG and drag Cliche to Applications. To update
 The app has an ad hoc signature. Apple has not notarized it. macOS can block the first launch.
 
 The capture desk and Finder editor run on macOS 13 or later. Capture requires macOS 14 or later and
-existing Screen Recording access. Cliche does not request access at startup. Add Cliche to Login Items in System
+existing Screen Recording access. Cliche does not request access at startup. If macOS denies access, open Screen & System Audio Recording settings from History or the editor.
+Enable Cliche. If it is missing, click + and select the installed app. You can also try dragging its icon into the list.
+Add Cliche to Login Items in System
 Settings if you want it to start when you log in.
 
 ## Licence

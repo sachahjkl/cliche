@@ -778,6 +778,12 @@ history_build :: proc(h: ^host.Host, _: host.Vec2) {
 	if ui.column(flags = { .Draw_Background }, id = "###history") { // (the theme's surface: the host only clears to black)
 		// (cliche's title bar across the whole window, over the views docked at its edges)
 		window_title_bar(h, APP_TITLE, em)
+		#if target.OS == .Darwin {
+			if app.resident.capture_denied {
+				capture_permission_help(app)
+				if ui.button("dismiss_permission", i18n.tr("Dismiss")).clicked { app.resident.capture_denied = false }
+			}
+		}
 		// (the views docked at the window's edges, and the floating ones, are built first: their keys are theirs first)
 		if ui.views_frame(&app.views) {
 			dialog := history_views_open(app) || ui.menu_any_open()

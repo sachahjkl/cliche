@@ -579,13 +579,13 @@ app_scroll_done :: proc(app: ^App, r: Result_Scroll_Done) {
 		if !workflow_capture(app, { trigger = .Region }, r.shot) {
 			app_announce(app, .Bad, i18n.tr("No scrolling capture"), i18n.tr(FLOW_ERROR_TEXT[.No_Workflow]))
 		} else if ending.error != .None {
-			app_announce(app, .Info, i18n.tr("Scrolling capture stopped early"), i18n.tr(FLOW_ERROR_TEXT[ending.error]))
+			app_announce(app, .Info, i18n.tr("Scrolling capture stopped early"), i18n.tr(FLOW_ERROR_TEXT[ending.error]), capture_denied = ending.error == .Denied)
 		}
 		return
 	case .Cancelled:
 		app_announce(app, .Info, i18n.tr("Scrolling capture cancelled"))
 	case .Failed:
-		app_announce(app, .Bad, i18n.tr("No scrolling capture"), i18n.tr(FLOW_ERROR_TEXT[ending.error]))
+		app_announce(app, .Bad, i18n.tr("No scrolling capture"), i18n.tr(FLOW_ERROR_TEXT[ending.error]), capture_denied = ending.error == .Denied)
 	case .Unavailable:
 		app_announce(app, .Bad, i18n.tr("No scrolling capture"), i18n.tr(SCROLL_UNAVAILABLE_TEXT))
 	}

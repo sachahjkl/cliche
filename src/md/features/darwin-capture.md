@@ -9,6 +9,11 @@ An unavailable window capture must never fall back to a crop of the desktop. Tha
 If the system returns an empty list, check the permission again. Keep the reason for a refusal through region
 selection, including when a recording requested the selection.
 
+Keep the typed denial until the interface chooses the recovery action. A translated error cannot identify a permission.
+Give the system notification a distinct action ID so a workflow answer cannot open settings.
+History keeps the action available after a notification disappears, including when a partial recording survives.
+An editor with its own capture controls keeps the action beside the error. Trame owns the settings URL and bundle drag.
+
 A region, colour or ruler command freezes the displays for interactive selection. All Screens requests the same set
 without opening the selection overlay. Last Region and scrolling capture request only displays that intersect the
 rectangle. A missing part of the rectangle invalidates a repeat capture. Pass explicit display numbers to Trame.
