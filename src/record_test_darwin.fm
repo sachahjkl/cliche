@@ -32,10 +32,13 @@ record_test_menu_item_darwin :: proc(app: ^App, command: string) -> (platform.Me
 
 @(test)
 record_partial_denial_keeps_the_permission_action :: proc(t: ^testing.T) {
+	// A nonempty clip with a duration exercises the saved recording notice after a refusal.
+	clip_bytes :: 1 << 10
+	clip_ms :: i64(time.Second / time.Millisecond)
 	app: App
 	app.announcer.mode = .Window
 	app.record         = Record_Done {.Mp4}
-	app_record_told(&app, "partial.mp4", 1024, 1000, interrupted = .Denied)
+	app_record_told(&app, "partial.mp4", clip_bytes, clip_ms, interrupted = .Denied)
 	testing.expect(t, app.resident.capture_denied && !record_busy(app.record))
 }
 

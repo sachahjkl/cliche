@@ -84,10 +84,15 @@ jobs:
           launchservices_process_number="-psn_0_1"
           nice -n 16 ./build/cliche "$launchservices_process_number" --version | cmp - <(printf 'cliche %s\n' "$CLICHE_VERSION")
           test_log="$test_root/cliche-tests.log"
+          # Match TEST_PACKAGES in tools/clichetool/build.fm, including the desktop-only resident test.
+          readonly source_tests=313 update_tests=1 tool_tests=2
           if CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" FORMULA_CACHE_DIR="$formula_cache" \
             ./build/clichetool test 2>&1 | tee "$test_log"; then
-            test_summaries "$test_log" | diff -u <(printf '%s\n' \
-              'PASS 311 FAIL 0 TOTAL 311' 'PASS 1 FAIL 0 TOTAL 1' 'PASS 2 FAIL 0 TOTAL 2') -
+            test_summaries "$test_log" | diff -u <(
+              for count in "$source_tests" "$update_tests" "$tool_tests"; do
+                printf 'PASS %s FAIL 0 TOTAL %s\n' "$count" "$count"
+              done
+            ) -
           else
             statuses=("${PIPESTATUS[@]}")
             printf 'clichetool test exit: %s; tee exit: %s\n' "${statuses[@]}" >&2
@@ -106,6 +111,8 @@ jobs:
           expect_selection darwin_clipboard_order_ 4
           expect_selection darwin_clipboard_read_ 4
           expect_selection resident_darwin_quit_ 1
+          expect_selection capture_denial_keeps_the_action_until_a_successful_capture 1
+          expect_selection record_partial_denial_keeps_the_permission_action 1
       - name: Diagnose an early exit from the native source suite
         if: ${{ failure() && steps.native-tests.outputs.source-exited-early == 'true' }}
         timeout-minutes: 2

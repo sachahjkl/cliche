@@ -15,10 +15,13 @@ capture_denial_keeps_the_action_until_a_successful_capture :: proc(t: ^testing.T
 	app.announcer.mode         = .Window
 	app.history_window.visible = true
 
+	// Each reply returns the same slot to the worker's availability mask.
+	slot :: 0
+
 	for reason in [Flow_Error.Failed, .Denied] {
 		app.flow = Flow_Capturing {.Screen}
-		item    := &app.worker.work_items[0]
-		item^    = {worker = &app.worker, queue = &app.worker.work, bit = 1, result = Result_Shot {error = reason}}
+		item    := &app.worker.work_items[slot]
+		item^    = {worker = &app.worker, queue = &app.worker.work, bit = 1 << slot, result = Result_Shot {error = reason}}
 		worker_post(item)
 		app_results(app)
 		state := &app.history_window.host.state
