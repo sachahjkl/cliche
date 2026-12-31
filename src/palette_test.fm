@@ -1,10 +1,12 @@
 #module cliche
 
+#import "base:target"
 #import "std:memory"
 #import "std:slice"
 #import "std:strings"
 #import "std:testing"
 config :: #import "trame:config"
+lucide :: #import "trame:lucide"
 #import "trame:ui"
 
 // The window's commands are read in every mode of the main window, a field of the mode having the keyboard or not
@@ -65,6 +67,15 @@ the_palette_has_its_sources_in_every_mode :: proc(t: ^testing.T) {
 	table := hw.palette.commands.table
 	testing.expect_value(t, len(table), len(History_Action) + len(Settings_Action))
 	testing.expect_value(t, table[len(History_Action) + int(Settings_Action.Choose_Folder)].label, SETTINGS_ACTIONS[.Choose_Folder].label)
+	updates := table[len(History_Action) + int(Settings_Action.Check_Updates)]
+	testing.expect_value(t, updates.id, "check_updates")
+	#if target.OS == .Darwin {
+		testing.expect_value(t, updates.label, "View release notes")
+		testing.expect_value(t, updates.icon, lucide.EXTERNAL_LINK)
+	} else {
+		testing.expect_value(t, updates.label, "Check for updates")
+		testing.expect_value(t, updates.icon, lucide.REFRESH_CW)
+	}
 	// (a version, not a compare: what can act changed, the version moved; nothing changed, it stays)
 	v := hw.palette_version
 	history_palette_feed(app)

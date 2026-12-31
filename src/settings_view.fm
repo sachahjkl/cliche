@@ -96,7 +96,13 @@ SETTINGS_ACTIONS := [Settings_Action]ui.Command {
 	.Import_Uploader = {id = "import_uploader", label = i18n.later("Import a ShareX uploader…"), group = i18n.later("Upload"), icon = lucide.EXTERNAL_LINK, tags = {"sxcu", "sharex", "host", "add"}},
 	.Shortcuts_Page = {id = "shortcuts_page", label = i18n.later("Shortcuts"), group = i18n.later("Settings"), icon = lucide.KEYBOARD, tags = {"hotkey", "keys", "keybinding"}},
 	.System_Shortcuts = {id = "system_shortcuts", label = i18n.later("System shortcut settings…"), group = i18n.later("Settings"), icon = lucide.EXTERNAL_LINK, tags = {"hotkey", "portal", "keys"}},
-	.Check_Updates = {id = "check_updates", label = i18n.later("Check for updates"), group = i18n.later("Settings"), icon = lucide.REFRESH_CW, tags = {"upgrade", "version", "release"}},
+	.Check_Updates = {
+		id    = "check_updates",
+		label = target.OS == .Darwin ?i18n.later("View release notes"): i18n.later("Check for updates"),
+		group = i18n.later("Settings"),
+		icon  = target.OS == .Darwin ?lucide.EXTERNAL_LINK: lucide.REFRESH_CW,
+		tags  = {"upgrade", "version", "release"},
+	},
 }
 
 // `cliche --settings`, the tray's Settings: the main window, shown, in settings mode.

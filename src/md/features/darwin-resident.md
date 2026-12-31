@@ -45,7 +45,9 @@ It still admits Finder batches, Dock reopen and Quit even when no document windo
 File panels attach to their owner window. The resident applies their results outside AppKit callbacks. Hiding the
 desk cancels an outstanding panel. Finder requests survive the same close.
 
-Finder manages the bundle. Settings links to the release list and points to System Settings for login items.
+Finder manages the bundle. The command palette offers release notes on macOS because the command opens a web page.
+The same command checks for updates on Linux and Windows. Keep its identifier so key bindings still work.
+Settings points to System Settings for login items.
 Control-Shift defaults leave Apple's screen capture keys and VoiceOver modifiers available.
 
 The status menu keeps scrolling guidance outside the captured page. Finish commits the stitched image.
