@@ -43,6 +43,7 @@ a LaunchServices process token. The pinned Trame package action runs two separat
    visible window with WindowServer, saves `build/macos/window.png` and requests a normal quit with exit status zero.
 
 CI requires both PNGs and `build/macos/Cliche.dmg`. Neither desktop check starts a screen capture.
+The [latest release](https://github.com/sachahjkl/cliche/releases/latest) provides the versioned DMG and SHA-256 checksum. See the [README](../README.md) for first launch.
 
 ## Manual checks with existing access
 

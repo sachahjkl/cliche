@@ -125,7 +125,12 @@ of the history with nothing copied, saved or sent: each step shows what it made.
 
 `./build/clichetool help` lists every step. See [AGENTS.md](AGENTS.md).
 
-On Apple Silicon, the capture desk and Finder editor run on macOS 13 or later. Capture requires macOS 14 or later and
+**Mac (Apple Silicon, macOS 13 or later):** Download the DMG and its `.sha256` file from the [latest release](https://github.com/sachahjkl/cliche/releases/latest).
+In Terminal, run `shasum -a 256` followed by the DMG path. Compare the result with the hash in the `.sha256` file.
+If the checksum matches, open the DMG and drag Cliche to Applications. To update, replace the existing app.
+The app has an ad hoc signature. Apple has not notarized it. macOS can block the first launch.
+
+The capture desk and Finder editor run on macOS 13 or later. Capture requires macOS 14 or later and
 existing Screen Recording access. Cliche does not request access at startup. Add Cliche to Login Items in System
 Settings if you want it to start when you log in.
 
