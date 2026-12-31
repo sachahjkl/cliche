@@ -99,11 +99,10 @@ SITE_LD := [3][2]string {
 	{"license", "https://opensource.org/license/mit"},
 }
 
-// The home page's download button, one per system the release workflow builds for (the reader's shown).
 SITE_DOWNLOADS := [3]tk_site.Download {
-	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/cliche/releases/download/v{{version}}/cliche-{{version}}-linux-x64.tar.gz", detail = "v{{version}} · x64 · .tar.gz · Wayland"},
-	{os = "windows", label = "Windows", href = "https://github.com/sachahjkl/cliche/releases/download/v{{version}}/cliche-{{version}}-windows-x64.zip", detail = "v{{version}} · Windows 10 / 11 · x64 · .zip"},
-	{os = "macos", label = "macOS", href = "https://github.com/sachahjkl/cliche/releases/download/v{{version}}/cliche-{{version}}-macos-arm64.dmg", detail = "v{{version}} · Apple Silicon · .dmg"},
+	{os = "macos", label = "Mac", href = "https://github.com/sachahjkl/cliche/releases/download/v{{version}}/cliche-{{version}}-macos-arm64.dmg", detail = "Apple Silicon · .dmg"},
+	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/cliche/releases/download/v{{version}}/cliche-{{version}}-linux-x64.tar.gz", detail = "x64 · .tar.gz"},
+	{os = "windows", label = "Windows", href = "https://github.com/sachahjkl/cliche/releases/download/v{{version}}/cliche-{{version}}-windows-x64.zip", detail = "x64 · .zip"},
 }
 
 @(private = "file")
