@@ -53,7 +53,7 @@ LICENCE_TOOL :: toolbox.Licence_Tool {
 	paddle   = {name = "Cliche User License", description = "A personal, perpetual licence of cliche, the screenshot and screen-recording tool.", amounts = "supporter=1500", currency = "EUR"},
 }
 
-main :: proc() {
+commands :: proc() -> []toolbox.Command {
 	p := project()
 	// Keep the licences with the same toolkit and runtime that built the executable.
 	files := collections.array_make([2]string, 6, context.temp_allocator)
@@ -67,7 +67,12 @@ main :: proc() {
 	}
 	// (update: the release has the program alone and its manifest, signed by $UPDATE_SIGNING_KEY: what installed copies
 	// update themselves from)
-	r    := release.commands({ project = p, dist = "build/dist", files = collections.to_slice(&files), check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = cliche_update.PRODUCT })
+	r := release.commands({
+			project = p, dist = "build/dist", files = collections.to_slice(&files),
+			check        = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) },
+			prepare_only = true,
+			update       = cliche_update.PRODUCT,
+		})
 	l    := toolbox.licence_commands(LICENCE_TOOL)
 	b    := toolbox.build_commands(build_options())
 	cmds := collections.array_make(toolbox.Command, 0, context.temp_allocator)
@@ -82,11 +87,20 @@ main :: proc() {
 			toolbox.i18n_command(I18N),
 			site_command(),
 			toolbox.notices_command(p),
-			toolbox.Command { name = "update", usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> -: cliche's update key and manifests", run = proc(args: []string) -> cli.Exit { return toolbox.update_command(cliche_update.PRODUCT, args) } },
+			toolbox.Command {
+				name  = "update",
+				usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> - | " +
+				"manifest-dmg <dmg> <version> <channel|-> <out> | verify-dmg <manifest> <dmg> <version> <channel|->",
+				run = proc(args: []string) -> cli.Exit { return toolbox.update_command(cliche_update.PRODUCT, args) },
+			},
 			r[0], r[1], r[2],
 			l[0], l[1],
 		})
-	toolbox.tool_main("clichetool", collections.to_slice(&cmds), toolbox.ROOT_MARK_DEFAULT)
+	return collections.to_slice(&cmds)
+}
+
+main :: proc() {
+	toolbox.tool_main("clichetool", commands(), toolbox.ROOT_MARK_DEFAULT)
 }
 
 ////////////////////////////////

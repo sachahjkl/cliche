@@ -230,7 +230,7 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	app_tray_open(app)
 	app_shortcuts_start(app)
 	app_integrate(app, force = true)
-	#if target.OS != .Darwin { updates_start(app) }
+	updates_start(app)
 	app_command(app, first.verb, first.token, first.path)
 
 	// A job can finish or an instance message can arrive before the first window can receive a wake.
@@ -305,7 +305,7 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 				licence_destroy(app)
 				instance.serve_stop(app.server)
 				prefs_page.install_launch(&app.install)
-				updates_launch(app)
+				updates_restart_after_exit(app, finish.program)
 				host.program_end(finish.program)
 			}, worker_context, name = "cliche shutdown")
 		if worker == nil {

@@ -45,6 +45,20 @@ a LaunchServices process token. The pinned Trame package action runs two separat
 CI requires both PNGs and `build/macos/Cliche.dmg`. Neither desktop check starts a screen capture.
 The [latest release](https://github.com/sachahjkl/cliche/releases/latest) provides the versioned DMG and SHA-256 checksum. See the [README](../README.md) for first launch.
 
+## Publish a release
+
+1. Start on a clean `master`. Configure Git to sign commits and tags in this clone (`commit.gpgSign` and `tag.gpgSign`).
+2. Run `./build/clichetool ship patch`. This prepares the signed release commit and annotated tag locally.
+   Verify both signatures with `git verify-commit HEAD` and `git verify-tag vX.Y.Z`.
+3. Push only the branch: `git -c push.followTags=false push origin master`.
+4. Wait for CI, Apple Silicon, Formula formatting and Pages to succeed for that exact commit on `master`.
+   Pages can defer deployment until the downloads exist.
+5. Use the version printed by `clichetool ship`. Push only the verified tag:
+   `git -c push.followTags=false push origin refs/tags/vX.Y.Z`.
+
+The release job publishes the tested Apple Silicon DMG and its checksum with `update-macos-arm64.json` and
+`update-macos-arm64.json.sig`. It publishes them with the Linux and Windows files in one release.
+
 ## Manual checks with existing access
 
 Use a disposable macOS account with Screen Recording access already granted. Starting Cliche or adding it to

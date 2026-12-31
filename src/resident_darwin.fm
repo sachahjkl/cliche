@@ -178,6 +178,7 @@ quit_follow :: proc(app: ^App) {
 			// A cancelled close leaves the editor visible with no pending close or question.
 			if editor_closing_darwin(ed) do return
 			resident.quit_requested, resident.quit_editor = false, 0
+			app.updates.restart, app.updates.settings     = false, false
 			inbox_pause(app, false)
 			platform.darwin_set_document_owner(app.anchor, true)
 			darwin_quit_redraw_recording(app)
@@ -328,6 +329,7 @@ darwin_resident_join :: proc(data: rawptr) {
 	ctx.logger = state.program.logger
 	context    = ctx
 	auto_capture_stop(&app.auto_capture)
+	updates_stop(app)
 	recorder_join(&app.recorder)
 	editor_devtools_stop_finish_darwin(&app.resident.devtools)
 	workflows_save(app, shutting_down = true)
@@ -353,6 +355,7 @@ darwin_resident_finish :: proc(data: rawptr) {
 	prefs_page.themes_file_destroy(&app.themes_file)
 	licence_destroy(app)
 	instance.serve_stop(app.server)
+	updates_restart_after_exit(app, state.program)
 	host.program_end(state.program)
 }
 

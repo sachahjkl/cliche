@@ -85,7 +85,7 @@ jobs:
           nice -n 16 ./build/cliche "$launchservices_process_number" --version | cmp - <(printf 'cliche %s\n' "$CLICHE_VERSION")
           test_log="$test_root/cliche-tests.log"
           # Match TEST_PACKAGES in tools/clichetool/build.fm, including the desktop-only resident test.
-          readonly source_tests=313 update_tests=1 tool_tests=2
+          readonly source_tests=315 update_tests=1 tool_tests=3
           if CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" FORMULA_CACHE_DIR="$formula_cache" \
             ./build/clichetool test 2>&1 | tee "$test_log"; then
             test_summaries "$test_log" | diff -u <(

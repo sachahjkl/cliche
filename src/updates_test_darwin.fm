@@ -1,0 +1,30 @@
+#module cliche
+
+#import "std:memory"
+#import "std:testing"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+update :: #import "trame:update"
+
+@(test)
+macos_updates_use_the_bundle_worker_and_preference :: proc(test: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(test, "cannot allocate Cliche"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	defer config.prefs_destroy(&app.prefs)
+	prefs_register(&app.prefs, context.temp_allocator)
+
+	ref := config.ref_of(&app.prefs, prefs_page.UPDATE_AUTO_PREF)
+	if !testing.expect(test, ref != config.NO_REF) do return
+	testing.expect(test, !config.entry(&app.prefs, ref).def.hidden)
+	testing.expect_value(test, config.set_from_string(&app.prefs, prefs_page.UPDATE_AUTO_PREF, "false", .User), config.Set_Error.None)
+	testing.expect(test, !settings_action_enabled(app, .Check_Updates))
+
+	updates_start(app)
+	defer updates_stop(app)
+	if !testing.expect(test, settings_action_enabled(app, .Check_Updates)) do return
+	testing.expect_value(test, update.PLATFORM, update.PLATFORM_MACOS_ARM64)
+	testing.expect_value(test, app.updates.folder, update.latest_release_folder("sachahjkl/cliche", context.temp_allocator))
+	testing.expect_value(test, app.updates.mode, update.Auto_Mode.Off)
+	testing.expect(test, app.updates.options.install == nil, "the bundle does not use a setup record")
+}

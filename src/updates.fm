@@ -1,19 +1,18 @@
 #module cliche
 
 // Updates: trame's Updater (trame:update, its docs/update.md) checks cliche's latest release a while after the start
-// and then every day, downloads the program it names, checks it against its signed manifest (src/update: cliche's product
-// and key) and puts it in place of this one, as in every program of the toolkit. Only the installed copy does it by itself
-// (update.auto): a build, or a copy run where it was unpacked, is updated when the settings' Check now asks. Once a new
-// cliche is in place, this one gives way to it as soon as nothing is shown or under way: the new one starts in the
-// notification area. A copy from the Nix store is left to Nix.
+// and then every day. It verifies the signed manifest with Cliche's key and replaces the installed program or app
+// bundle. Only an installed copy updates itself (update.auto). On macOS, the user chooses when to restart.
+// On Linux and Windows, Cliche restarts when nothing is shown or under way. A copy from the Nix store is left to Nix.
 
+#import "base:target"
 #import "std:collections"
+fmt :: #import "std:format"
 #import "std:log"
+filepath :: #import "std:path"
 #import "std:strings"
 host :: #import "trame:host"
-process :: #import "trame:process"
 prefs_page :: #import "trame:prefs_page"
-setup :: #import "trame:setup"
 update :: #import "trame:update"
 cliche_update :: #import "update"
 
@@ -29,14 +28,16 @@ Updates :: struct {
 // worker (updates_installed): cliche lives in the notification area, and no window, so no State for install_offer's
 // task, is there until the person opens one.
 updates_start :: proc(app: ^App) {
+	install: ^prefs_page.Install
+	#if target.OS != .Darwin { install = &app.install }
 	prefs_page.updates_start(&app.updates.toolkit, {
 			product = cliche_update.PRODUCT, repository = "sachahjkl/cliche", version = APP_VERSION,
-			prefs = &app.prefs, install = &app.install,
+			prefs = &app.prefs, .install,
 			// (state nil: the manifest is the worker's, Job_Setup_Updated, for the same reason)
 			// (the updater's thread wakes every window: the loop waits on the shown ones, or on the anchor)
 			news = app_wake, user = app,
 		})
-	worker_send(&app.worker, Job_Setup_Facts {})
+	#if target.OS != .Darwin { worker_send(&app.worker, Job_Setup_Facts {}) }
 }
 
 // The worker said whether this is the installed copy: the install knows it, and update.auto follows it (updates_follow).
@@ -51,18 +52,26 @@ updates_stop :: proc(app: ^App) {
 	prefs_page.updates_stop(&app.updates.toolkit)
 }
 
-// At each turn of the loop: what changed is said, and an update in place takes over once nothing is shown or under way.
+// Announce an installed update when the user cannot see the History footer.
 updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates.toolkit)
 	if app.updates.updater == nil do return
 	if changed {
 		if app.history_window.visible { host.host_settle(&app.history_window.host) } // (the settings show the state)
 		// (the history's footer shows the phase with its badge: a toast says only what the badge cannot, once)
-		if words, bad := update.notice(st); words != "" { app_announce(app, bad ? .Bad: .Good, words) }
-		// (the installed copy: its manifest and Settings > Apps say the new version)
-		if st.phase == .Installed { worker_send(&app.worker, Job_Setup_Updated { version = (strings.clone(st.version, context.allocator) or_else "") }) }
+		words, bad := update.notice(st)
+		#if target.OS == .Darwin {
+			if st.phase == .Installed && !app.history_window.visible { words = update.status_words(st) }
+		}
+		if words != "" { app_announce(app, bad ? .Bad: .Good, words) }
+		#if target.OS != .Darwin {
+			// The setup record and Settings > Apps show the version of the installed executable.
+			if st.phase == .Installed { worker_send(&app.worker, Job_Setup_Updated { version = (strings.clone(st.version, context.allocator) or_else "") }) }
+		}
 	}
-	if st.phase == .Installed && !app.quit && updates_idle(app) { app_restart(app) }
+	#if target.OS != .Darwin {
+		if st.phase == .Installed && !app.quit && updates_idle(app) { app_restart(app) }
+	}
 }
 
 // Nothing is shown nor under way: no window, no capture, no recording, no workflow running.
@@ -80,17 +89,24 @@ updates_idle :: proc(app: ^App) -> bool {
 // cliche starts again once this one has ended (it holds the single instance until then): an update put in place, or
 // Restart now (`settings`: the new one opens its settings).
 app_restart :: proc(app: ^App, settings: bool = false) {
+	#if target.OS == .Darwin {
+		if app.resident.quit_requested || app.quit do return
+	}
 	app.updates.restart, app.updates.settings = true, settings
-	app.quit = true
+	#if target.OS == .Darwin { quit_request(app) } else { app.quit = true }
 }
 
-// At the very end of app_run, the instance let go: the program again, when a restart was asked.
-updates_launch :: proc(app: ^App) {
+// The shutdown worker has released the instance. program_end uses the path saved at startup.
+updates_restart_after_exit :: proc(app: ^App, program: ^host.Program_Start) {
 	if !app.updates.restart do return
-	exe := process.executable_path()
-	if !setup.launch(exe, app.updates.settings ? []string { "--settings" }: nil) {
-		log.errorf("{} does not start", exe)
+	#if target.OS == .Darwin {
+		bundle := app.resident.bundle
+		if bundle == "" || filepath.parent(program.executable) != fmt.temp("{}/Contents/MacOS", bundle) {
+			log.error("Cliche cannot restart from its installed application bundle")
+			return
+		}
 	}
+	host.restart_after_exit(program, app.updates.settings ? []string {"--settings"}: nil)
 }
 
 // "Check for updates": its answer is said whatever it is.

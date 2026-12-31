@@ -381,7 +381,9 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 		HISTORY :: "/fixtures/History.png"
 		if !testing.expect(t, platform.inject_open_batch(app.anchor, { COLD })) do return
 		resident_input(app)
-		quit_request(app)
+		app_restart(app, settings = true)
+		testing.expect(t, app.updates.restart && app.updates.settings && !app.quit,
+			"restart waits for the editor")
 		app.resident.quit_editor = EDITOR_ID
 		ed.close_due = true
 		if !testing.expect(t, platform.inject_open_batch(app.anchor, { WARM })) do return
@@ -398,6 +400,7 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 		quit_follow(app)
 		testing.expect(t, !app.resident.quit_requested && !app.quit && platform.events_waiting(app.anchor),
 			"cancelled Quit wakes delivery")
+		testing.expect(t, !app.updates.restart && !app.updates.settings, "cancelled restart leaves no relaunch request")
 
 		expected: []struct { path: string, editor: u64 } = { { COLD, 0 }, { WARM, EDITOR_ID }, { HISTORY, 0 } }
 		if !testing.expect_value(t, collections.queue_len(&app.resident.documents), len(expected)) do return

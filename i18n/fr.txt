@@ -1734,9 +1734,6 @@ fr Importer un hébergeur ShareX…
 en System shortcut settings…
 fr Réglages des raccourcis du système…
 
-en View release notes
-fr Voir les notes de version
-
 en Check for updates
 fr Rechercher des mises à jour
 

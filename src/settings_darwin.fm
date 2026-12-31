@@ -14,7 +14,7 @@ DARWIN_SHORTCUT_DEFAULTS := [Shortcut_Action]string {
 }
 
 resident_prefs_register :: proc(prefs: ^config.Prefs) {
-	for name in [prefs_page.MENU_PREF, prefs_page.AUTOSTART_PREF, "update.auto", "update.channel", "update.base_url"] {
+	for name in [prefs_page.MENU_PREF, prefs_page.AUTOSTART_PREF] {
 		ref := config.ref_of(prefs, name)
 		if ref != config.NO_REF { config.entry(prefs, ref).def.hidden = true }
 	}

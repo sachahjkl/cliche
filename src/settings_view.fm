@@ -98,9 +98,9 @@ SETTINGS_ACTIONS := [Settings_Action]ui.Command {
 	.System_Shortcuts = {id = "system_shortcuts", label = i18n.later("System shortcut settings…"), group = i18n.later("Settings"), icon = lucide.EXTERNAL_LINK, tags = {"hotkey", "portal", "keys"}},
 	.Check_Updates = {
 		id    = "check_updates",
-		label = target.OS == .Darwin ?i18n.later("View release notes"): i18n.later("Check for updates"),
+		label = i18n.later("Check for updates"),
 		group = i18n.later("Settings"),
-		icon  = target.OS == .Darwin ?lucide.EXTERNAL_LINK: lucide.REFRESH_CW,
+		icon  = lucide.REFRESH_CW,
 		tags  = {"upgrade", "version", "release"},
 	},
 }
@@ -162,7 +162,7 @@ settings_action_enabled :: proc(app: ^App, a: Settings_Action) -> bool {
 		#if target.OS == .Darwin { return app_record_can_choose(app) }
 	case .Finish_Scrolling: return app_scroll_can_finish(&app.scroll)
 	case .System_Shortcuts: return shortcuts.can_configure(app.shortcuts)
-	case .Check_Updates: return target.OS == .Darwin || app.updates.updater != nil
+	case .Check_Updates: return app.updates.updater != nil
 	}
 	return true
 }
@@ -214,8 +214,7 @@ settings_action :: proc(app: ^App, a: Settings_Action) {
 		memory.free(hw.settings_mode.page.current, context.allocator)
 		hw.settings_mode.page.current = (strings.clone("shortcut", context.allocator) or_else "")
 	case .System_Shortcuts: shortcuts.configure(app.shortcuts)
-	case .Check_Updates:
-		#if target.OS == .Darwin { ui.open(ABOUT_RELEASES_URL, .Url) } else { update_check_asked(app) }
+	case .Check_Updates: update_check_asked(app)
 	}
 }
 

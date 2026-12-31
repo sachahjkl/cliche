@@ -32,8 +32,12 @@ documentation (`README.md` at the root) and not the map of the code (`docs/archi
 - What another program can use goes to the toolkit (`ext/trame`), generic. cliche keeps its own words and layout.
 - A new port of a node goes after the old ones. The links of a saved workflow name ports by their index.
 
-On a tag push, publication requires the master CI run for the same commit.
-Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
+Keep the release commit and annotated tag local until the commit passes the master checks.
+The tag starts publication only when GitHub verifies its signature and it points to the build commit.
+Use the tested Apple Silicon image from that exact master push, so the public DMG is the one CI installed.
+Build the signing tool from the verified release commit and its Trame submodule before giving the signing action the key.
+Publish all three platforms and their signed update manifests together. An existing release or draft stops publication for that tag.
+Manual builds on master run their own checks without publishing. The Linux package uses Debian for its glibc baseline.
 
 On macOS, injected capture and print fixtures exercise the resident and editor without asking for system access.
 
@@ -50,8 +54,12 @@ The Pages deployment waits for the build job to finish. GitHub can omit a new ar
 A separate job deploys the verified archive.
 
 The site takes its download version from the changelog. Packaging can still be in progress when master changes.
-Keep the current site until Trame verifies all three downloads. Only Linux and Windows use signed update manifests.
+Keep the current site until Trame verifies all three downloads.
 On macOS, the release DMG and its SHA-256 file must agree with the release metadata.
+Use Trame's update worker to replace the installed app bundle. Keep the current process until the person chooses to restart.
+Use the resident quit flow so an editor can cancel the restart.
+On all platforms, keep the executable path in the startup state and use it after releasing the instance.
+On Linux, replacing the executable can make `/proc/self/exe` name an unlinked file.
 The app has a local signature. Explain the first launch warning before users install it.
 Keep the download links in the HTML. A desktop hint can add a shortcut, but every file must remain reachable
 without JavaScript. Let mobile and unknown browsers choose instead of guessing their operating system.

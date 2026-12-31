@@ -1,0 +1,19 @@
+#module clichetool
+
+#import "std:strings"
+#import "std:testing"
+release :: #import "trame:release"
+
+@(test)
+ship_prepares_a_local_release :: proc(test: ^testing.T) {
+	for command in commands() {
+		if command.name != "ship" do continue
+		if !testing.expect(test, command.run_with != nil && command.user != nil) do return
+		options := (^release.Release_Options)(command.user)
+		testing.expect(test, options.prepare_only, "ship keeps the release local")
+		testing.expect(test, strings.contains(command.usage, "local release commit and annotated tag"))
+		return
+	}
+
+	testing.fail_now(test, "clichetool has no ship command")
+}

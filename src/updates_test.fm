@@ -1,0 +1,50 @@
+#module cliche
+
+#import "base:target"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "trame:host"
+
+@(test)
+updates_restart_uses_the_startup_executable :: proc(test: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(test, "cannot allocate Cliche"); return }
+	defer memory.free(app, context.allocator)
+
+	// Use a path different from the test process's executable, as after a replacement.
+	#if target.OS == .Darwin {
+		bundle :: "/Applications/Cliche.app"
+		executable :: bundle + "/Contents/MacOS/cliche"
+		app.resident.bundle = bundle
+	} else #if target.OS == .Windows {
+		executable :: "C:\\Apps\\Cliche\\cliche.exe"
+	} else {
+		executable :: "/opt/cliche/cliche"
+	}
+	program := host.Program_Start {
+		executable = strings.clone(executable, context.allocator) or_else "",
+		allocator  = context.allocator,
+	}
+	defer {
+		program.restart = false
+		host.program_end(&program)
+	}
+
+	updates_restart_after_exit(app, &program)
+	testing.expect(test, !program.restart, "normal quit does not restart")
+
+	app_restart(app)
+	updates_restart_after_exit(app, &program)
+	testing.expect(test, app.quit && program.restart, "restart follows quit")
+	testing.expect_value(test, program.executable, executable)
+	testing.expect_value(test, len(program.restart_args), 0)
+
+	app.quit = false
+	#if target.OS == .Darwin { app.resident.quit_requested = false }
+	app_restart(app, settings = true)
+	updates_restart_after_exit(app, &program)
+	testing.expect_value(test, program.executable, executable)
+	if testing.expect_value(test, len(program.restart_args), 1) {
+		testing.expect_value(test, program.restart_args[0], "--settings")
+	}
+}
