@@ -3,6 +3,38 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.40.0] - 2026-12-31 04:43
+
+### Added
+- **Record on macOS.** Record a region as MP4 or GIF. Confirm the region with Record. If it crosses displays, Cliche records only the part on the display with the largest intersection.
+- **Print edited images on macOS.** Open the system print dialog with the edited image, including annotations and redactions.
+- **Shared editor tools on macOS.** Use picture transforms, redaction and inserted images in the same editor as workflow annotations. Save As offers PNG, JPEG and WebP.
+- **More capture sources on macOS.** Capture a region, window, all displays or the last region. Scroll a page by hand, then choose Finish to send the image through the region workflow.
+- **Capture desk on macOS.** Open History, Settings and Workflows in the resident app. Closing History keeps Cliche in the menu bar. Reopen it from the Dock or send commands to the running app.
+- **Capture one Mac display**: On macOS 14 or later, choose a display and open its screenshot in the editor. Cliche uses existing Screen Recording permission without prompting.
+- **Annotate images on Apple Silicon**: On macOS 13 and later, open PNG, JPEG, WebP or BMP images from Finder. Each image opens separately, so opening another image keeps your edits. Add annotations, crop the image and save the result as a new PNG.
+
+### Changed
+- **Clearer interface text**: History distinguishes loading, errors, and empty results. The editor, workflows, settings, and recording controls use shorter labels and messages.
+On macOS, the command palette labels its link to the release notes "View release notes".
+- **Image editing on Apple Silicon.** Metal now draws the editor controls and common annotations directly while you edit a capture.
+- **Mac editor menus**: The unified title bar and native menus provide Open, Save As, annotation and zoom commands. Dropping an image leaves the original file in place.
+- **Native macOS file panels**: Open images and choose the exact PNG destination in panels attached to each editor. The foreground editor also uses your saved appearance and language.
+- **Rysana Mono is the default monospace font.** If you selected another font, the application keeps your choice.
+
+### Fixed
+- **Keep macOS responsive while copying:** Prepare images and text off the interface thread. Publish copies in command order, even when a later copy is ready first.
+Text fields in the editor, History, preferences and workflows share that order for Copy, Cut and Paste.
+Pasting into the canvas or uploading from the clipboard waits for earlier copies and reads before later copies.
+- **macOS menu order**: Editor, History and Preferences handle menu commands in order with input for their window. Commands from a closed window no longer affect a reopened document.
+- **Editor menus respect open sheets on macOS**: The menu disables Open while a file sheet owns the editor.
+- **macOS menus and save controls.** Cliche can check History menu commands before the first frame. Save controls stay enabled while an image export reads back.
+- **Keep accepted changes when Cliche is busy.** A refused job leaves no pending capture or editor operation. Retry refused saves and workflow changes. Quit waits for accepted writes.
+- **Image drops**: Open the files from the completed drop when another drag enters the editor before the next frame.
+- **Finder startup**: Cliche opens its editor from Finder when macOS supplies a launch argument.
+- **Mac editor menus**: Cliché can now prepare menu commands before an editor draws its first frame.
+- **Responsive photo opening on macOS**: The editor prepares photos in the background so it can keep responding while they open.
+
 ## [0.39.1] - 2026-12-18 21:16
 
 ### Fixed
@@ -585,6 +617,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.40.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.40.0
 [0.39.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.39.1
 [0.39.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.39.0
 [0.38.6]: https://github.com/sachahjkl/cliche/releases/tag/v0.38.6
