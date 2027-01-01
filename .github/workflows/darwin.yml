@@ -179,6 +179,7 @@ jobs:
           id: software.froment.cliche
           version: ${{ steps.app.outputs.version }}
           icon: assets/logo.png
+          dmg-background: packaging/dmg-background.png
           documents: assets/documents.plist
           finder-test: build/clichetool
           finder-screenshot: "true"
