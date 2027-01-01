@@ -29,6 +29,9 @@ Release a host's registration when it hides so it cannot retain an assigned batc
 The anchor, History and resident editors put delivered batches in one FIFO. The desk opens one image per event turn
 and preserves each path's spelling, including combining characters. An explicit `--open` does not open History first.
 A request to quit pauses document opens. If an editor cancels Quit, restore anchor admission and wake the FIFO.
+Quit or restart waits while a discard question is due or open. A pending local close is a separate state.
+The offscreen Finder test starts with unsaved edits so the resident requests the question itself.
+It models Cancel before any close and checks for a new wake after consuming the delivery wakes.
 On actual shutdown, withdraw the hosts and revoke the anchor's Finder registration before pumping native completions.
 Keep the anchor itself alive through the final writes.
 

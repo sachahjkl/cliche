@@ -385,8 +385,12 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 		ed := memory.new(Editor) or { testing.expect(t, false, "allocate the editor"); return }
 		defer memory.free(ed, context.allocator)
 		EDITOR_ID :: u64(1) // Zero means the batch has no preferred editor.
-		ed.app, ed.id, ed.visible, ed.host.user = app, EDITOR_ID, true, ed
+		PICTURE_SIZE :: 32 // A crop of this picture makes the editor ask before discarding its changes.
+		ed.app, ed.id, ed.visible, ed.has_picture, ed.host.user = app, EDITOR_ID, true, true, ed
 		if !testing.expect(t, collections.append(&app.editors, ed) == .None) do return
+		edit_model_init(&ed.model, {PICTURE_SIZE, PICTURE_SIZE}, 1, nil, nil)
+		defer edit_model_destroy(&ed.model)
+		if !testing.expect(t, edit_crop_set(&ed.model, { { 0, 0 }, { PICTURE_SIZE / 2, PICTURE_SIZE } })) do return
 		app.history_window.host.user = app
 
 		ANCHOR_SIZE :: [1, 1] // Exercise Trame's queue without opening an AppKit window.
@@ -402,8 +406,9 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 		app_restart(app, settings = true)
 		testing.expect(t, app.updates.restart && app.updates.settings && !app.quit,
 			"restart waits for the editor")
-		app.resident.quit_editor = EDITOR_ID
-		ed.close_due = true
+		quit_follow(app)
+		if !testing.expect(t, app.resident.quit_editor == EDITOR_ID && ed.drop_due && !ed.close_due,
+			"the resident asks about unsaved edits before closing the editor") do return
 		if !testing.expect(t, platform.inject_open_batch(app.anchor, { WARM })) do return
 		editor_documents(&ed.host, platform.take_open_batch(app.anchor))
 		if !testing.expect(t, platform.inject_open_batch(app.anchor, { HISTORY })) do return
@@ -414,11 +419,13 @@ resident31_darwin_manual_scroll_commands_respect_the_history_dialog :: proc(t: ^
 		testing.expect(t, app.resident.quit_requested, "wait for the editor's decision")
 		testing.expect_value(t, app.resident.document_index, 0)
 		_ = platform.poll_events(app.anchor, false)
-		ed.close_due = false
+		testing.expect(t, !platform.events_waiting(app.anchor), "drain the earlier delivery wakes")
+		ed.drop_due = false // Model the completed Cancel without drawing a dialog.
 		quit_follow(app)
 		testing.expect(t, !app.resident.quit_requested && !app.quit && platform.events_waiting(app.anchor),
 			"cancelled Quit wakes delivery")
 		testing.expect(t, !app.updates.restart && !app.updates.settings, "cancelled restart leaves no relaunch request")
+		testing.expect(t, ed.visible && !ed.close_due && !ed.quit_approved, "cancel leaves the edited picture open")
 
 		expected: []struct { path: string, editor: u64 } = { { COLD, 0 }, { WARM, EDITOR_ID }, { HISTORY, 0 } }
 		if !testing.expect_value(t, collections.queue_len(&app.resident.documents), len(expected)) do return
