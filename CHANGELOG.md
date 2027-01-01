@@ -3,6 +3,17 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.40.3] - 2027-01-01 12:47
+
+### Added
+- **Seven-day trial.** The Licence page shows the time left. You can still save your work and close the application after the trial ends.
+
+### Changed
+- **Mac installation.** Finder shows Cliché beside the Applications folder. The background shows where to drag the app.
+
+### Fixed
+- **Single-line fields.** Text stays visible as you type. On Windows, the caret and selection stay aligned with the text while fonts load.
+
 ## [0.40.2] - 2027-01-01 05:05
 
 ### Fixed
@@ -653,6 +664,7 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
+[0.40.3]: https://github.com/sachahjkl/cliche/releases/tag/v0.40.3
 [0.40.2]: https://github.com/sachahjkl/cliche/releases/tag/v0.40.2
 [0.40.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.40.1
 [0.40.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.40.0
