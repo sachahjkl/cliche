@@ -172,7 +172,8 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 
 	// (this process is the one that runs: its log and its crash reports, before any thread starts, so that each has them;
 	// the settings a report gives are read first)
-	startup := App_Startup {.app, .owner}
+	licence_init(app, memory = CLICHE_SHOTS != "" || #config(TEST, false))
+	startup := App_Startup {.app, .owner, licence = licence_startup_options(&app.licence, first)}
 	#if target.OS == .Darwin {
 		if !tasks.run_startup(app_prepare, &startup) {
 			instance.owner_stop(&startup.owner)
@@ -196,7 +197,7 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	ctx.logger = program.logger
 	context    = ctx
 	#if target.OS != .Darwin {
-		if !tasks.run_startup(app_preferences_prepare, app) {
+		if !tasks.run_startup(app_storage_prepare, &startup) {
 			log.error("Cliche could not start its preference writer")
 			app_shutdown(app, program)
 			app_free(app)
@@ -231,7 +232,6 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	} else {
 		resident_start(app)
 	}
-	licence_init(app)
 	history_start(app)
 	#if target.OS == .Darwin {
 		workflows_loaded(app, app.resident.startup_workflows)
@@ -285,7 +285,19 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 }
 
 @(private = "file")
-App_Startup :: struct { app: ^App, owner: instance.Owner, program: host.Program_Start }
+App_Startup :: struct {
+	app:     ^App,
+	owner:   instance.Owner,
+	program: host.Program_Start,
+	licence: prefs_page.Licence_Options,
+}
+
+@(private = "file")
+app_storage_prepare :: proc(data: rawptr) {
+	startup := (^App_Startup)(data)
+	app_preferences_prepare(startup.app)
+	licence_checkpoint(startup.licence)
+}
 
 @(private)
 app_preferences_prepare :: proc(data: rawptr) {
@@ -349,7 +361,7 @@ app_prepare :: proc(data: rawptr) {
 			config.string_of(&app.prefs, prefs_page.KEYS_ALIASES_PREF))
 		recorder_init(&app.recorder)
 		editor_devtools_prepare_darwin(app, &app.resident.devtools)
-		app_preferences_prepare(app)
+		app_storage_prepare(startup)
 		prefs_page.themes_file_init(&app.themes_file, themes_file(), themes())
 		app.resident.palette_path   = palette_choices_path(PALETTE_CHOICES_FILE, false, heap)
 		app.resident.bundle         = platform.application_bundle_path(heap)

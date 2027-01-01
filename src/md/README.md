@@ -71,6 +71,13 @@ After a release, rebuild from the current master so a delayed notification canno
 Keep the film strip in the Cliché repository. The image contains the product name and installation text.
 Trame supplies the Finder layout. Keep the artwork outside the signed application.
 
+## Trial
+
+The resident can run without a history window. Its preferences worker checks the licence before the first window opens.
+Only a confirmed missing licence starts the seven-day trial. A pending activation or a read error leaves the trial untouched.
+The Licence page reuses the same store options and trial record. Only the page schedules further checks.
+Capture commands, temporary runs and screenshots skip the startup check. Expiry never blocks a save or shutdown.
+
 ## File Index
 
 - [features/darwin-resident.md](features/darwin-resident.md): the capture desk, application menus, Finder and instance ownership on macOS

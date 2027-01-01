@@ -198,6 +198,8 @@ restart_check :: proc(t: ^testing.T, test_case: Restart_Case) {
 	program.allocator  = os.heap_allocator()
 	program.executable = strings.clone(fixture.executable, program.allocator) or_else ""
 	program.launch     = restart_fixture_launch
+	testing.expect(t, app.licence.store == nil && app.licence.trial.run == nil, "no history window opened")
+	app.licence.trial = {ready = true, status = {state = .Expired}}
 	if test_case.restart { app_restart(app, settings = true) }
 	app_shutdown(app, &program)
 	ended = true
@@ -435,6 +437,7 @@ the_messages_of_an_installer :: proc(t: ^testing.T) {
 		}
 		if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return
 		if !testing.expect(t, history_window_open(app, headless = true)) do return
+		testing.expect(t, app.licence.options.store.memory && app.licence.options.trial.days == 7 && app.licence.trial.run == nil)
 		if !testing.expect(t, app.install.watch != 0 && app.install.mark_renderer != nil && app.install.running != "") do return
 		updates_start(app, "")
 		updater := app.updates.updater

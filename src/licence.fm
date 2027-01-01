@@ -1,33 +1,51 @@
 #module cliche
 
-// cliche's licence (trame:licence, trame docs/licence.md): a signed key, checked on this computer with no network. A
-// licence changes nothing of what cliche does: it says who supports it. The settings show it on the toolkit's Licence
-// page (prefs_page.Licence): its state, Buy a licence, a key to paste, a file to choose, Remove. The page's tasks answer
-// in the main window (the history's, where the settings are), so the store is opened with that window
-// (licence_attach); its file is touched only in those tasks, never on the interface's thread.
-
-prefs_page :: #import "trame:prefs_page"
+#import "std:os"
+#import "trame:licence"
+#import "trame:platform"
+#import "trame:prefs_page"
+#import "trame:trial"
 cliche_licence :: #import "licence"
 
-// Where a licence is bought: the site's pricing page.
 PRICING_URL :: "https://cliche.froment.software/pricing/"
 
-// `memory`: nothing read or written (the pictures of clichetool shots). Kept until the main window opens.
 licence_init :: proc(app: ^App, memory: bool = false) {
-	// (the options wait in the page's own state until licence_attach gives it its window)
-	app.licence.options.store.memory = memory
+	app.licence.options = {
+		store = {product = cliche_licence.PRODUCT, program = APP_FOLDER, .memory, accept_dev = #config(DEBUG, false)},
+		trial = {program = APP_FOLDER, days = 7},
+		name = APP_TITLE, pricing_url = PRICING_URL,
+		logo = #load("../assets/logo_256.png"), vendor = "Froment Software",
+	}
 }
 
-// The main window is open: the store, and its first read, answered in that window (it is hidden, never closed, until
-// the end).
+licence_startup_options :: proc(page: ^prefs_page.Licence, first: Command) -> prefs_page.Licence_Options {
+	if first.path != "" || page.pending != "" || page.busy || page.options.store.memory do return {}
+	if page.status.err != .None || page.status.registered do return {}
+	#partial switch first.verb {
+	case .Ping, .History, .Settings, .Workflows: return page.options
+	}
+	return {}
+}
+
+// The resident can run for days without a window. Only the page needs a running clock.
+licence_checkpoint :: proc(options: prefs_page.Licence_Options) {
+	if options.store.memory || options.trial.program == "" do return
+	store: licence.Store
+	licence.store_init(&store, options.store)
+	defer licence.store_destroy(&store)
+	status := licence.store_read(&store, os.heap_allocator())
+	defer licence.status_destroy(&status, os.heap_allocator())
+	if status.err != .None || status.stored || status.registered do return
+	clock: trial.Clock
+	_ = trial.checkpoint(&clock, options.trial)
+}
+
 licence_attach :: proc(app: ^App) {
 	if app.licence.store != nil do return
-	// (a debug build accepts the development pair: the tests and the pictures register with it)
-	prefs_page.licence_init(&app.licence, &app.history_window.host.state, {
-			store = {product = cliche_licence.PRODUCT, program = APP_FOLDER, memory = app.licence.options.store.memory, accept_dev = #config(DEBUG, false)},
-			name = APP_TITLE, pricing_url = PRICING_URL, owner = app.history_window.host.win,
-			logo = #load("../assets/logo_256.png"), vendor = "Froment Software", // (the licence card: its logo, its back)
-		})
+	if platform.is_offscreen(app.history_window.host.win) { licence_init(app, memory = true) }
+	options      := app.licence.options
+	options.owner = app.history_window.host.win
+	prefs_page.licence_init(&app.licence, &app.history_window.host.state, options)
 }
 
 // After the chores have stopped: no task holds the store any more.

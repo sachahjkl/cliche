@@ -1,0 +1,84 @@
+#+build linux
+#module cliche
+
+#import "std:os"
+#import "std:testing"
+#import "trame:licence"
+#import "trame:platform"
+#import "trame:signing"
+#import "trame:testkit"
+#import "trame:trial"
+
+@(test)
+resident_trial_without_history :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t    := (^testing.T)(data)
+			root := testkit.temp_folder(t, "cliche-trial")
+			if !testing.expect(t, len(root) > 0 && root[0] == '/') do return
+			config, had_config := os.lookup_env("XDG_CONFIG_HOME", context.temp_allocator)
+			state, had_state   := os.lookup_env("XDG_STATE_HOME", context.temp_allocator)
+			if !testing.expect_value(t, os.set_env("XDG_CONFIG_HOME", root), os.Error.None) do return
+			defer {
+				if had_config { _ = os.set_env("XDG_CONFIG_HOME", config) } else { _ = os.unset_env("XDG_CONFIG_HOME") }
+			}
+			if !testing.expect_value(t, os.set_env("XDG_STATE_HOME", root), os.Error.None) do return
+			defer {
+				if had_state { _ = os.set_env("XDG_STATE_HOME", state) } else { _ = os.unset_env("XDG_STATE_HOME") }
+			}
+			folder := path_join(root, APP_FOLDER)
+			if !testing.expect(t, platform.user_dir(.Config, APP_FOLDER, context.temp_allocator) == folder &&
+				platform.user_dir(.State, APP_FOLDER, context.temp_allocator) == folder) do return
+
+			app: App
+			licence_init(&app, memory = true)
+			page   := &app.licence
+			normal := Command {verb = .Ping}
+			testing.expect(t, licence_startup_options(page, normal).trial.program == "")
+			licence_init(&app)
+			testing.expect(t, licence_startup_options(page, {verb = .Screen}).trial.program == "")
+			testing.expect(t, licence_startup_options(page, {verb = .Open_Image, path = "photo.png"}).trial.program == "")
+			page.pending = "queued.clichelicence"
+			testing.expect(t, licence_startup_options(page, normal).trial.program == "")
+			page.pending = ""
+			page.busy    = true
+			testing.expect(t, licence_startup_options(page, normal).trial.program == "")
+			page.busy = false
+			options  := licence_startup_options(page, normal)
+			if !testing.expect(t, options.trial.program == APP_FOLDER && options.store.program == APP_FOLDER) do return
+			record := path_join(folder, "trial-v1")
+			key    := path_join(folder, "licence.clichelicence")
+			if !testing.expect_value(t, os.make_directory_all(key), os.Error.None) do return
+			licence_checkpoint(options)
+			testing.expect(t, !os.exists(record), "an unreadable licence cannot start a trial")
+			if !testing.expect_value(t, os.remove(key), os.Error.None) do return
+			if !testing.expect_value(t, os.write_entire_file(key, {}), os.Error.None) do return
+			licence_checkpoint(options)
+			testing.expect(t, !os.exists(record), "an invalid activation file cannot start a trial")
+			if !testing.expect_value(t, os.remove(key), os.Error.None) do return
+
+			licence_checkpoint(options)
+			if !testing.expect(t, os.exists(record) && !app.history_window.opened && page.store == nil && page.trial.run == nil) do return
+			clock: trial.Clock
+			testing.expect(t, trial.checkpoint(&clock, page.options.trial).state == .Trial)
+			first := clock.record.first
+			licence_checkpoint(options)
+			resumed: trial.Clock
+			testing.expect(t, trial.checkpoint(&resumed, page.options.trial).state == .Trial && resumed.record.first == first)
+
+			seed: [32]byte
+			public_key, valid := signing.public_key_of(seed, context.temp_allocator)
+			if !testing.expect(t, valid) do return
+			options.store.public_key = public_key
+			text, signed := licence.sign(options.store.product, seed, {edition = "supporter", name = "Test", email = "test@example.org", date = "2026-10-22", order = "TEST-1"}, context.temp_allocator)
+			if !testing.expect(t, signed) do return
+			store: licence.Store
+			licence.store_init(&store, options.store)
+			defer licence.store_destroy(&store)
+			if !testing.expect_value(t, licence.store_install(&store, text), licence.Error.None) do return
+			before := os.read_entire_file(record, context.temp_allocator) or { testing.fail_now(t, "read the trial"); return }
+			licence_checkpoint(options)
+			after  := os.read_entire_file(record, context.temp_allocator) or { testing.fail_now(t, "read the trial again"); return }
+			status := licence.store_read(&store, context.temp_allocator)
+			testing.expect(t, status.registered && string(before) == string(after))
+		}, t)
+}
