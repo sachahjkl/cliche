@@ -3,26 +3,6 @@
 All notable changes to cliche are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
-## [0.40.2] - 2027-01-01 04:35
-
-### Fixed
-- **Keep crash settings available through shutdown.** The crash report keeps the last successful preference snapshot. Cliche does not restart if it has no path to save preferences.
-- **Keep preference changes responsive**: Cliche prepares the crash report's preference snapshot on the writer thread.
-If a write fails, the report keeps the last good snapshot.
-- **Keep edits when leaving Settings**: Cliche saves the current field and stops applying the remaining import rows when you leave Settings or close History.
-- **Quit hides the windows promptly**: Cliche removes its windows while it finishes saving and closes in the background.
-- **Preferences save while Cliche is idle**: Large edits save even when no Cliche window is open.
-- **Keep the last recording in History**: When Cliche quits, it adds the recording after the pending History changes, even when the capture queue is full.
-This also applies while an image save is finishing.
-- **Save changes before restarting**: Cliche exits without relaunching if it cannot save the latest workflows or preferences.
-- **Responsive window closure**: Cliche keeps drawing the other windows while a closed editor, pin or overlay finishes its pending font work.
-It retries saving window state even when all windows are hidden.
-- **Finish updates before restarting**: On Linux and Windows, the updater saves the installed version as part of the update. Cliche can restart after you hide History without waiting for another update.
-It waits until you close any pins, including minimized pins.
-- **Responsive shutdown**: Cliche keeps processing desktop completions while it closes, and uses one time limit for the final writes.
-The same time limit also covers native window destruction.
-It starts as soon as the last editor answers, even if an image still needs to finish saving.
-
 ## [0.40.1] - 2026-12-31 18:25
 
 ### Added
@@ -653,7 +633,6 @@ The command line has `--install`, `--uninstall`, `--status` (what is installed, 
 - **The window closes again** with its close button.
 - **A recording of a region with an odd width or height is saved**: it failed with "the recording could not be saved".
 
-[0.40.2]: https://github.com/sachahjkl/cliche/releases/tag/v0.40.2
 [0.40.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.40.1
 [0.40.0]: https://github.com/sachahjkl/cliche/releases/tag/v0.40.0
 [0.39.1]: https://github.com/sachahjkl/cliche/releases/tag/v0.39.1
