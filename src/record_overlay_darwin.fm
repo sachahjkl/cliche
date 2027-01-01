@@ -2,6 +2,7 @@
 #module cliche
 
 #import "std:math"
+#import "std:memory"
 capture :: #import "trame:capture"
 host :: #import "trame:host"
 #import "trame:platform"
@@ -9,7 +10,7 @@ host :: #import "trame:host"
 
 // AppKit ignores mouse events for the entire outline. Only the compact control window takes clicks.
 Record_Outline :: struct {
-	host: host.Host,
+	host: ^host.Host,
 	opened, visible: bool,
 	surface_state:   Host_Surface_State,
 }
@@ -84,11 +85,16 @@ record_outline_show :: proc(app: ^App) -> bool {
 	area    := [4]int {int(out.x), int(out.y), int(out.w), int(out.h)}
 	if !outline.opened {
 		options := host.Open_Options {title = APP_TITLE + " recording outline", size = {area[2], area[3]}, overlay = true, overlay_area = area}
-		if !host.host_open(&outline.host, &app.shared, options, record_frame_build, app) do return false
+		window  := memory.new(host.Host) or { return false }
+		if !host.host_open(window, &app.shared, options, record_frame_build, app) {
+			memory.free(window, context.allocator)
+			return false
+		}
+		outline.host = window
 		// The lifetime of the exclusion must match the controls, even if AppKit requests a close.
 		outline.host.close_asked = proc(_: ^host.Host) {}
 		outline.opened = true
-		app_standard_follow(app, &outline.host)
+		app_standard_follow(app, outline.host)
 		outline.host.params = record_overlay_params
 		app_wake_add(app, outline.host.win)
 	} else if !platform.overlay_move(outline.host.win, area) {
@@ -96,22 +102,21 @@ record_outline_show :: proc(app: ^App) -> bool {
 	}
 	platform.set_input_region(outline.host.win, nil)
 	if !outline.visible {
-		app_host_show(&outline.host, &outline.surface_state)
+		app_host_show(outline.host, &outline.surface_state)
 		outline.visible = true
 	}
-	host.host_settle(&outline.host)
+	host.host_settle(outline.host)
 	return true
 }
 
 record_outline_close :: proc(app: ^App) {
 	outline := &app.record_overlay.outline
 	if !outline.opened do return
-	if app.shared.main == &outline.host {
-		if outline.visible { app_host_hide(&outline.host, &outline.surface_state) }
+	if app.shared.main == outline.host && !app.quit {
+		if outline.visible { app_host_hide(outline.host, &outline.surface_state) }
 		outline.visible = false
 		return
 	}
-	app_wake_remove(app, outline.host.win)
-	app_host_close(app, &outline.host)
+	app_host_retire(app, outline.host, outline.host, proc(data: rawptr) { memory.free((^host.Host)(data), context.allocator) })
 	outline^ = {}
 }

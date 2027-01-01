@@ -1,0 +1,68 @@
+#module cliche
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "trame:config"
+#import "trame:host"
+#import "trame:prefs_page"
+#import "trame:tasks"
+#import "trame:update"
+
+@(test)
+updates_use_the_startup_path_with_a_full_capture_queue :: proc(t: ^testing.T) {
+	// A store path exercises executable forwarding without starting network work.
+	EXECUTABLE :: "/nix/store/cliche-updater-test/bin/cliche"
+	BOUND :: 5 * time.Second
+
+	app := memory.new(App) or { testing.fail_now(t, "cannot allocate Cliche"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs)
+	prefs_page.install_init(&app.install, &app.prefs, setup_options())
+	app.history_window.visible = true
+	app.flow   = Flow_Idle {}
+	app.record = Record_Idle {}
+	program   := host.Program_Start {executable = EXECUTABLE}
+	defer {
+		// The fixture's store path is borrowed and never launched.
+		program.executable  = ""
+		app.updates.restart = false
+		app_shutdown(app, &program)
+		app_free(app)
+	}
+	if !testing.expect(t, worker_start(&app.worker, nil, nil)) do return
+
+	for _ in 0..<WORKER_WORK_LIMIT { if !testing.expect(t, worker_send(&app.worker, Job_Thumbnail {})) do return }
+
+	updates_start(app, program.executable)
+	updater := app.updates.updater
+	if !testing.expect(t, updater != nil) do return
+	testing.expect_value(t, updater.options.exe, EXECUTABLE)
+	testing.expect_value(t, update.status(updater).phase, update.Phase.Managed)
+	testing.expect(t, app.updates.options.install == &app.install && app.install.options.identity.manifest_name != "")
+	testing.expect(t, updater.options.placement.record != nil && updater.options.placement.user == rawptr(&app.updates.location))
+	testing.expect_value(t, app.updates.location.identity.manifest_name, app.install.options.identity.manifest_name)
+
+	updates_follow_status(app, true, {phase = .Installed, version = "2.0.0", serial = 1})
+	testing.expect_value(t, intrinsics.atomic_load(&app.worker.work.available), u64(0))
+	testing.expect(t, app.updates.restart_when_idle && !app.quit, "leave History open with a full queue")
+
+	pool := &app.worker.work.pool
+	if !testing.expect(t, tasks.wait_rest(pool, BOUND)) do return
+	app_results(app)
+	{
+		// Keep any newly admitted work in the queue while we inspect its slots.
+		sync.mutex_lock(&pool.lock)
+		defer sync.mutex_unlock(&pool.lock)
+		before := intrinsics.atomic_load(&app.worker.work.available)
+		updates_follow(app)
+		testing.expect(t, before != 0 && intrinsics.atomic_load(&app.worker.work.available) == before,
+			"an update does not submit a record to the capture worker")
+	}
+	app_request_quit(app)
+	updates_follow(app)
+	testing.expect(t, app.quit && !app.updates.restart, "an explicit quit takes priority")
+}

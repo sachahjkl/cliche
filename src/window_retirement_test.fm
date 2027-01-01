@@ -1,0 +1,279 @@
+#module cliche
+
+#import "base:target"
+#import "std:memory"
+#import "std:sync"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "std:threads"
+#import "trame:config"
+#import "trame:host"
+#import "trame:platform"
+#import "trame:tasks"
+#import "trame:testkit"
+#import "trame:ui"
+
+@(test)
+offscreen_close_refusal_keeps_the_owner_and_its_observers :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(t, "cannot allocate Cliche"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs)
+	window, sibling: host.Host
+	program: host.Program_Start
+	defer { app_shutdown(app, &program); app_free(app) }
+	defer if window.win != nil { app_host_retire(app, &window) }
+	defer if sibling.win != nil { app_host_retire(app, &sibling) }
+	if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return
+	// No drawing is needed to exercise a shared offscreen renderer.
+	OFFSCREEN_SIZE :: [32, 32]
+	build :: proc(_: ^host.Host, _: [2]f32) {}
+	released := false
+	release :: proc(_: ^App, h: ^host.Host) { (^bool)(h.user)^ = true }
+	if !testing.expect(t, host.host_open(&window, &app.shared, { title = "Close refusal", size = OFFSCREEN_SIZE, headless = true },
+			build, &released)) do return
+	app_standard_follow(app, &window)
+	app_wake_add(app, window.win)
+	original_window := window.win
+	{
+		gate := platform.frame_gate()
+		token, entered := platform.frame_gate_begin(gate, .Full)
+		if !testing.expect(t, entered) do return
+		defer platform.frame_gate_end(gate, token)
+		testing.expect(t, !app_host_close(app, &window, release))
+		testing.expect(t, window.win == original_window && window.close_phase == .Open, "Trame refuses a close during a frame")
+		testing.expect(t, app.standards.count == 1 && app.wakes.count == 1, "refusal leaves both observers attached")
+	}
+	if !testing.expect(t, host.host_open(&sibling, &app.shared, { title = "Close refusal sibling", size = OFFSCREEN_SIZE, headless = true }, build)) do return
+	testing.expect(t, !app_host_close(app, &window, release), "the owner cannot destroy the renderer under the sibling")
+	testing.expect(t, !released && window.win == original_window && app.standards.count == 1 && app.wakes.count == 1,
+		"keep the application owner and both observers when retirement cannot finish")
+	if !testing.expect(t, app_host_close(app, &sibling)) do return
+	testing.expect(t, app_host_close(app, &window, release) && released)
+	testing.expect(t, window.win == nil && app.standards.count == 0 && app.wakes.count == 0, "a later close releases both observers")
+}
+
+@(test)
+editor_retirement_keeps_the_surviving_window_active :: proc(t: ^testing.T) {
+	BOUND :: 2 * time.Second
+	app := memory.new(App) or { testing.fail_now(t, "cannot allocate Cliche"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs)
+	app.settings = prefs_read(&app.prefs)
+	app_keymap_start(app)
+	views_start(app, "")
+	program: host.Program_Start
+	defer { app_shutdown(app, &program); app_free(app) }
+
+	if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return
+	survivor := editor_open(app, headless = true)
+	closing  := editor_open(app, headless = true)
+	if !testing.expect(t, survivor != nil && closing != nil, "open two offscreen editors") do return
+	editor_show(survivor)
+	survivor.host.build = proc(h: ^host.Host, _: [2]f32) { (^Editor)(h.user).palette_version += 1 }
+
+	Borrow :: struct {
+		state:     ^ui.State,
+		release:   sync.Sema,
+		timed_out: Atomic(bool),
+	}
+	borrow := Borrow {state = &closing.host.state}
+	sync.wait_group_add(&borrow.state.font_jobs, 1)
+	worker := threads.create_and_start_with_data(&borrow, proc(data: rawptr) {
+			borrow := (^Borrow)(data)
+			borrow.timed_out.store(!sync.sema_wait_with_timeout(&borrow.release, BOUND), .Release)
+			sync.wait_group_done(&borrow.state.font_jobs)
+		})
+	if !testing.expect(t, worker != nil, "start the font borrow fixture") {
+		sync.wait_group_done(&borrow.state.font_jobs)
+		return
+	}
+	defer threads.destroy(worker)
+
+	editor_dispose(closing)
+	app_retire_reap(app)
+	testing.expect(t, app.retiring.count == 1 && app.retiring.data[0].host == &closing.host, "keep the borrowed editor")
+	frames := survivor.palette_version
+	host.host_frame(&survivor.host)
+	testing.expect(t, survivor.palette_version > frames && survivor.visible, "the survivor builds while the borrow remains")
+	testing.expect(t, !borrow.timed_out.load(.Acquire), "closing did not wait for the font borrow")
+	sync.sema_post(&borrow.release)
+	threads.join(worker)
+	app_retire_reap(app)
+	testing.expect(t, app.retiring.count == 0 && app.shared.main == &survivor.host, "finish without releasing the surviving renderer")
+}
+
+@(test)
+resident_shutdown_drains_a_retired_window_on_its_worker :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(t, "cannot allocate Cliche"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs)
+	app.settings = prefs_read(&app.prefs)
+	app_keymap_start(app)
+	views_start(app, "")
+	defer app_free(app)
+	program: host.Program_Start
+
+	if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return
+	ed := editor_open(app, headless = true)
+	if !testing.expect(t, ed != nil, "open an offscreen editor") {
+		app_shutdown(app, &program)
+		return
+	}
+	Borrow :: struct { state: ^ui.State, retired_off_interface: bool }
+	borrow := Borrow {state = &ed.host.state}
+	borrow.state.posts.on_drop = proc(data: rawptr, _: u64) {
+		borrow := (^Borrow)(data)
+		borrow.retired_off_interface = !platform.is_main_thread()
+		sync.wait_group_done(&borrow.state.font_jobs)
+	}
+	sync.wait_group_add(&borrow.state.font_jobs, 1)
+	if !testing.expect(t, ui.post(borrow.state, proc(_: rawptr, _: u64) { assert(false) }, &borrow)) {
+		sync.wait_group_done(&borrow.state.font_jobs)
+		app_shutdown(app, &program)
+		return
+	}
+	editor_dispose(ed)
+	app_shutdown(app, &program)
+	testing.expect(t, borrow.retired_off_interface, "the shutdown worker releases the borrow")
+	testing.expect(t, app.retiring.count == 0 && app.shared.main == nil, "the interface finishes the last host")
+}
+
+@(test)
+retired_storage_retries_with_no_visible_window :: proc(t: ^testing.T) {
+	for wait_another_turn in ([2]bool { true, false }) {
+		retired_storage_fixture(t, wait_another_turn)
+	}
+}
+
+@(private = "file")
+retired_storage_fixture :: proc(t: ^testing.T, wait_another_turn: bool) {
+	app := memory.new(App) or { testing.fail_now(t, "cannot allocate Cliche"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	program: host.Program_Start
+	defer app_free(app)
+	ended := false
+	defer if !ended { app_shutdown(app, &program) }
+
+	Fixture :: struct { app: ^App, test: ^testing.T, pool: ^tasks.Pool }
+	fixture := Fixture {.app, test = t}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture     := (^Fixture)(data)
+			fixture.pool = ui.chores()
+			folder      := testkit.temp_folder(fixture.test, "cliche-retired-storage")
+			detached: ui.Views
+			ui.views_init(&detached, {path = path_join(folder, "views.txt")})
+			ui.views_destroy_begin(&detached, &fixture.app.storage_close)
+		}, &fixture) do return
+	pool := fixture.pool
+	if !testing.expect(t, pool != nil && app.storage_close.head != nil, "detach a real view store") do return
+
+	// Take the wait path without blocking the test on a missing retry deadline.
+	app.worker.more_results = true
+	sync.mutex_lock(&pool.lock)
+
+	for _ in 0..<ui.POST_CAPACITY_DEFAULT { _ = ui.chore_submit(proc(_: rawptr) {}, nil) }
+
+	full := !ui.chore_submit(proc(_: rawptr) {}, nil)
+	app_wait(app)
+	sync.mutex_unlock(&pool.lock)
+	testing.expect(t, full && app.storage_close.head != nil, "retain a refused transfer")
+	testing.expect(t, platform.wait_deadline_pending(), "retry even with no visible or retired window")
+
+	if wait_another_turn {
+		// Wait for capacity, then take the next turn without a window event.
+		if !testing.expect(t, tasks.wait_rest(pool, testkit.AWAIT_LIMIT)) do return
+		app_wait(app)
+		testing.expect(t, app.storage_close.head == nil && !platform.wait_deadline_pending(), "stop retries after transfer")
+	}
+	app_shutdown(app, &program)
+	ended = true
+	testing.expect(t, app.storage_close.head == nil && !platform.wait_deadline_pending(), "finish retained storage even on immediate quit")
+}
+
+@(test)
+resident_shutdown_keeps_the_watchdog_armed_during_window_destruction :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(t, "cannot allocate Cliche"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs)
+	app.settings = prefs_read(&app.prefs)
+	app_keymap_start(app)
+	views_start(app, "")
+	program: host.Program_Start
+	defer app_free(app)
+	ended := false
+	defer if !ended { app_shutdown(app, &program) }
+
+	if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return
+	editor    := editor_open(app, headless = true)
+	app.anchor = platform.open_window_offscreen("Shutdown fixture", {1, 1})
+	if !testing.expect(t, editor != nil && app.anchor != nil) do return
+
+	Probe :: struct {
+		previous:      proc(w: ^platform.Window, user: rawptr),
+		previous_user: rawptr,
+		destroyed, refused: bool,
+	}
+	destroy :: proc(window: ^platform.Window, data: rawptr) {
+		probe    := (^Probe)(data)
+		deadline := time.monotonic_advance(time.monotonic_now(), testkit.AWAIT_LIMIT)
+		probe.destroyed = true
+		probe.refused   = !platform.shutdown_begin(deadline)
+		if !probe.refused { platform.shutdown_end() }
+		if probe.previous != nil { probe.previous(window, probe.previous_user) }
+	}
+	between_phases, last: Probe
+	between_phases.previous, between_phases.previous_user = platform.window_on_destroy(editor.host.win, destroy, &between_phases)
+	last.previous, last.previous_user = platform.window_on_destroy(app.anchor, destroy, &last)
+	Withdrawal :: struct { app: ^App, editor: ^Editor, before_drop: bool }
+	withdrawal := Withdrawal {.app, .editor}
+	editor.host.state.posts.on_drop = proc(data: rawptr, _: u64) {
+		probe := (^Withdrawal)(data)
+		host  := &probe.editor.host
+		probe.before_drop = host.win != nil && host.hidden && host.close_phase == .Withdrawn &&
+		host.win.on_frame == nil && probe.app.anchor != nil
+	}
+	if !testing.expect(t, ui.post(&editor.host.state, proc(_: rawptr, _: u64) { assert(false) }, &withdrawal)) do return
+	#if target.OS == .Darwin { app.record = Record_Ready { .Gif } }
+
+	expired := app_shutdown_before(app, &program, time.monotonic_now())
+	if !testing.expect_value(t, expired, Shutdown_Result.Refused) {
+		ended = true
+		return
+	}
+	deadline := time.monotonic_advance(time.monotonic_now(), SHUTDOWN_BOUND)
+	{
+		if !testing.expect(t, platform.shutdown_begin(deadline)) do return
+		defer platform.shutdown_end()
+		result := app_shutdown_before(app, &program, deadline)
+		if !testing.expect_value(t, result, Shutdown_Result.Refused) {
+			ended = true
+			return
+		}
+		if !testing.expect(t, !app.quit && !between_phases.destroyed && !last.destroyed &&
+			editor.host.win != nil && editor.host.win.on_frame != nil, "refusal leaves the resident and its windows available") {
+			ended = true
+			return
+		}
+		#if target.OS == .Darwin {
+			testing.expect_value(t, app.record, Record_Flow(Record_Ready {.Gif}))
+		}
+	}
+	result := app_shutdown_before(app, &program, deadline)
+	ended   = true
+	if !testing.expect_value(t, result, Shutdown_Result.Complete) do return
+	testing.expect(t, withdrawal.before_drop, "withdraw the host before dropping replies and keep the anchor alive")
+	testing.expect(t, between_phases.destroyed && between_phases.refused, "the editor destructor is covered between worker phases")
+	testing.expect(t, last.destroyed && last.refused, "the last native destructor is still covered")
+	#if target.OS == .Darwin {
+		testing.expect_value(t, app.record, Record_Flow(Record_Idle {}))
+	}
+
+	if testing.expect(t, platform.shutdown_begin(deadline), "the resident releases the watchdog at the end") {
+		platform.shutdown_end()
+	}
+}

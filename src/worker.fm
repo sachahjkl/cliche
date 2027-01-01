@@ -44,7 +44,7 @@ Job_Save_As :: struct { editor: u64, shot: Shot, path: string, format: Save_Form
 // An editor's Upload (Editor.id): the picture to the host named `uploader` ("": the built-in one), the file's name from
 // `pattern`; owned by the job.
 Job_Upload :: struct { editor: u64, shot: Shot, uploader, pattern: string }
-Job_Write :: struct { path, text: string } // a file written whole (the preferences, the workflows); owned
+Job_Write :: struct { path, text: string, workflow: bool } // a file written whole; path and text owned
 Job_Workflows_Load :: struct {} // the workflows' file, read at the start
 Job_Picture\ _Load :: struct { path: string, workflow: u64 } // a PNG of the history decoded, for a preview run of `workflow`; owned
 Job_Uploaders :: struct {} // the uploaders found, for the settings
@@ -54,9 +54,8 @@ Job_Delete_Uploader :: struct { file: string } // a custom .sxcu file removed fr
 Job_Open_Folder :: struct { folder: string } // the save folder in the file manager ("": the default); owned
 Job_Integrate :: struct { menu, autostart: bool } // cliche's launcher and its start with the session
 Job_Setup_Facts :: struct {} // whether this cliche is the installed copy
-Job_Setup_Updated :: struct { version: string } // an update in place: the install's manifest and record say it (owned)
 
-Job :: union { Job_History, Job_Open, Job_Grab, Job_Crop, Job_Save, Job_Save_As, Job_Upload, Job_Copy_Encode, Job_Clipboard_Text, Job_Clipboard_Read, Job_Write, Job_Node, Job_Thumbnail, Job_Workflows_Load, Job_Picture_Load, Job_Open_Folder, Job_Integrate, Job_Uploaders, Job_Import_Uploader, Job_Save_Uploader, Job_Delete_Uploader, Job_Setup_Facts, Job_Setup_Updated, Job_Run_Input, Job_Combine, Job_Scroll_Frame, Job_Scroll_End }
+Job :: union { Job_History, Job_Open, Job_Grab, Job_Crop, Job_Save, Job_Save_As, Job_Upload, Job_Copy_Encode, Job_Clipboard_Text, Job_Clipboard_Read, Job_Write, Job_Node, Job_Thumbnail, Job_Workflows_Load, Job_Picture_Load, Job_Open_Folder, Job_Integrate, Job_Uploaders, Job_Import_Uploader, Job_Save_Uploader, Job_Delete_Uploader, Job_Setup_Facts, Job_Run_Input, Job_Combine, Job_Scroll_Frame, Job_Scroll_End }
 
 // An empty folder leaves the previous destination intact when a capture reports a backend change.
 Result_Opened :: struct { error: capture.Error, backend: capture.Backend, default_folder: string }
@@ -127,8 +126,9 @@ Worker :: struct {
 	started:     bool, // (an editor of clichetool shots has none: the user's preferences are not its)
 	closing:     bool, // The owner has sealed admission before taking the final snapshot.
 	final_write: Job_Write,
-	stopping:    bool, // Publishes drain to both pools.
-	drain:       bool,
+	final_history: History_Add,
+	stopping:      bool, // Publishes drain to both pools.
+	drain:         bool,
 	end_countdown: sync.Sema,
 	work_items:    [WORKER_WORK_LIMIT]Worker_Item,
 	copy_items:    [WORKER_COPY_LIMIT]Worker_Item,
@@ -146,7 +146,8 @@ Worker :: struct {
 	scroll:        Scroll_Stitch, // the scrolling capture's stitch
 	session:       ^capture.Session,
 	session_error: capture.Error,
-	reported_backend: capture.Backend,
+	reported_backend:      capture.Backend,
+	workflow_write_failed: bool, // The last workflow write, read by shutdown only after the join.
 }
 
 @(private)
@@ -207,9 +208,9 @@ worker_start :: proc(w: ^Worker, wake: proc(user: rawptr), wake_user: rawptr) ->
 	return true
 }
 
-// The window has stopped submitting work. Close thread-local resources after the last accepted write.
-worker_stop :: proc(w: ^Worker, drain: bool = false) {
-	if !w.started do return
+// The window has stopped submitting work. Close thread-local resources and report the last workflow write.
+worker_stop :: proc(w: ^Worker, drain: bool = false, saves: ^Saves = nil) -> bool {
+	if !w.started do return true
 	w.started = false
 	w.drain   = drain
 	intrinsics.atomic_store(&w.stopping, true)
@@ -228,6 +229,9 @@ worker_stop :: proc(w: ^Worker, drain: bool = false) {
 				if written, ok := item.result.(Result_Written); ok && !written.ok {
 					log.errorf("{} cannot be written", written.path)
 				}
+				if saved, ok := item.result.(Result_Saved); ok && saves != nil {
+					save_shutdown_reply(saves, saved)
+				}
 			}
 			result_free(&item.result)
 			item = {}
@@ -242,6 +246,10 @@ worker_stop :: proc(w: ^Worker, drain: bool = false) {
 	w.closing       = false
 	w.end_countdown = {}
 	w.session_error, w.reported_backend = {}, {}
+
+	workflows_saved        := !w.workflow_write_failed
+	w.workflow_write_failed = false
+	return workflows_saved
 }
 
 // The window owns admission and delivery. It hands that ownership to shutdown after the loop stops.
@@ -270,6 +278,17 @@ worker_send :: proc(w: ^Worker, j: Job) -> bool {
 // The same owner that submitted jobs seals both pools before preparing the final write.
 worker_close_admission :: proc(w: ^Worker) {
 	if w.started { w.closing = true }
+}
+
+// Transfer the terminal recording without using a slot for a reply the interface will not read.
+worker_history_on_close :: proc(w: ^Worker, add: History_Add) -> bool {
+	if w.started && !w.closing && w.final_history.entry.id == 0 {
+		w.final_history = add
+		return true
+	}
+	discarded := Job_History(add)
+	history_job_free(&discarded)
+	return false
 }
 
 // Transfer one snapshot to the reserved cleanup callback. Refusal also consumes it.
@@ -371,11 +390,26 @@ worker_item_run :: proc(data: rawptr) {
 @(private = "file")
 worker_close :: proc(data: rawptr) {
 	w := (^Worker)(data)
+	if w.final_history.entry.id != 0 {
+		add := Job_History(w.final_history)
+		w.final_history = {}
+		if w.drain {
+			result, _ := history_job_run(&w.history, add, load_before_add = true)
+			if added, ok := result.(History_Added); !ok || !added.ok {
+				log.errorf("The last recording cannot be added to History: {}", w.history.path)
+			}
+			history_result_free(&result)
+		} else {
+			history_job_free(&add)
+		}
+	}
 	if w.final_write.path != "" {
 		write        := w.final_write
 		w.final_write = {}
-		if w.drain && !write_file(write.path, transmute([]u8) write.text) {
-			log.errorf("{} cannot be written during shutdown", write.path)
+		if w.drain {
+			ok := write_file(write.path, transmute([]u8) write.text)
+			if write.workflow { w.workflow_write_failed = !ok }
+			if !ok { log.errorf("{} cannot be written during shutdown", write.path) }
 		}
 		memory.free(write.path, context.allocator)
 		memory.free(write.text, context.allocator)
@@ -462,6 +496,7 @@ worker_do :: proc(item: ^Worker_Item, open: proc(Allocator) -> (^capture.Session
 		#if target.OS == .Darwin { return clipboard_read_work(v.work) }
 	case Job_Write:
 		ok := write_file(v.path, transmute([]u8) v.text)
+		if v.workflow { w.workflow_write_failed = !ok }
 		memory.free(v.text, context.allocator)
 		return Result_Written {ok, v.path}
 	case Job_Node:
@@ -511,10 +546,6 @@ worker_do :: proc(item: ^Worker_Item, open: proc(Allocator) -> (^capture.Session
 		return Result_Integrated {problem != "" ? (strings.clone(problem, context.allocator) or_else ""): ""}
 	case Job_Setup_Facts:
 		return Result_Setup_Facts {installed = setup.facts(setup_options()).running_it}
-	case Job_Setup_Updated:
-		ok, why := setup.updated(setup_options(), v.version)
-		memory.free(v.version, context.allocator)
-		return Result_Integrated {ok ?"": (strings.concatenate([]string {"the update is in place, but ", why}, context.allocator) or_else "")}
 	}
 	return nil
 }
@@ -637,8 +668,6 @@ job_free :: proc(j: ^Job) {
 		memory.free(v.folder, context.allocator)
 	case Job_History:
 		history_job_free(&v)
-	case Job_Setup_Updated:
-		memory.free(v.version, context.allocator)
 	}
 }
 

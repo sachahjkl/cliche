@@ -73,8 +73,9 @@
 		if !testing.expect(t, history_window_open(app, headless = true), "open the shared History and Preferences host") do return nil
 		testing.cleanup(t, proc(data: rawptr) {
 				app := (^App)(data)
-				history_window_free(app)
-				app_host_close(app, &app.history_window.host)
+				app_host_close_required(app, &app.history_window.host, proc(app: ^App, _: ^host.Host) {
+						history_window_free(app)
+					})
 			}, app)
 		history_window_show(app)
 		return app

@@ -1,0 +1,190 @@
+#module cliche
+
+#import "base:target"
+#import "std:log"
+#import "std:memory"
+#import "std:os"
+time :: #import "std:temporal"
+config :: #import "trame:config"
+host :: #import "trame:host"
+instance :: #import "trame:instance"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:ui"
+
+// Allow native completions and final writes without holding the profile indefinitely.
+@(private) SHUTDOWN_BOUND :: 60 * time.Second
+
+@(private)
+Shutdown_Result :: enum { Refused, Failed, Complete }
+
+@(private = "file")
+App_Shutdown :: struct {
+	app:     ^App,
+	program: ^host.Program_Start,
+	preferences_saved, workflows_saved: bool,
+}
+
+app_shutdown :: proc(app: ^App, program: ^host.Program_Start) {
+	deadline := time.monotonic_advance(time.monotonic_now(), SHUTDOWN_BOUND)
+	switch app_shutdown_before(app, program, deadline) {
+	case .Complete: return
+	case .Refused: log.error("Cliche could not start the shutdown watchdog")
+	case .Failed:
+	}
+	os.exit(1)
+}
+
+// Only an admission refusal leaves the whole resident available for retry at the same deadline.
+@(private)
+app_shutdown_before :: proc(app: ^App, program: ^host.Program_Start, deadline: time.Monotonic_Instant) -> Shutdown_Result {
+	if !platform.shutdown_begin(deadline) do return .Refused
+	defer platform.shutdown_end()
+
+	shutdown := App_Shutdown {.app, .program}
+	app.quit  = true
+	instance.serve_closing_begin(app.server)
+	app_scroll_stop_sampling(app)
+	platform.wait_deadline_clear(&app.retiring)
+	#partial switch _ in app.record {
+	case Record_Starting, Record_Recording: app_record_stop(app, user_action = false)
+	}
+	#if target.OS == .Darwin {
+		// The selection can hide a window. Leave it active until the watchdog owns teardown.
+		#partial switch _ in app.record {
+		case Record_Choosing: app_region_cancelled(app)
+		case Record_Ready: app_record_drop_selection(app)
+		}
+		shutdown_native_begin_darwin(app)
+	}
+	host.hosts_withdraw(&app.shared)
+	#if target.OS != .Darwin { prefs_page.install_end_begin(&app.install) }
+	#if target.OS != .Linux { app_shortcuts_stop(app) }
+
+	recording := app.recorder.busy
+	quiesce   := recording
+	// The Finder listener can still publish until its explicit-port worker joins.
+	#if target.OS == .Darwin { quiesce = quiesce || app.resident.devtools.second.port != 0 }
+	if quiesce && !shutdown_phase(&shutdown, shutdown_recording, "recording and listener") do return .Failed
+	#if target.OS == .Darwin { editor_devtools_stop_begin_darwin(&app.resident.devtools) }
+	if recording { app_record_messages(app) }
+	#if target.OS == .Darwin { platform.darwin_close_panels(app.anchor) }
+
+	if !shutdown_phase(&shutdown, shutdown_join, "workers") do return .Failed
+
+	app_windows_close_begin(app)
+	if app.retiring.count > 0 {
+		if !shutdown_phase(&shutdown, proc(data: rawptr) { app_retire_wait((^App_Shutdown)(data).app) }, "windows") do return .Failed
+	}
+
+	for app.retiring.count > 0 {
+		before := app.retiring.count
+		app_retire_reap(app)
+		if app.retiring.count == before {
+			log.error("Cliche could not finish retiring its windows")
+			return .Failed
+		}
+	}
+
+	// The native pump can still call back while the worker closes the program log.
+	ctx       := context
+	ctx.logger = {}
+	context    = ctx
+	if !shutdown_phase(&shutdown, shutdown_finish, "storage") do return .Failed
+
+	#if target.OS == .Darwin { _ = platform.set_resident_window(nil) }
+	if app.anchor != nil { platform.destroy_window(app.anchor) }
+	return .Complete
+}
+
+@(private = "file")
+shutdown_phase :: proc(shutdown: ^App_Shutdown, work: proc(rawptr), phase: string) -> bool {
+	if platform.run_shutdown(work, shutdown) do return true
+	ctx       := context
+	ctx.logger = shutdown.program.logger
+	context    = ctx
+	log.errorf("Cliche could not start the shutdown worker ({})", phase)
+	return false
+}
+
+@(private = "file")
+shutdown_recording :: proc(data: rawptr) {
+	app := (^App_Shutdown)(data).app
+	#if target.OS == .Darwin { editor_devtools_stop_startup_darwin(&app.resident.devtools) }
+	if app.recorder.busy { recorder_join(&app.recorder, keep_messages = true) }
+}
+
+@(private = "file")
+shutdown_join :: proc(data: rawptr) {
+	shutdown  := (^App_Shutdown)(data)
+	app       := shutdown.app
+	ctx       := context
+	ctx.logger = shutdown.program.logger
+	context    = ctx
+	auto_capture_stop(&app.auto_capture)
+	updates_stop(app)
+	#if target.OS == .Linux { app_shortcuts_stop(app) }
+	recorder_join(&app.recorder)
+	#if target.OS == .Darwin { editor_devtools_stop_finish_darwin(&app.resident.devtools) }
+	relaunch := app.updates.restart || shutdown.program.restart
+	#if target.OS != .Darwin { relaunch = relaunch || app.install.launch != "" }
+	if relaunch { worker_close_admission(&app.worker) } else { workflows_save(app, shutting_down = true) }
+	writes_saved := worker_stop(&app.worker, drain = true, saves = &app.saves)
+	shutdown.workflows_saved = !relaunch || workflows_save_before_relaunch(app, writes_saved)
+	#if target.OS == .Darwin { clipboard_receipts_retire(app) }
+	shutdown.preferences_saved = shutdown_preferences_save(app, shutdown.program)
+	// Keep the window states alive until the last drop callback returns.
+	if !ui.chores_stop(bound = 0) || !shutdown_posts_discard(app) {
+		log.error("Cliche could not finish the pending window tasks")
+		os.exit(1)
+	}
+	saves_destroy(&app.saves)
+	workflows_stop(app)
+	if app.has_desktop { desktop_free(&app.desktop) }
+}
+
+@(private)
+shutdown_preferences_save :: proc(app: ^App, program: ^host.Program_Start) -> bool {
+	saved := config.user_writer_stop(&app.prefs_writer, &app.prefs)
+	if app.prefs_path == "" { log.error("Cliche has no path for saving preferences") }
+	else if !saved { log.errorf("{} cannot be written", app.prefs_path) }
+	else { return true }
+	// Prevent a queued restart while leaving its owned arguments for program_end to free.
+	program.restart = false
+	return false
+}
+
+@(private = "file")
+shutdown_posts_discard :: proc(app: ^App) -> bool {
+	for window := app.shared.hosts; window != nil; window = window.next {
+		if !ui.post_discard_closed(&window.state) do return false
+	}
+
+	return true
+}
+
+@(private = "file")
+shutdown_finish :: proc(data: rawptr) {
+	shutdown  := (^App_Shutdown)(data)
+	app       := shutdown.app
+	ctx       := context
+	ctx.logger = shutdown.program.logger
+	context    = ctx
+	ui.storage_close_finish(&app.storage_close)
+	#if target.OS != .Darwin { prefs_page.install_end_finish(&app.install) }
+	prefs_page.themes_file_destroy(&app.themes_file)
+	licence_destroy(app)
+	instance.serve_stop(app.server)
+	if shutdown.preferences_saved && shutdown.workflows_saved {
+		#if target.OS != .Darwin { prefs_page.install_launch(&app.install) }
+		updates_restart_after_exit(app, shutdown.program)
+	} else {
+		shutdown.program.restart = false
+		#if target.OS != .Darwin {
+			allocator := app.install.allocator.procedure != nil ?app.install.allocator: context.allocator
+			memory.free(app.install.launch, allocator)
+			app.install.launch = ""
+		}
+	}
+	host.program_end(shutdown.program)
+}

@@ -1,8 +1,17 @@
 #module cliche
 
 fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
 #import "std:strings"
 #import "std:testing"
+#import "trame:config"
+#import "trame:host"
+#import "trame:platform"
+#import "trame:prefs_page"
+#import "trame:testkit"
+#import "trame:testkit/session"
+#import "trame:ui"
 
 // Every preference has its line in docs/configuration.md: a setting nobody can read about does not exist for the user.
 @(test)
@@ -11,5 +20,99 @@ every_preference_is_documented :: proc(t: ^testing.T) {
 
 	for d in PREF_DEFS {
 		testing.expectf(t, strings.contains(doc, fmt.temp("| `{}` |", d.name)), "{} is in docs/configuration.md", d.name)
+	}
+}
+
+@(test)
+settings_direct_exit_commits_the_field_and_cancels_the_import :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(t, "allocate Cliche"); return }
+	testing.cleanup(t, proc(data: rawptr) {
+			app := (^App)(data)
+			program: host.Program_Start
+			app_shutdown(app, &program)
+			app_free(app)
+			memory.free(app, context.allocator)
+		}, app)
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs)
+	app.settings = prefs_read(&app.prefs)
+	app_keymap_start(app)
+	licence_init(app, memory = true)
+	views_start(app, "")
+
+	Prepare :: struct { test: ^testing.T, path: string, written: bool }
+	prepare := Prepare {test = t}
+	defer memory.free(prepare.path, os.heap_allocator())
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			prep     := (^Prepare)(data)
+			_         = ui.chores()
+			folder   := testkit.temp_folder(prep.test, "cliche-settings-exit")
+			prep.path = path_join(folder, "preferences.txt", os.heap_allocator())
+			// Fill two 16-row import batches so the last row is still pending when the test leaves Preferences.
+			IMPORT_FILLER_ROWS :: 32
+			rows        := strings.repeat("first\tkept\n", IMPORT_FILLER_ROWS, context.temp_allocator) or_else ""
+			text        := fmt.temp("wbprefs 1\n{}last\tignored\n", rows)
+			prep.written = os.write_entire_file(prep.path, transmute([]u8) text) == .None
+		}, &prepare) || !testing.expect(t, prepare.written, "write the import fixture") do return
+	app.anchor = platform.open_window_offscreen("Settings exit anchor", {1, 1})
+	if !testing.expect(t, app.anchor != nil && history_window_open(app, headless = true)) do return
+	history := &app.history_window
+	page    := &history.settings_mode.page
+	PREFERENCE :: "save.name"
+	history.host.build = proc(h: ^host.Host, _: [2]f32) {
+		app := (^App)(h.user)
+		prefs_page.setting_line(&app.history_window.settings_mode.page, &app.prefs, settings_options(app), PREFERENCE)
+	}
+	s := session.attach(t, {
+			win = history.host.win, state = &history.host.state, user = app,
+			frame = proc(data: rawptr) { host.host_frame(&(^App)(data).history_window.host) },
+		})
+	anchor := app.anchor
+
+	Exit :: enum { History, Workflows, Hide }
+	drafts := [Exit]string {.History = "history name", .Workflows = "workflow name", .Hide = "resident name"}
+
+	for exit in Exit {
+		history_window_show(app)
+		settings_enter(app)
+		_         = config.reset(&app.prefs, "first")
+		_         = config.reset(&app.prefs, "last")
+		draft    := drafts[exit]
+		previous := config.string_of(&app.prefs, PREFERENCE)
+		session.frame(s)
+		session.click(s, "field")
+		session.key(s, .A, {.Ctrl})
+		session.type_text(s, draft)
+		if !testing.expect_value(t, config.string_of(&app.prefs, PREFERENCE), previous) do return
+
+		prefs_page.import_from(page, prepare.path)
+		if !testing.expect(t, testkit.await(app, proc(app: ^App) -> bool {
+					_ = ui.drain_posts(&app.history_window.host.state, 1)
+					return (config.user_text(&app.prefs, "first") or_else "") == "kept"
+				}), "wait for the prepared import") do return
+		if !testing.expect(t, page.import_ticket != nil,
+			"the first import batch applied and the remaining rows are queued") do return
+
+		switch exit {
+		case .History: history_window_show(app)
+		case .Workflows: workflow_mode_enter(app)
+		case .Hide:
+			history.host.close_asked(&history.host)
+			history_after_frame(app)
+			testing.expect_value(t, app.settings.name_pattern, draft)
+		}
+		testing.expect(t, !history.settings_mode.open && history.visible == (exit != .Hide) &&
+			history.workflow_mode.open == (exit == .Workflows))
+		testing.expect(t, !app.quit && app.anchor == anchor && !platform.is_closed(anchor), "leave the resident anchor active")
+		testing.expect_value(t, config.string_of(&app.prefs, PREFERENCE), draft)
+		testing.expect(t, page.import_ticket == nil, "leaving Preferences cancels its import")
+
+		// Give the canceled continuation a turn after any replies already queued ahead of it.
+		POST_DRAIN_TURNS :: 4
+
+		for _ in 0..<POST_DRAIN_TURNS { _ = ui.drain_posts(&history.host.state, 1) }
+
+		_, last_present := config.user_text(&app.prefs, "last")
+		testing.expect(t, !last_present, "the queued continuation cannot apply the last row")
 	}
 }

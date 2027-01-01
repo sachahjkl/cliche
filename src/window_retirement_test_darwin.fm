@@ -1,0 +1,93 @@
+#+build darwin
+#module cliche
+
+#import "std:memory"
+#import "std:sync"
+#import "std:testing"
+#import "trame:config"
+#import "trame:host"
+#import "trame:testkit"
+#import "trame:ui"
+
+@(test)
+record_darwin_outline_retains_its_host_while_a_new_outline_opens :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(t, "cannot allocate Cliche"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs)
+	// Use a synthetic output for both the controls and the outline so the test needs no display.
+	OUTPUT_WIDTH :: 640
+	OUTPUT_HEIGHT :: 480
+	app.settings      = prefs_read(&app.prefs)
+	app.record_output = {0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT}
+	program: host.Program_Start
+	defer { app_shutdown(app, &program); app_free(app) }
+
+	if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return
+	if !testing.expect(t, record_overlay_show(app, headless = true)) do return
+	open_outline :: proc(app: ^App) -> ^host.Host {
+		window := memory.new(host.Host) or { return nil }
+		output := app.record_output
+		if !host.host_open(window, &app.shared, { title = "Recording outline", size = { int(output.w), int(output.h) }, headless = true }, record_frame_build, app) {
+			memory.free(window, context.allocator)
+			return nil
+		}
+		app.record_overlay.outline = {host = window, opened = true}
+		return window
+	}
+	outline := open_outline(app)
+	if !testing.expect(t, outline != nil) do return
+	sync.wait_group_add(&outline.state.font_jobs, 1)
+	record_outline_close(app)
+	testing.expect(t, app.record_overlay.outline.host == nil && outline.win != nil, "retain the original Host instead of zeroing it")
+
+	replacement := open_outline(app)
+	testing.expect(t, replacement != nil && replacement != outline, "the new outline gets a different Host")
+	app_retire_reap(app)
+	testing.expect_value(t, app.retiring.count, 1)
+	sync.wait_group_done(&outline.state.font_jobs)
+	app_retire_reap(app)
+	testing.expect(t, app.retiring.count == 0 && app.record_overlay.outline.host == replacement)
+}
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	@(test)
+	darwin_retirement_transfers_the_renderer_to_a_surviving_editor :: proc(t: ^testing.T) {
+		app := memory.new(App) or { testing.fail_now(t, "cannot allocate Cliche"); return }
+		defer memory.free(app, context.allocator)
+		app.prefs = config.prefs_make()
+		prefs_register(&app.prefs)
+		app.settings = prefs_read(&app.prefs)
+		app_keymap_start(app)
+		views_start(app, "")
+		program: host.Program_Start
+		defer { app_shutdown(app, &program); app_free(app) }
+
+		if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return
+		owner := editor_open(app, headless = false)
+		heir  := editor_open(app, headless = false)
+		if !testing.expect(t, owner != nil && heir != nil, "open two native editors") do return
+		if !testing.expect(t, app.shared.main == &owner.host && heir.host.surface.valid, "the heir has a native surface") do return
+		editor_show(owner)
+		editor_show(heir)
+		heir.host.build = proc(h: ^host.Host, _: [2]f32) { (^Editor)(h.user).palette_version += 1 }
+
+		sync.wait_group_add(&owner.host.state.font_jobs, 1)
+		borrowed := true
+		defer if borrowed { sync.wait_group_done(&owner.host.state.font_jobs) }
+		editor_dispose(owner)
+		app_retire_reap(app)
+		testing.expect(t, app.shared.main == &heir.host && heir.host.paced, "transfer the renderer and pacing")
+		testing.expect(t, app.retiring.count == 1 && owner.host.win != nil, "retain the former owner while borrowed")
+		heir.palette_version = 0
+		if !testing.expect(t, testkit.await(heir, proc(editor: ^Editor) -> bool {
+					host.host_frame(&editor.host)
+					return editor.palette_version > 0
+				}), "the heir builds while the former owner is borrowed") do return
+
+		sync.wait_group_done(&owner.host.state.font_jobs)
+		borrowed = false
+		app_retire_reap(app)
+		testing.expect(t, app.retiring.count == 0 && app.shared.main == &heir.host && heir.visible, "only the former owner closes")
+	}
+}

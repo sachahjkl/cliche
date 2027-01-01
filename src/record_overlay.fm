@@ -16,6 +16,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
+#import "std:memory"
 #import "trame:draw"
 #import "trame:font"
 host :: #import "trame:host"
@@ -38,7 +39,7 @@ Record_Overlay_Decision :: enum u8 { None, Start, Stop, Cancel }
 #if target.OS != .Darwin { Record_Outline :: struct {} }
 
 Record_Overlay :: struct {
-	host:      host.Host,
+	host:      ^host.Host,
 	outline:   Record_Outline,
 	selection: Record_Selection,
 	opened:    bool,
@@ -70,12 +71,17 @@ record_overlay_show :: proc(app: ^App, headless: bool = false) -> bool {
 			}
 		}
 		// (headless: offscreen, on the software renderer: clichetool shots)
-		o := host.Open_Options {title = APP_TITLE + " recording", size = {max(area[2], 1), max(area[3], 1)}, overlay = !headless, overlay_area = area, .headless}
-		if !host.host_open(&ro.host, &app.shared, o, record_overlay_build, app) { return false }
+		o      := host.Open_Options {title = APP_TITLE + " recording", size = {max(area[2], 1), max(area[3], 1)}, overlay = !headless, overlay_area = area, .headless}
+		window := memory.new(host.Host) or { return false }
+		if !host.host_open(window, &app.shared, o, record_overlay_build, app) {
+			memory.free(window, context.allocator)
+			return false
+		}
+		ro.host = window
 		ro.host.close_asked = proc(h: ^host.Host) { (^App)(h.user).record_overlay.decision = .Cancel }
 		ro.opened = true
-		app_standard_follow(app, &ro.host)
-		views_window(app, &ro.host)
+		app_standard_follow(app, ro.host)
+		views_window(app, ro.host)
 		ro.area        = out
 		ro.host.params = record_overlay_params
 		ro.host.after_input = 2
@@ -95,7 +101,7 @@ record_overlay_show :: proc(app: ^App, headless: bool = false) -> bool {
 	// (no pointer anywhere until the first build places the bar: the screen stays usable from the start)
 	platform.set_input_region(ro.host.win, nil)
 	if !ro.visible {
-		app_host_show(&ro.host, &ro.surface_state)
+		app_host_show(ro.host, &ro.surface_state)
 		ro.visible = true
 	}
 	ro.host.settle = max(ro.host.settle, 3)
@@ -109,37 +115,36 @@ record_overlay_close :: proc(app: ^App) {
 	#if target.OS == .Darwin { record_outline_close(app) }
 	if !ro.opened do return
 	ro.decision = .None
-	if app.shared.main == &ro.host {
-		if ro.visible { app_host_hide(&ro.host, &ro.surface_state) }
+	if app.shared.main == ro.host && !app.quit {
+		if ro.visible { app_host_hide(ro.host, &ro.surface_state) }
 		ro.visible = false
 		return
 	}
-	// (no other thread wakes a window about to go)
-	app_wake_remove(app, ro.host.win)
-	app_host_close(app, &ro.host)
+	app_host_retire(app, ro.host, ro.host, proc(data: rawptr) { memory.free((^host.Host)(data), context.allocator) })
+	ro.host = nil
 	ro.opened, ro.visible, ro.surface_state = false, false, .Ready
 }
 
 // A frame is owed: the recording's state or time changed.
 record_overlay_redraw :: proc(app: ^App) {
 	ro := &app.record_overlay
-	if ro.visible { ro.host.settle = max(ro.host.settle, 2) }
+	if ro.visible && ro.host != nil { ro.host.settle = max(ro.host.settle, 2) }
 	#if target.OS == .Darwin {
-		if ro.outline.visible { host.host_settle(&ro.outline.host) }
+		if ro.outline.visible && ro.outline.host != nil { host.host_settle(ro.outline.host) }
 	}
 }
 
-record_outline_add :: proc(app: ^App, hosts: ^collections.Array(^host.Host), visible_only: bool) {
+record_outline_add :: proc(app: ^App, hosts: ^collections.Array(^host.Host)) {
 	#if target.OS == .Darwin {
 		outline := &app.record_overlay.outline
-		if outline.opened && (!visible_only || outline.visible) { _ = collections.append(hosts, &outline.host) }
+		if outline.visible { _ = collections.append(hosts, outline.host) }
 	}
 }
 
 record_outline_frame :: proc(app: ^App) {
 	#if target.OS == .Darwin {
 		outline := &app.record_overlay.outline
-		if outline.visible { host.host_frame(&outline.host) }
+		if outline.visible { host.host_frame(outline.host) }
 	}
 }
 
@@ -194,7 +199,7 @@ record_overlay_after_frame :: proc(app: ^App) {
 		ro.region_set = app.record_region
 		#if target.OS == .Darwin {
 			if record_ready(app.record) {
-				host.host_settle(&ro.host)
+				host.host_settle(ro.host)
 				if app.history_window.visible { host.host_settle(&app.history_window.host) }
 			}
 		}

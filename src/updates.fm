@@ -10,7 +10,6 @@
 fmt :: #import "std:format"
 #import "std:log"
 filepath :: #import "std:path"
-#import "std:strings"
 host :: #import "trame:host"
 prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
@@ -22,21 +21,19 @@ Updates :: struct {
 	using toolkit: prefs_page.Updates,
 	restart:       bool, // cliche starts again once this one has ended (app_run)
 	settings:      bool, // ... on its settings (Restart now was pressed there)
+	restart_when_idle: bool,
 }
 
 // At the start, once the preferences are read and the worker runs. Whether this is the installed copy comes from the
 // worker (updates_installed): cliche lives in the notification area, and no window, so no State for install_offer's
 // task, is there until the person opens one.
-updates_start :: proc(app: ^App) {
-	install: ^prefs_page.Install
-	#if target.OS != .Darwin { install = &app.install }
-	prefs_page.updates_start(&app.updates.toolkit, {
-			product = cliche_update.PRODUCT, repository = "sachahjkl/cliche", version = APP_VERSION,
-			prefs = &app.prefs, .install,
-			// (state nil: the manifest is the worker's, Job_Setup_Updated, for the same reason)
-			// (the updater's thread wakes every window: the loop waits on the shown ones, or on the anchor)
-			news = app_wake, user = app,
-		})
+updates_start :: proc(app: ^App, executable: string) {
+	options := prefs_page.Updates_Options {
+		product = cliche_update.PRODUCT, repository = "sachahjkl/cliche", version = APP_VERSION,
+		prefs = &app.prefs, news = app_wake, user = app,
+	}
+	#if target.OS != .Darwin { options.install, options.exe = &app.install, executable }
+	prefs_page.updates_start(&app.updates.toolkit, options)
 	#if target.OS != .Darwin { worker_send(&app.worker, Job_Setup_Facts {}) }
 }
 
@@ -47,7 +44,7 @@ updates_installed :: proc(app: ^App, r: Result_Setup_Facts) {
 	app.install.known, app.install.running_it = true, r.installed
 }
 
-// At the end, before the windows go: no news after it.
+// Wait for local placement before releasing the notification anchor.
 updates_stop :: proc(app: ^App) {
 	prefs_page.updates_stop(&app.updates.toolkit)
 }
@@ -55,7 +52,11 @@ updates_stop :: proc(app: ^App) {
 // Announce an installed update when the user cannot see the History footer.
 updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates.toolkit)
-	if app.updates.updater == nil do return
+	updates_follow_status(app, changed, st)
+}
+
+@(private)
+updates_follow_status :: proc(app: ^App, changed: bool, st: update.Status) {
 	if changed {
 		if app.history_window.visible { host.host_settle(&app.history_window.host) } // (the settings show the state)
 		// (the history's footer shows the phase with its badge: a toast says only what the badge cannot, once)
@@ -65,12 +66,11 @@ updates_follow :: proc(app: ^App) {
 		}
 		if words != "" { app_announce(app, bad ? .Bad: .Good, words) }
 		#if target.OS != .Darwin {
-			// The setup record and Settings > Apps show the version of the installed executable.
-			if st.phase == .Installed { worker_send(&app.worker, Job_Setup_Updated { version = (strings.clone(st.version, context.allocator) or_else "") }) }
+			if st.phase == .Installed { app.updates.restart_when_idle = true }
 		}
 	}
 	#if target.OS != .Darwin {
-		if st.phase == .Installed && !app.quit && updates_idle(app) { app_restart(app) }
+		if !app.quit && app.updates.restart_when_idle && updates_idle(app) { app_restart(app) }
 	}
 }
 
@@ -80,6 +80,8 @@ updates_idle :: proc(app: ^App) -> bool {
 	if app.overlay.visible || app.history_window.visible || app.record_overlay.visible || app.runs.count > 0 { return false }
 
 	for ed in collections.to_slice(&app.editors) { if ed.visible do return false }
+
+	for pin in collections.to_slice(&app.pins) { if !pin.closed do return false }
 
 	if _, idle := app.flow.(Flow_Idle); !idle { return false }
 	if _, idle := app.record.(Record_Idle); !idle { return false }

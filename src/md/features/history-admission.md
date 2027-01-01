@@ -10,3 +10,8 @@ before the reply, so a notification can select that entry when it appears. File 
 A failed load reply cannot replace the visible history with an empty snapshot. The next show or history add can
 request another load. Thumbnail requests keep their slot until their result arrives, including across a hide and show.
 A refusal or failed allocation never consumes an in-flight slot.
+
+On confirmed quit, collect the recorder's terminal message before joining the capture worker.
+Give the last recording's entry to the existing cleanup task, without a result slot.
+The cleanup task adds it once, after accepted history jobs. If none loaded the file, load it before the add.
+This keeps the earlier entries when the initial load was delayed or refused.

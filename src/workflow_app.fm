@@ -150,7 +150,7 @@ workflows_save :: proc(app: ^App, shutting_down := false) {
 			return
 		}
 	} else {
-		write    := Job_Write {.path, .text}
+		write    := Job_Write {.path, .text, workflow = true}
 		accepted := shutting_down ?worker_write_on_close(&app.worker, write): worker_send(&app.worker, write)
 		if accepted {
 			app.workflows_save_due = false
@@ -165,6 +165,20 @@ workflows_save :: proc(app: ^App, shutting_down := false) {
 	} else if !app.history_window.workflow_mode.open {
 		app_announce(app, .Bad, i18n.tr("Could not save workflows"), app.workflows_path)
 	}
+}
+
+// After the capture worker joins, its writes can no longer replace the latest graph.
+workflows_save_before_relaunch :: proc(app: ^App, latest_saved: bool) -> bool {
+	if latest_saved && !app.workflows_save_due do return true
+	text := app.workflows_loaded && app.workflows_problem == "" ?workflow_snapshot_text(&app.workflows): ""
+	defer memory.free(text, context.allocator)
+	if text == "" {
+		log.errorf("{} cannot be serialized during shutdown", app.workflows_path)
+		return false
+	}
+	if write_file(app.workflows_path, transmute([]u8) text) do return true
+	log.errorf("{} cannot be written during shutdown", app.workflows_path)
+	return false
 }
 
 @(private = "file")

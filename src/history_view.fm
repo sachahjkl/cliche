@@ -284,7 +284,7 @@ history_kind_of :: proc(source: Source) -> History_Kind {
 }
 
 // Reserve an outcome's ID so a notification can select the entry when the worker replies.
-history_note :: proc(app: ^App, e: History_Entry) -> u64 {
+history_note :: proc(app: ^App, e: History_Entry, on_close: bool = false) -> u64 {
 	hw  := &app.history_window
 	e   := e
 	now := time.instant_now()
@@ -293,6 +293,9 @@ history_note :: proc(app: ^App, e: History_Entry) -> u64 {
 	cap       := app.settings.history_size
 	owned, ok := history_entry_clone(e)
 	if !ok do return 0
+	if on_close {
+		return worker_history_on_close(&app.worker, {entry = owned, .cap}) ?e.id: 0
+	}
 	if !history_start(app) {
 		history_entry_free(&owned)
 		return 0
@@ -626,6 +629,8 @@ history_after_frame :: proc(app: ^App) {
 		return
 	}
 	hw.hide_due = false
+	settings_leave(app)
+	history_take_prefs(app)
 	// (what was asked in the window goes with it; the preview, a pane, stays for its next show)
 	vs := &app.views
 	ui.palette_close(&hw.palette)
@@ -685,12 +690,8 @@ history_window_free :: proc(app: ^App) {
 	}
 	history_textures_drop(app)
 	collections.destroy(&hw.thumbs)
-	#if target.OS == .Darwin {
-		if app.resident.closing_storage {
-			ui.palette_destroy_begin(&hw.palette, &app.resident.storage_close)
-		} else {
-			ui.palette_destroy(&hw.palette)
-		}
+	if app.closing_storage {
+		ui.palette_destroy_begin(&hw.palette, &app.storage_close)
 	} else {
 		ui.palette_destroy(&hw.palette)
 	}

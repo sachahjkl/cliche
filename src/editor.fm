@@ -332,6 +332,7 @@ Editor :: struct {
 	drop\  _due: bool, // the question before the changes are dropped opens at the next build
 	close\ _due: bool, // closed in a frame: acted on after it (editor_after_frame)
 	close_after_export: bool, // a close deferred for readback or a worker borrowing the editor's pixels
+	quit_approved:      bool, // Keep the picture until shutdown or until another editor cancels Quit.
 	done\ _due: bool, // Done with nothing changed, in a frame: acted on after it (what follows may open a window)
 	action_due: Maybe(Editor_Action), // commands that submit work or open dialogs after the frame
 	size_unchanged_due: bool, // notify after the frame when a resize leaves the picture unchanged
@@ -671,20 +672,7 @@ editor_after_frame :: proc(ed: ^Editor) {
 	#if target.OS == .Darwin {
 		if ed.app.image_only { editor_capture_follow_darwin(ed) }
 	}
-	if ed.has_picture {
-		// (the picture first: the filters read the one it gives)
-		editor_picture_follow(ed)
-		editor_trim_take(ed)
-		if !editor_picture_pending(ed) && !ed.picture_failed { editor_filters_want(ed) }
-		editor_filters_take(ed)
-		editor_paste_take(ed)
-		#if target.OS == .Darwin { editor_metal_assets_follow(ed) }
-		if ed.export_wait && !editor_render_pending(ed, ed.export_wait_for) {
-			ed.export_wait = false
-			editor_export_start(ed, ed.export_wait_for, retry_assets = false)
-		}
-	}
-	if ed.exporting { editor_export_poll(ed) }
+	editor_export_follow(ed)
 	editor_close_deferred(ed)
 	if ed.done_due {
 		// (the picture as it was taken: nothing to draw; what reads its pixels stops before they go on)
@@ -707,6 +695,23 @@ editor_after_frame :: proc(ed: ^Editor) {
 	#if target.OS == .Darwin {
 		if ed.visible { editor_menu_publish_darwin(ed) }
 	}
+}
+
+editor_export_follow :: proc(ed: ^Editor) {
+	if ed.has_picture {
+		// (the picture first: the filters read the one it gives)
+		editor_picture_follow(ed)
+		editor_trim_take(ed)
+		if !editor_picture_pending(ed) && !ed.picture_failed { editor_filters_want(ed) }
+		editor_filters_take(ed)
+		editor_paste_take(ed)
+		#if target.OS == .Darwin { editor_metal_assets_follow(ed) }
+		if ed.export_wait && !editor_render_pending(ed, ed.export_wait_for) {
+			ed.export_wait = false
+			editor_export_start(ed, ed.export_wait_for, retry_assets = false)
+		}
+	}
+	if ed.exporting { editor_export_poll(ed) }
 }
 
 @(private = "file")
@@ -737,20 +742,34 @@ editors_sweep :: proc(app: ^App) {
 	}
 }
 
-// The editor's window closed and its state freed; it leaves app.editors. Not for the renderer's own window while
-// another window is open.
+// Remove the editor from the event loop. Keep it alive until its Host can be destroyed.
 editor_dispose :: proc(ed: ^Editor) {
 	app := ed.app
+	editor_remove(ed)
+	editor_destroy(ed, &app.storage_close)
+	app_host_retire(app, &ed.host, ed, editor_disposed)
+}
 
-	for e, i in collections.to_slice(&app.editors) {
-		if e == ed { collections.ordered_remove(&app.editors, i); break }
+// The offscreen tool and isolated fixtures have no surviving frame loop.
+editor_dispose_now :: proc(ed: ^Editor) {
+	app_host_close_required(ed.app, &ed.host, proc(_: ^App, window: ^host.Host) {
+			editor := (^Editor)(window.user)
+			editor_remove(editor)
+			editor_destroy(editor)
+		})
+	editor_disposed(ed)
+}
+
+@(private = "file")
+editor_remove :: proc(ed: ^Editor) {
+	for editor, index in collections.to_slice(&ed.app.editors) {
+		if editor == ed { collections.ordered_remove(&ed.app.editors, index); break }
 	}
+}
 
-	// (no other thread wakes a window about to go)
-	app_wake_remove(app, ed.host.win)
-	editor_destroy(ed)
-	#if target.OS == .Darwin { editor_storage_flush_darwin(app) }
-	app_host_close(app, &ed.host)
+@(private = "file")
+editor_disposed :: proc(data: rawptr) {
+	ed := (^Editor)(data)
 	editor_free(ed)
 	memory.free(ed, context.allocator)
 }
@@ -820,15 +839,15 @@ editor_window :: proc(app: ^App, id: u64) -> ^host.Host {
 }
 
 // The texture goes with the renderer, and the palette before its window's State: before the windows close.
-editor_destroy :: proc(ed: ^Editor) {
+editor_destroy :: proc(ed: ^Editor, storage: ^ui.Storage_Close = nil) {
 	#if target.OS == .Darwin {
 		editor_print_cancel_darwin(ed)
 		editor_panel_discard_darwin(ed)
 		editor_capture_cancel_darwin(ed)
 	}
 	editor_picture_drop(ed)
-	#if target.OS == .Darwin {
-		ui.palette_destroy_begin(&ed.palette, &ed.app.resident.storage_close)
+	if storage != nil {
+		ui.palette_destroy_begin(&ed.palette, storage)
 	} else {
 		ui.palette_destroy(&ed.palette)
 	}
@@ -2039,6 +2058,7 @@ editor_action_take :: proc(ed: ^Editor) {
 editor_close_asked :: proc(ed: ^Editor) {
 	if ed.done_due do return
 	#if target.OS == .Darwin {
+		if ed.quit_approved do return
 		if paste, pending := ed.paste.(Editor_Paste_Ordered); pending { editor_paste_ordered_stop(ed, paste) }
 		if action, pending := ed.action_due.?; pending && action == .Copy { editor_copy_cancel(ed) }
 		ed.action_due, ed.open_due = nil, false
@@ -3002,7 +3022,15 @@ editor_dialogs :: proc(ed: ^Editor) {
 		ed.drop_due = false
 		ui.confirm_open(EDITOR_DROP_VIEW, {title = i18n.tr("Discard changes?"), note = i18n.tr("Your edits won't be copied or saved."), act = i18n.tr("Discard changes")}, ed.name)
 	}
-	if ui.confirm_answer(EDITOR_DROP_VIEW, ed.name) == .Confirmed { ed.close_due = true }
+	if ui.confirm_answer(EDITOR_DROP_VIEW, ed.name) == .Confirmed {
+		#if target.OS == .Darwin {
+			if app.resident.quit_requested && app.resident.quit_editor == ed.id {
+				ed.quit_approved = true
+				return
+			}
+		}
+		ed.close_due = true
+	}
 	if code, ok := ui.view_ended(&app.views, EDITOR_SIZE_VIEW, ed.name); ok && code != ui.VIEW_CANCELLED { editor_size_apply(ed) }
 }
 

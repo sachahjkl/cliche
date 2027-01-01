@@ -564,7 +564,7 @@ history_disk_free :: proc(d: ^History_Disk) {
 }
 
 // Runs a job of the history, on the worker, and frees it. `has`: a result to post.
-history_job_run :: proc(d: ^History_Disk, j: Job_History) -> (r: Result_History, has: bool) {
+history_job_run :: proc(d: ^History_Disk, j: Job_History, load_before_add: bool = false) -> (r: Result_History, has: bool) {
 	j := j
 	defer history_job_free(&j)
 	switch &v in j {
@@ -576,6 +576,7 @@ history_job_run :: proc(d: ^History_Disk, j: Job_History) -> (r: Result_History,
 		}
 		return history_snapshot(&d.history), true
 	case History_Add:
+		if !d.loaded && load_before_add { _ = history_disk_load(d, v.cap) }
 		if !d.loaded || !history_add(&d.history, v.entry, v.cap) do return History_Added {}, true
 		out    := History_Added {entry = v.entry, cap = v.cap, ok = true}
 		v.entry = {}

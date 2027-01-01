@@ -222,18 +222,16 @@ overlay_open :: proc(app: ^App, w: ^Overlay_Window, out: Rect) -> bool {
 	return true
 }
 
-// The one way a window of the overlay goes: closed, out of the list, freed.
+// Remove the window from the current outputs before retiring it.
 @(private = "file")
 overlay_window_close :: proc(app: ^App, w: ^Overlay_Window) {
 	o := &app.overlay
-	app_wake_remove(app, w.host.win)
-	app_host_close(app, &w.host)
 
 	for x, i in collections.to_slice(&o.windows) {
 		if x == w { collections.ordered_remove(&o.windows, i); break }
 	}
 
-	memory.free(w, context.allocator)
+	app_host_retire(app, &w.host, w, proc(data: rawptr) { memory.free((^Overlay_Window)(data), context.allocator) })
 }
 
 // Hides every overlay window currently mapped by the OS, including newly opened Windows overlays if show aborts.
@@ -295,11 +293,11 @@ overlay_destroy :: proc(app: ^App) {
 	overlay_texture_drop(app)
 }
 
-// After the shutdown closed the windows' hosts (app_windows_close: the renderer's own last): the windows freed.
-overlay_free :: proc(app: ^App) {
+// Release each output's window through the same retirement used during capture.
+overlay_close_all :: proc(app: ^App) {
 	o := &app.overlay
 
-	for w in collections.to_slice(&o.windows) { memory.free(w, context.allocator) }
+	for o.windows.count > 0 { overlay_window_close(app, o.windows.data[o.windows.count - 1]) }
 
 	collections.destroy(&o.windows)
 	o.windows = {}

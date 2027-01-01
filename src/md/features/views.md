@@ -48,6 +48,9 @@ docked. cliche keeps that choice per view, and which views were open, in `<state
 
 ## Subtle points
 
+- Leaving Preferences commits pending fields and cancels the rest of an import before the page stops building.
+  The History window keeps the page when it hides. Apply its last edits before returning to the resident anchor.
+  Moving to another category inside Preferences keeps the import active.
 - The update toast and About request the What's new page during a nonblocking build. The history window consumes
   the request after the frame. It switches the visible window to the changelog without showing or raising it again.
 - An answer is read one build after the view ends. A question may float beside its content while that content

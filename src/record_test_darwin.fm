@@ -7,6 +7,7 @@
 #import "std:testing"
 time :: #import "std:temporal"
 capture :: #import "trame:capture"
+#import "trame:host"
 #import "trame:platform"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
@@ -130,7 +131,10 @@ record_darwin_editor_quit_freezes_actions_and_cancel_restores_them :: proc(t: ^t
 		app := memory.new(App) or { testing.expect(t, false, "allocate the capture desk"); return }
 		defer memory.free(app, context.allocator)
 		defer collections.destroy(&app.editors)
+		clean := Editor {id = editor_id + 1, .app, visible = true}
+		if !testing.expect(t, collections.append(&app.editors, &clean) == .None) do return
 		ed := Editor {id = editor_id, .app, visible = true, has_picture = true}
+		ed.png_save.id = 1 // An admitted save must not delay the question about edits.
 		if !testing.expect(t, collections.append(&app.editors, &ed) == .None) do return
 		edit_model_init(&ed.model, {picture_size, picture_size}, 1, nil, nil)
 		defer edit_model_destroy(&ed.model)
@@ -145,6 +149,7 @@ record_darwin_editor_quit_freezes_actions_and_cancel_restores_them :: proc(t: ^t
 		quit_request(app)
 		quit_follow(app)
 		testing.expect(t, app.resident.quit_requested && app.resident.quit_editor == editor_id && ed.drop_due && !app.quit)
+		testing.expect(t, clean.visible && clean.quit_approved)
 		quit_follow(app)
 		settings_after_frame(app) // A decision queued before Quit cannot act.
 		history_menu_command_darwin(app, command)
@@ -159,11 +164,13 @@ record_darwin_editor_quit_freezes_actions_and_cancel_restores_them :: proc(t: ^t
 		testing.expect_value(t, intrinsics.atomic_load(&app.recorder.request), Record_Request.Run)
 		testing.expect(t, !app.history_window.hide_due)
 
-		app.record_overlay.host.settle = 0 // The windows have already drawn the paused state.
+		controls: host.Host
+		app.record_overlay.host = &controls // The windows have already drawn the paused state.
 		ed.drop_due = false // Model the result of the editor's Cancel without opening a native dialog.
 		quit_follow(app)
 		item, found = record_test_menu_item_darwin(app, command)
 		testing.expect(t, found && !item.disabled && !app.resident.quit_requested && !app.quit)
+		testing.expect(t, clean.visible && !clean.quit_approved)
 		testing.expect(t, !app_record_actions_paused(app) && app.record_overlay.host.settle > 0)
 		testing.expect_value(t, app_record_can_start(app), ready)
 		testing.expect_value(t, app_record_can_stop(app), !ready)
@@ -172,15 +179,11 @@ record_darwin_editor_quit_freezes_actions_and_cancel_restores_them :: proc(t: ^t
 
 		quit_request(app)
 		quit_follow(app)
-		ed.visible = false // The editor accepted the second close.
+		ed.drop_due, ed.quit_approved = false, true // The editor accepted without releasing its pixels.
 		quit_follow(app)
-		testing.expect(t, app.quit)
-		if ready {
-			testing.expect_value(t, app.record, Record_Flow(Record_Idle {}))
-		} else {
-			testing.expect_value(t, app.record, Record_Flow(Record_Stopping {.Gif}))
-			testing.expect_value(t, intrinsics.atomic_load(&app.recorder.request), Record_Request.Stop)
-		}
+		testing.expect(t, app.quit && ed.visible && ed.png_save.id != 0)
+		testing.expect_value(t, app.record, phase)
+		testing.expect_value(t, intrinsics.atomic_load(&app.recorder.request), Record_Request.Run)
 	}
 }
 

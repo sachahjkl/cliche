@@ -1,9 +1,12 @@
 #module cliche
 
 #import "std:memory"
+#import "std:sync"
 #import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
+#import "trame:testkit/update_fixture"
+#import "trame:ui"
 update :: #import "trame:update"
 
 @(test)
@@ -20,8 +23,19 @@ macos_updates_use_the_bundle_worker_and_preference :: proc(test: ^testing.T) {
 	testing.expect_value(test, config.set_from_string(&app.prefs, prefs_page.UPDATE_AUTO_PREF, "false", .User), config.Set_Error.None)
 	testing.expect(test, !settings_action_enabled(app, .Check_Updates))
 
-	updates_start(app)
+	pool := ui.chores()
+	if !testing.expect(test, pool != nil) do return
+	defer testing.expect(test, ui.chores_stop())
+	// Keep the worker from inspecting the executable before we observe policy publication.
+	sync.mutex_lock(&pool.lock)
+	updates_start(app, "")
+	updater := app.updates.updater
+	queued  := update_fixture.expect_start_queued(test, pool, updater)
+	sync.mutex_unlock(&pool.lock)
 	defer updates_stop(app)
+	if !queued do return
+	update_fixture.expect_started(test, pool, updater)
+	testing.expect(test, app.updates.toolkit.mode_set)
 	if !testing.expect(test, settings_action_enabled(app, .Check_Updates)) do return
 	testing.expect_value(test, update.PLATFORM, update.PLATFORM_MACOS_ARM64)
 	testing.expect_value(test, app.updates.folder, update.latest_release_folder("sachahjkl/cliche", context.temp_allocator))

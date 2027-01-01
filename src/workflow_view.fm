@@ -129,7 +129,7 @@ workflow_mode_enter :: proc(app: ^App) {
 	hw := &app.history_window
 	m  := &hw.workflow_mode
 	if m.open do return
-	hw.settings_mode.open = false
+	settings_leave(app)
 	m.open = true
 	if workflows_find(&app.workflows, m.shown) == nil { workflow_show(app, app.workflows.set.list.count > 0 ?app.workflows.set.list.data[0].id: 0) }
 	m.fit_due = true

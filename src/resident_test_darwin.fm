@@ -7,7 +7,6 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 #import "std:testing"
 time :: #import "std:temporal"
 base :: #import "trame:base"
@@ -84,7 +83,7 @@ resident31_darwin_native_menu_uses_shared_state_and_rejects_late_actions :: proc
 }
 
 @(test)
-resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
+resident31_darwin_quit_hands_an_accepted_save_to_shutdown :: proc(t: ^testing.T) {
 	app := memory.new(App) or { testing.expect(t, false, "allocate the resident state"); return }
 	defer memory.free(app, context.allocator)
 	defer saves_destroy(&app.saves)
@@ -93,17 +92,36 @@ resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
 	testing.expect(t, save_commit(control), "the file write has started")
 	app_request_quit(app)
 	quit_follow(app)
-	testing.expect(t, app.resident.quit_requested && !app.quit, "keep pumping until the accepted save replies")
+	testing.expect(t, app.resident.quit_requested && app.quit && app.saves.ops.active.count == 1,
+		"enter shutdown while the accepted save still owns its control")
 	testing.expect(t, save_end(&app.saves, attempt, {}))
+}
+
+@(test)
+resident31_darwin_quit_leaves_frames_available_for_save_readback :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(t, "allocate the resident"); return }
+	defer memory.free(app, context.allocator)
+	defer app_free(app)
+	defer collections.destroy(&app.editors)
+	app.anchor = platform.open_window_offscreen("Quit save readback", {1, 1})
+	if !testing.expect(t, app.anchor != nil) do return
+	defer platform.destroy_window(app.anchor)
+	editor         := Editor {.app, visible = true, export_wait = true, export_wait_for = .Save}
+	editor.host.win = app.anchor
+	if !testing.expect(t, collections.append(&app.editors, &editor) == .None) do return
+
+	quit_request(app)
 	quit_follow(app)
-	testing.expect(t, app.quit, "allow the resident to finish after the save reply")
+	testing.expect(t, editor.quit_approved && !app.quit && editor.host.close_phase == .Open)
+	editor.export_wait = false
+	quit_follow(app)
+	testing.expect(t, app.quit, "admit shutdown once no save needs a frame")
 }
 
 #if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
 	@(test)
 	resident_darwin_quit_retires_offscreen_hosts_and_delivers_a_partial_recording :: proc(t: ^testing.T) {
 		Fixture :: struct {
-			release_recording: sync.Sema,
 			stopped, partial_notice, dropped_on_interface: bool,
 			dropped, delivered: int,
 			history: string,
@@ -138,7 +156,7 @@ resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
 		defer {
 			if !ended {
 				app.quit = true
-				resident_end(app, &program)
+				app_shutdown(app, &program)
 			}
 			app_free(app)
 		}
@@ -187,19 +205,19 @@ resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
 		recording_path :: "/fixtures/partial.gif"
 		wait_for_quit :: 5 * time.Second // Fail the fixture if Quit does not release its encoder.
 		work :: proc(data: rawptr) {
-			recorder     := (^Recorder)(data)
-			probe        := (^Fixture)(recorder.wake_user)
-			probe.stopped = sync.sema_wait_with_timeout(&probe.release_recording, wait_for_quit) &&
-			intrinsics.atomic_load(&recorder.request) == .Stop
+			recorder := (^Recorder)(data)
+			probe    := (^Fixture)(recorder.wake_user)
+			probe.stopped = testkit.await(recorder, proc(recorder: ^Recorder) -> bool {
+					return intrinsics.atomic_load(&recorder.request) == .Stop
+				}, wait_for_quit)
 			recorder_finish(recorder, {interrupted = .Gone, path = (strings.clone(recording_path) or_else "")})
 		}
 		if !testing.expect(t, recorder_start(&app.recorder, { format = .Gif }, nil, &probe, work)) do return
 		app.record = Record_Starting {.Gif}
 		quit_request(app)
 		quit_follow(app)
-		_, stopping := app.record.(Record_Stopping)
-		testing.expect(t, stopping && app.quit, "confirmed quit hands the recorder to final shutdown")
-		sync.sema_post(&probe.release_recording)
+		_, starting := app.record.(Record_Starting)
+		testing.expect(t, starting && app.quit, "confirmed quit hands the recorder to final shutdown")
 
 		report :: proc(data: rawptr, mode: log.Logger_Mode, _: log.Level, message: string, _: []log.Field, _: Source_Place) -> bool {
 			if mode == .Log && strings.has_prefix(message, "Partial recording saved:") { (^Fixture)(data).partial_notice = true }
@@ -209,7 +227,7 @@ resident31_darwin_quit_waits_for_an_accepted_save :: proc(t: ^testing.T) {
 			notice_context       := context
 			notice_context.logger = log.logger_make(report, &probe)
 			context = notice_context
-			resident_end(app, &program)
+			app_shutdown(app, &program)
 			ended = true
 		}
 		testing.expect(t, probe.stopped && probe.partial_notice, "publish the interruption notice after joining the recorder")

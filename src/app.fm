@@ -28,7 +28,6 @@ fmt :: #import "std:format"
 #import "std:slice"
 #import "std:strings"
 #import "std:sync"
-#import "std:threads"
 capture :: #import "trame:capture"
 config :: #import "trame:config"
 host :: #import "trame:host"
@@ -39,6 +38,7 @@ tasks :: #import "trame:tasks"
 #import "trame:platform"
 #import "trame:render"
 prefs_page :: #import "trame:prefs_page"
+crash :: #import "trame:crash"
 crash_bar :: #import "trame:crash_bar"
 #import "trame:ui"
 
@@ -65,7 +65,7 @@ App :: struct {
 	prefs_writer: config.User_Writer, // the preferences' file, written off this thread
 	prefs_path, workflows_path: string,
 	settings:       Settings,
-	crash_settings: Crash_Settings, // what a crash report says of the preferences
+	crash_settings: ^Crash_Settings, // publication authority for the process source
 	anchor:         ^platform.Window,
 	tray:      ^platform.Tray,
 	server:    ^instance.Server,
@@ -75,6 +75,7 @@ App :: struct {
 	wake_lock: sync.Mutex,
 	wakes:     collections.Array(^platform.Window), // guarded by `wake_lock`: every open window (app_wake)
 	shared:    host.Shared, // the renderer, from the first window that needs it
+	retiring:  collections.Array(Window_Retirement),
 	views:     ui.Views, // views module: the dialogs and panes of every window
 	overlay:   Overlay, // overlay module
 	history_window: History_Window, // history view module: the main window, with the settings
@@ -140,6 +141,8 @@ App :: struct {
 	crash_bar: crash_bar.Bar, // the last session's crash, said at the top of the main window
 	updates:   Updates, // the Updater and the restart it asks
 	quit:      bool,
+	closing_storage: bool,
+	storage_close:   ui.Storage_Close,
 }
 
 // Return false if the resident cannot accept work or open its window.
@@ -153,6 +156,7 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	}
 	defer memory.free(app, heap)
 	app.wakes.allocator     = heap
+	app.retiring.allocator  = heap
 	app.editors.allocator   = heap
 	app.pins.allocator      = heap
 	app.pin_loads.allocator = heap
@@ -176,6 +180,11 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 			return false
 		}
 	} else {
+		if !tasks.run_startup(app_crash_settings_start, app) {
+			instance.owner_stop(&startup.owner)
+			app_free(app)
+			return false
+		}
 		app_prepare(&startup)
 	}
 	if app.server == nil {
@@ -186,6 +195,14 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	ctx       := context
 	ctx.logger = program.logger
 	context    = ctx
+	#if target.OS != .Darwin {
+		if !tasks.run_startup(app_preferences_prepare, app) {
+			log.error("Cliche could not start its preference writer")
+			app_shutdown(app, program)
+			app_free(app)
+			return false
+		}
+	}
 	// (said in a bar at the top of the main window when it shows: cliche starts in the notification area)
 	crash_bar.init(&app.crash_bar, program.last_crash)
 
@@ -194,25 +211,21 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	app.anchor = platform.open_window(APP_TITLE, {1, 1})
 	if app.anchor == nil {
 		log.error("no window can be opened here")
-		ctx_err       := context
-		ctx_err.logger = {}
-		context        = ctx_err
 		#if target.OS == .Darwin {
+			ctx.logger = {}
+			context    = ctx
 			startup_failed(app, program)
+			crash_bar.destroy(&app.crash_bar)
 		} else {
-			instance.serve_closing_begin(app.server)
-			worker_stop(&app.worker)
-			prefs_page.install_end_begin(&app.install)
-			app_finish(app, program)
+			app_shutdown(app, program)
 		}
-		crash_bar.destroy(&app.crash_bar)
 		app_free(app)
 		return false
 	}
 	app_wake_add(app, app.anchor)
+	app_preferences_wake_on_anchor(app)
 	#if target.OS != .Darwin {
 		recorder_init(&app.recorder)
-		config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
 		prefs_page.themes_file_init(&app.themes_file, themes_file(), themes())
 		views_start(app, views_path())
 	} else {
@@ -230,7 +243,7 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 	app_tray_open(app)
 	app_shortcuts_start(app)
 	app_integrate(app, force = true)
-	updates_start(app)
+	updates_start(app, program.executable)
 	app_command(app, first.verb, first.token, first.path)
 
 	// A job can finish or an instance message can arrive before the first window can receive a wake.
@@ -242,11 +255,12 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 		app_anchor_events(app)
 		#if target.OS != .Darwin { app_inbox(app) }
 		app_tray(app)
+		if app.quit do break
 		app_results(app)
 		#if target.OS == .Darwin { app_inbox(app) }
+		if app.quit do break
 		workflow_files_take(app)
 		app_shortcuts_take(app)
-		app_record_messages(app)
 		app_tray_follow(app)
 		app_frames(app)
 		#if target.OS == .Darwin {
@@ -254,74 +268,44 @@ app_run :: proc(prefs: ^config.Prefs, owner: instance.Owner, first: Command) -> 
 			documents_take(app)
 			quit_follow(app)
 		}
+		if app.quit do break
 		app_prefs_save(app)
 		updates_follow(app)
-	}
-
-	#if target.OS == .Darwin {
-		resident_end(app, program)
-		app_free(app)
-		return true
-	} else {
-		// Once auto capture stops, it no longer posts to the inbox.
-		auto_capture_stop(&app.auto_capture)
-		instance.serve_closing_begin(app.server)
-		app_posts_close(app)
-		prefs_page.install_end_begin(&app.install)
-		updates_stop(app) // (its news wakes the windows: before they go)
-		app_shortcuts_stop(app)
-		recorder_join(&app.recorder) // (a recording running is stopped, its file closed)
-		workflows_save(app, shutting_down = true)
-		worker_stop(&app.worker, drain = true)
-		saves_destroy(&app.saves)
-		workflows_stop(app) // (after the worker: its jobs held the runs' pictures)
-		if !config.user_writer_stop(&app.prefs_writer, &app.prefs) { log.errorf("{} cannot be written", prefs_file()) }
-		if app.has_desktop { desktop_free(&app.desktop) }
-		app_windows_close(app)
-		app_finish(app, program)
-		platform.destroy_window(app.anchor) // (its tray icon with it)
-		app_free(app)
-		return true
-	}
-}
-
-#if target.OS != .Darwin {
-	// No window can build again. Keep the notification anchor alive until the chores have stopped.
-	@(private)
-	app_finish :: proc(app: ^App, program: ^host.Program_Start) {
-		Finish :: struct { app: ^App, program: ^host.Program_Start }
-		finish         := Finish {.app, .program}
-		worker_context := context
-		worker_context.allocator = os.heap_allocator()
-		worker := threads.create_and_start_with_data(&finish, proc(data: rawptr) {
-				finish := (^Finish)(data)
-				app    := finish.app
-				prefs_page.install_end_finish(&app.install)
-				if !ui.chores_stop() {
-					log.error("Cliche could not finish the pending window tasks")
-					os.exit(1)
-				}
-				prefs_page.themes_file_destroy(&app.themes_file)
-				licence_destroy(app)
-				instance.serve_stop(app.server)
-				prefs_page.install_launch(&app.install)
-				updates_restart_after_exit(app, finish.program)
-				host.program_end(finish.program)
-			}, worker_context, name = "cliche shutdown")
-		if worker == nil {
-			log.error("Cliche could not start the shutdown worker")
-			os.exit(1)
+		// A quit accepted in this turn leaves the recorder's terminal reply for shutdown.
+		#if target.OS == .Darwin {
+			if !app.resident.quit_requested && !app.quit { app_record_messages(app) }
+		} else {
+			if !app.quit { app_record_messages(app) }
 		}
-		threads.join(worker)
-		threads.destroy(worker)
-		ctx       := context
-		ctx.logger = {}
-		context    = ctx
 	}
+
+	app_shutdown(app, program)
+	app_free(app)
+	return true
 }
 
 @(private = "file")
 App_Startup :: struct { app: ^App, owner: instance.Owner, program: host.Program_Start }
+
+@(private)
+app_preferences_prepare :: proc(data: rawptr) {
+	app := (^App)(data)
+	on_saved: proc(user: rawptr, text: string)
+	if app.crash_settings != nil { on_saved = crash.text_saved(CRASH_SETTINGS_BYTES) }
+	config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path, on_saved, app.crash_settings)
+}
+
+@(private)
+app_preferences_wake_on_anchor :: proc(app: ^App) {
+	_ = prefs_page.user_writer_wake_on(&app.prefs_writer, app.anchor)
+}
+
+@(private = "file")
+app_crash_settings_start :: proc(data: rawptr) {
+	app := (^App)(data)
+	app.crash_settings = crash_settings_claim(&process_crash_settings)
+	app_crash_settings_prepare(app)
+}
 
 @(private = "file")
 app_prepare :: proc(data: rawptr) {
@@ -329,8 +313,10 @@ app_prepare :: proc(data: rawptr) {
 	app     := startup.app
 	heap    := os.heap_allocator()
 	app.prefs_path, app.workflows_path = prefs_file(heap), workflows_file(heap)
-	crash_settings_keep(&app.crash_settings, &app.prefs)
-	startup.program = host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION, quiet = !#config(DEBUG, false), settings = {crash_settings_text, &app.crash_settings}}, heap)
+	#if target.OS == .Darwin { app_crash_settings_start(app) }
+	settings: crash.Source
+	if app.crash_settings != nil { settings = crash.text_source(app.crash_settings) }
+	startup.program = host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION, quiet = !#config(DEBUG, false), .settings}, heap)
 	ctx       := context
 	ctx.logger = startup.program.logger
 	context    = ctx
@@ -363,7 +349,7 @@ app_prepare :: proc(data: rawptr) {
 			config.string_of(&app.prefs, prefs_page.KEYS_ALIASES_PREF))
 		recorder_init(&app.recorder)
 		editor_devtools_prepare_darwin(app, &app.resident.devtools)
-		config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
+		app_preferences_prepare(app)
 		prefs_page.themes_file_init(&app.themes_file, themes_file(), themes())
 		app.resident.palette_path   = palette_choices_path(PALETTE_CHOICES_FILE, false, heap)
 		app.resident.bundle         = platform.application_bundle_path(heap)
@@ -371,6 +357,7 @@ app_prepare :: proc(data: rawptr) {
 		app.resident.startup_workflows.workflows, app.resident.startup_workflows.problem = workflows_load_from(app.workflows_path)
 		views_start(app, views_path())
 	} else {
+		// The updater takes its installation location from these options.
 		prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
 	}
 }
@@ -395,6 +382,7 @@ app_free :: proc(app: ^App) {
 	ui.keymap_destroy(&app.keymap)
 	config.prefs_destroy(&app.prefs)
 	collections.destroy(&app.wakes)
+	collections.destroy(&app.retiring)
 }
 
 // Every table's ids, before any window reads a key: a person's key on an id not known yet would take no chord, and the
@@ -416,8 +404,19 @@ app_prewarm :: proc(app: ^App) {
 	if host.ahead_due(&app.ahead, &app.shared, app_wake, app) { _ = editor_open(app, headless = false) }
 }
 
-// The shown windows' frames, else the anchor: what ends the wait is a wake of any window (app_wake), input, the tray.
+// Check once per frame interval when a font borrower or the chores can finish without a window wake.
+@(private = "file") RETIREMENT_RETRY_MS :: 16
+
+// The shown windows set the frame deadline. The anchor receives resident and preference wakes.
 app_wait :: proc(app: ^App) {
+	app_retire_reap(app)
+	windows_pending := app.retiring.count > 0
+	// A retired renderer owner without an heir must stay until another window can take its surface.
+	if app.retiring.count == 1 && app.retiring.data[0].host == app.shared.main && app.shared.hosts != nil {
+		windows_pending = false
+	}
+	storage_pending := !ui.storage_close_submit(&app.storage_close)
+	platform.wait_deadline_set(RETIREMENT_RETRY_MS, windows_pending || storage_pending ? proc(_: rawptr) {}: nil, &app.retiring)
 	#if target.OS == .Darwin { clipboard_before_wait(app) }
 	if inbox_due(app) || app.worker.more_results do return
 	#if target.OS == .Darwin {
@@ -436,10 +435,15 @@ app_wait :: proc(app: ^App) {
 		_ = collections.append(&shown, &ed.host)
 	}
 
-	if app.record_overlay.visible { _ = collections.append(&shown, &app.record_overlay.host) }
-	record_outline_add(app, &shown, true)
+	if app.record_overlay.visible { _ = collections.append(&shown, app.record_overlay.host) }
+	record_outline_add(app, &shown)
 	pins_shown(app, &shown)
-	if shown.count > 0 { host.hosts_wait(collections.to_slice(&shown)) } else { platform.wait_event(app.anchor, 0) }
+	hosts        := collections.to_slice(&shown)
+	due, wake_ms := host.hosts_due(hosts)
+	if !due {
+		platform.wait_event(app.anchor, wake_ms)
+		host.hosts_waited(hosts)
+	}
 }
 
 // A frame of each shown window, then what it decided. A close the system asked for is each window's close_asked: each of
@@ -474,67 +478,32 @@ app_frames :: proc(app: ^App) {
 	editors_sweep(app) // (after every frame: none of them is inside its own)
 	record_outline_frame(app)
 	if app.record_overlay.visible {
-		host.host_frame(&app.record_overlay.host)
+		host.host_frame(app.record_overlay.host)
 		record_overlay_after_frame(app)
 	}
 	pins_frame(app)
 }
 
-// The shared list includes hidden editors, detached views, pins and the recording outline.
-app_posts_close :: proc(app: ^App) {
-	for window := app.shared.hosts; window != nil; window = window.next {
-		if window.win != nil { window.win.on_frame = nil }
-		ui.post_close(&window.state)
-	}
-}
-
-// The windows with a renderer close in the order the host asks: the renderer's own window last.
-app_windows_close :: proc(app: ^App) {
-	// (no other thread wakes a window about to go; the anchor goes after them)
-	sync.mutex_lock(&app.wake_lock)
-	collections.clear(&app.wakes)
-	sync.mutex_unlock(&app.wake_lock)
+// Stop the last windows after their producers have stopped. The shutdown worker waits for their retirements.
+app_windows_close_begin :: proc(app: ^App) {
 	overlay_destroy(app)
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
-	// (after the last build, before any window's State goes: which views were open is written, their windows close)
-	#if target.OS == .Darwin {
-		if app.resident.closing_storage {
-			ui.views_destroy_begin(&app.views, &app.resident.storage_close)
-		} else {
-			ui.views_destroy(&app.views)
-		}
-	} else {
-		ui.views_destroy(&app.views)
+	app.closing_storage = true
+
+	for window := app.shared.hosts; window != nil; window = window.next {
+		ui.file_pickers_destroy_begin(&window.state, &app.storage_close)
 	}
-	// (textures go while the renderer is there: before any host closes; the pins are never the renderer's own window)
+
+	ui.views_destroy_begin(&app.views, &app.storage_close)
 	pins_close_all(app)
 	history_window_free(app)
+	if app.history_window.opened { app_host_retire(app, &app.history_window.host) }
 
-	for ed in collections.to_slice(&app.editors) { editor_destroy(ed) }
+	for app.editors.count > 0 { editor_dispose(app.editors.data[app.editors.count - 1]) }
 
-	hosts := collections.array_make(^host.Host, 2 + app.overlay.windows.count + app.editors.count, context.temp_allocator)
-
-	for w in collections.to_slice(&app.overlay.windows) { _ = collections.append(&hosts, &w.host) }
-
-	if app.history_window.opened { _ = collections.append(&hosts, &app.history_window.host) }
-
-	for ed in collections.to_slice(&app.editors) { _ = collections.append(&hosts, &ed.host) }
-
-	if app.record_overlay.opened { _ = collections.append(&hosts, &app.record_overlay.host) }
-	record_outline_add(app, &hosts, false)
-
-	for h in collections.to_slice(&hosts) { if app.shared.main != h { app_host_close(app, h) } }
-
-	for h in collections.to_slice(&hosts) { if app.shared.main == h { app_host_close(app, h) } }
-
-	overlay_free(app)
-
-	for ed in collections.to_slice(&app.editors) {
-		editor_free(ed)
-		memory.free(ed, context.allocator)
-	}
-
+	overlay_close_all(app)
+	record_overlay_close(app)
 	collections.destroy(&app.editors)
 	collections.destroy(&app.standards)
 }
@@ -551,8 +520,8 @@ app_standard_follow :: proc(app: ^App, h: ^host.Host) {
 	_ = collections.append(&app.standards, w)
 }
 
-// A window about to close: its watch ends first (a change would reach a state that is gone), then the window.
-app_host_close :: proc(app: ^App, h: ^host.Host) {
+// A retiring State must no longer receive preference changes.
+app_standard_unfollow :: proc(app: ^App, h: ^host.Host) {
 	for w, i in collections.to_slice(&app.standards) {
 		if w.s != &h.state do continue
 		prefs_page.standard_unwatch(w)
@@ -560,8 +529,39 @@ app_host_close :: proc(app: ^App, h: ^host.Host) {
 		collections.unordered_remove(&app.standards, i)
 		break
 	}
+}
 
-	host.host_close(h)
+// Delay application cleanup until the offscreen host can finish without another wait.
+app_host_close :: proc(app: ^App, h: ^host.Host, prepare: proc(app: ^App, h: ^host.Host) = nil) -> bool {
+	if h.win == nil || !h.win.offscreen || !platform.is_main_thread() do return false
+	shared := h.shared
+	if shared.frames_active != 0 || shared.delivering || shared.reaping_views || shared.close_pumping ||
+	ui.building() || platform.frame_gate().depth != 0 do return false
+
+	host.host_close_begin(h)
+	// A second offscreen host cannot inherit this renderer.
+	if shared.main == h && shared.hosts != nil do return false
+	if !host.host_close_ready(h) {
+		{
+			shared.close_pumping = true
+			defer shared.close_pumping = false
+			if !platform.run_shutdown(proc(data: rawptr) { host.host_close_wait((^host.Host)(data)) }, h) do return false
+		}
+		if !host.host_close_ready(h) do return false
+	}
+
+	app_wake_remove(app, h.win)
+	app_standard_unfollow(app, h)
+	if prepare != nil { prepare(app, h) }
+	host.host_close_finish(h)
+	return true
+}
+
+// These isolated runs have no next turn on which to retry the close.
+app_host_close_required :: proc(app: ^App, h: ^host.Host, prepare: proc(app: ^App, h: ^host.Host) = nil) {
+	if app_host_close(app, h, prepare) do return
+	log.error("Cliche could not close an offscreen window")
+	os.exit(1)
 }
 
 // Tracks whether host.host_hide dropped a window's renderer surface so its next show remakes it on Windows.
@@ -1022,7 +1022,8 @@ app_announce :: proc(app: ^App, kind: ui.Toast_Kind, title: string, body: string
 	}
 	if h == nil && app.history_window.visible { h = &app.history_window.host }
 	// A completion from an editor that has closed cannot address a new editor.
-	if h == nil && (fallback_editor || app.shared.main == &app.history_window.host) { h = app.shared.main }
+	if main := app.shared.main; h == nil && main != nil && main.close_phase == .Open &&
+	(fallback_editor || main == &app.history_window.host) {h = main}
 	if h == nil {
 		// (no window at all yet, so no toast: the system's notification alone, and the console)
 		log.infof("{}{}{}", title, body != "" ?": ": "", body)
@@ -1062,11 +1063,9 @@ app_outcome :: proc(app: ^App) {
 @(private)
 app_anchor_events :: proc(app: ^App) {
 	events := platform.poll_events(app.anchor, false)
-	#if target.OS == .Darwin {
-		// The anchor has no frame to consume its paint requests.
-		_ = platform.take_paint_request(app.anchor)
-		resident_input(app)
-	}
+	// The anchor has no frame to consume its paint requests.
+	_ = platform.take_paint_request(app.anchor)
+	#if target.OS == .Darwin { resident_input(app) }
 
 	for index in 0..=len(events) {
 		#if target.OS == .Darwin {
@@ -1316,7 +1315,6 @@ app_tray :: proc(app: ^App) {
 // A preference was set or reset: the settings read again and applied (the file is written at the end of the turn,
 // app_prefs_save).
 app_prefs_changed :: proc(app: ^App) {
-	crash_settings_keep(&app.crash_settings, &app.prefs)
 	settings_free(&app.settings)
 	app.settings       = prefs_read(&app.prefs)
 	app.announcer.mode = prefs_page.announce_mode(&app.prefs)
@@ -1329,7 +1327,7 @@ app_prefs_changed :: proc(app: ^App) {
 }
 
 // Once a turn of the loop: the preferences changed since the last text go to the writer's thread.
-@(private = "file")
+@(private)
 app_prefs_save :: proc(app: ^App) {
 	config.user_writer_save(&app.prefs_writer, &app.prefs)
 	if config.user_writer_failed(&app.prefs_writer) { app_announce(app, .Bad, i18n.tr("The preferences cannot be written"), app.prefs_path) }

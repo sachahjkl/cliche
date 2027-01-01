@@ -5,12 +5,12 @@
 // The preferences: one registry (trame:config). The user's file is <config dir>/FromentSoftware/Cliche/prefs; `--pref name=value`
 // overrides a preference for one run. A preference is applied as soon as it changes (app_prefs_changed).
 
-#import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
 config :: #import "trame:config"
+crash :: #import "trame:crash"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
@@ -127,7 +127,9 @@ Settings :: struct {
 }
 
 prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return path_join(platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "prefs", allocator)
+	folder := platform.user_dir(.Config, APP_FOLDER, context.temp_allocator)
+	if folder == "" do return ""
+	return path_join(folder, "prefs", allocator)
 }
 
 // The user's own themes, beside the preferences (prefs_page.Themes_File).
@@ -232,24 +234,30 @@ save_folder_default :: proc(allocator: Allocator = context.allocator) -> string 
 
 folder_exists :: proc(path: string) -> bool { return os.is_dir(path) }
 
-// What a crash report says of the preferences: the user's changes as their file has them, kept as text when they change,
-// because the crash handler may neither allocate nor lock: it only copies this.
+// Bound the preference section of a crash report, regardless of the size of the user's file.
 CRASH_SETTINGS_BYTES :: 8192
 
-Crash_Settings :: struct {
-	text: [CRASH_SETTINGS_BYTES]u8,
-	size: int, // (atomic)
+@(private) Crash_Settings :: crash.Text_Snapshot(CRASH_SETTINGS_BYTES)
+
+@(private)
+Process_Crash_Settings :: struct {
+	claimed:  Atomic(bool),
+	snapshot: Crash_Settings,
 }
 
-crash_settings_keep :: proc(c: ^Crash_Settings, p: ^config.Prefs) {
-	text := config.export(p, .Own, allocator = context.temp_allocator)
-	intrinsics.atomic_store(&c.size, 0) // (a crash meanwhile says nothing rather than half of two texts)
-	n := copy(c.text[:], text)
-	intrinsics.atomic_store(&c.size, n)
+@(private)
+process_crash_settings: Process_Crash_Settings
+
+// The handler is installed once, so a later resident cannot replace the first resident's source.
+@(private)
+crash_settings_claim :: proc(state: ^Process_Crash_Settings) -> ^Crash_Settings {
+	if state.claimed.exchange(true, .Acq_Rel) do return nil
+	return &state.snapshot
 }
 
-crash_settings_text :: proc "contextless" (user: rawptr, buf: []u8) -> int {
-	c := (^Crash_Settings)(user)
-	n := min(intrinsics.atomic_load(&c.size), len(buf))
-	return copy(buf[:n], c.text[:n])
+@(private)
+app_crash_settings_prepare :: proc(app: ^App) {
+	if app.crash_settings == nil do return
+	text := config.export(&app.prefs, .Own, allocator = context.temp_allocator)
+	if text != "" { crash.text_publish(app.crash_settings, text) }
 }

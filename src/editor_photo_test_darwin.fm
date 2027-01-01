@@ -164,7 +164,7 @@ darwin_photo_test_editor :: proc(t: ^testing.T) -> ^Editor {
 	testing.cleanup(t, proc(data: rawptr) {
 			app := (^App)(data)
 
-			for app.editors.count > 0 { editor_dispose(app.editors.data[app.editors.count - 1]) }
+			for app.editors.count > 0 { editor_dispose_now(app.editors.data[app.editors.count - 1]) }
 
 			_ = ui.chores_stop()
 			ui.views_destroy(&app.views)

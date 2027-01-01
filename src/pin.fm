@@ -68,7 +68,7 @@ Pin :: struct {
 	host:        host.Host,
 	on_top:      bool, // an overlay: over every window; false: a normal window
 	visible:     bool,
-	closed:      bool, // pins_sweep frees it
+	closed:      bool, // The retirement list keeps this pin until its host finishes.
 	close\ _due: bool, // asked in a frame: acted on after it
 	save\  _due: bool,
 	shot:        Shot, // the picture (owned)
@@ -194,9 +194,7 @@ pin_open :: proc(app: ^App, shot: Shot) {
 	most := render.max_texture_size(&app.shared.r)
 	if shot.size.x > most || shot.size.y > most {
 		app_announce(app, .Bad, i18n.tr("The picture cannot be pinned"), "")
-		app_host_close(app, &p.host)
-		pin_pixels_drop(p)
-		memory.free(p, context.allocator)
+		pin_close(p)
 		return
 	}
 	app_standard_follow(app, &p.host)
@@ -277,7 +275,6 @@ pins_frame :: proc(app: ^App) {
 		p := app.pins.data[i]
 		if !p.closed do continue
 		collections.ordered_remove(&app.pins, i)
-		memory.free(p, context.allocator)
 	}
 }
 
@@ -289,8 +286,6 @@ pins_shown :: proc(app: ^App, shown: ^collections.Array(^host.Host)) {
 // Every pin closed, every file being read given up: cliche ends. The textures go while the renderer is there.
 pins_close_all :: proc(app: ^App) {
 	for p in collections.to_slice(&app.pins) { if !p.closed { pin_close(p) } }
-
-	for p in collections.to_slice(&app.pins) { memory.free(p, context.allocator) }
 
 	collections.destroy(&app.pins)
 	app.pins = {}
@@ -311,11 +306,8 @@ pin_close :: proc(p: ^Pin) {
 	#if target.OS == .Darwin { clipboard_cancel(app, p.copy_ticket) }
 	render.kept_release(&p.tex)
 	pin_pixels_drop(p)
-	p.closed = true
-	// (no other thread wakes a window about to go)
-	app_wake_remove(app, p.host.win)
-	app_host_close(app, &p.host)
-	p.visible = false
+	p.closed, p.visible = true, false
+	app_host_retire(app, &p.host, p, proc(data: rawptr) { memory.free((^Pin)(data), context.allocator) })
 }
 
 ////////////////////////////////

@@ -18,6 +18,8 @@ jobs:
     name: Cross-compile Formula
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      artifact-id: ${{ steps.formula.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,6 +27,7 @@ jobs:
           persist-credentials: false
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@942e4fcca1f1b13e99c3338903e95fa75ddec9b1 # v6.2.0
       - uses: ./ext/trame/.github/actions/build-formula-darwin
+        id: formula
         with:
           trame: ext/trame
 
@@ -32,6 +35,9 @@ jobs:
     name: Build, install and test Cliche
     needs: compiler
     runs-on: macos-26
+    permissions:
+      actions: read
+      contents: read
     timeout-minutes: 45
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -41,6 +47,8 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - uses: ./ext/trame/.github/actions/setup-formula-darwin
+        with:
+          artifact-id: ${{ needs.compiler.outputs.artifact-id }}
       - uses: ./ext/trame/.github/actions/build-app-darwin
         id: app
         with:
@@ -85,7 +93,7 @@ jobs:
           nice -n 16 ./build/cliche "$launchservices_process_number" --version | cmp - <(printf 'cliche %s\n' "$CLICHE_VERSION")
           test_log="$test_root/cliche-tests.log"
           # Match TEST_PACKAGES in tools/clichetool/build.fm, including the desktop-only resident test.
-          readonly source_tests=315 update_tests=1 tool_tests=3
+          readonly source_tests=332 update_tests=1 tool_tests=3
           if CARGO_HOME="$cargo_home" RUSTUP_HOME="$rustup_home" FORMULA_CACHE_DIR="$formula_cache" \
             ./build/clichetool test 2>&1 | tee "$test_log"; then
             test_summaries "$test_log" | diff -u <(
@@ -111,6 +119,28 @@ jobs:
           expect_selection darwin_clipboard_order_ 4
           expect_selection darwin_clipboard_read_ 4
           expect_selection resident_darwin_quit_ 1
+          expect_selection editor_retirement_keeps_the_surviving_window_active 1
+          expect_selection resident_shutdown_drains_a_retired_window_on_its_worker 1
+          expect_selection resident_shutdown_keeps_the_watchdog_armed_during_window_destruction 1
+          expect_selection retired_storage_retries_with_no_visible_window 1
+          expect_selection resident_restart_requires_final_preferences 1
+          expect_selection resident_restart_requires_final_workflows 1
+          expect_selection record_darwin_outline_retains_its_host_while_a_new_outline_opens 1
+          expect_selection darwin_retirement_transfers_the_renderer_to_a_surviving_editor 1
+          expect_selection history_shutdown_keeps_the_last_recording 1
+          expect_selection resident31_darwin_quit_hands_an_accepted_save_to_shutdown 1
+          expect_selection resident31_darwin_quit_leaves_frames_available_for_save_readback 1
+          expect_selection resident_preference_wake_retries_large_edits_and_parks_after_failure 1
+          expect_selection settings_direct_exit_commits_the_field_and_cancels_the_import 1
+          expect_selection offscreen_close_refusal_keeps_the_owner_and_its_observers 1
+          expect_selection record_darwin_editor_quit_freezes_actions_and_cancel_restores_them 1
+          expect_selection editor_edit_close_detaches_the_transform_and_keeps_the_replacement 1
+          expect_selection the_messages_of_an_installer 1
+          expect_selection workflow_shutdown 4
+          expect_selection macos_updates_use_the_bundle_worker_and_preference 1
+          expect_selection updates_follow_preferences_in_a_frame_without_the_updater_lock 1
+          expect_selection updates_restart_uses_the_startup_executable 1
+          expect_selection updates_restart_after_hiding_history_without_new_status 1
           expect_selection capture_denial_keeps_the_action_until_a_successful_capture 1
           expect_selection record_partial_denial_keeps_the_permission_action 1
       - name: Diagnose an early exit from the native source suite

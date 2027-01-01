@@ -1,17 +1,135 @@
 #module cliche
 
+#import "base:intrinsics"
+#import "base:target"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
 time :: #import "std:temporal"
+#import "trame:host"
+tk_log :: #import "trame:log"
 #import "trame:tasks"
 #import "trame:testkit"
 #import "trame:ui"
 
 // Bound the wait if the history worker does not finish the fixture jobs.
 HISTORY_TEST_TIMEOUT :: 5 * time.Second
+
+@(test)
+history_shutdown_keeps_the_last_recording_with_a_full_queue :: proc(t: ^testing.T) {
+	for load_admitted in ([2]bool { true, false }) {
+		history_shutdown_recording_fixture(t, load_admitted)
+	}
+}
+
+@(private = "file")
+history_shutdown_recording_fixture :: proc(t: ^testing.T, load_admitted: bool) {
+	app := memory.new(App) or { testing.fail_now(t, "allocate the capture desk"); return }
+	defer memory.free(app, context.allocator)
+	// Leave room for the previous entry, a queued edit and the recording.
+	FIXTURE_HISTORY_CAP :: 3
+	app.settings.history_size = FIXTURE_HISTORY_CAP
+	app.announcer.mode        = .Window
+	program: host.Program_Start
+	defer app_free(app)
+	ended := false
+	defer if !ended { app_shutdown(app, &program) }
+
+	// Preserve both the record on disk and the edit queued behind the initial read.
+	EXISTING_ID :: u64(1)
+	RECORDING_PATH :: "last-recording.gif"
+	LOG_NAME :: "shutdown-saves"
+	Fixture :: struct { test: ^testing.T, app: ^App, program: ^host.Program_Start, path, save_path, log_path: string, seeded: bool }
+	fixture := Fixture {test = t, .app, program = &program}
+	defer memory.free(fixture.path, context.allocator)
+	defer memory.free(fixture.save_path, context.allocator)
+	defer memory.free(fixture.log_path, context.allocator)
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture     := (^Fixture)(data)
+			folder      := testkit.temp_folder(fixture.test, "cliche-final-history")
+			fixture.path = path_join(folder, "history", context.allocator)
+			fixture.save_path      = path_join(folder, "accepted.png", context.allocator)
+			fixture.program.logger = tk_log.install({program = LOG_NAME, dir = folder}, os.heap_allocator())
+			fixture.log_path       = strings.clone(tk_log.path(fixture.program.logger)) or_else ""
+			app := fixture.app
+			app.worker.history.path = strings.clone(fixture.path) or_else ""
+			text, error   := history_format([]History_Entry {{id = EXISTING_ID, time_ms = 1, kind = .Text, text = "saved before startup"}})
+			fixture.seeded = error == .None && write_file(fixture.path, transmute([]u8) text)
+		}, &fixture) || !testing.expect(t, fixture.seeded) do return
+	if !testing.expect(t, worker_start(&app.worker, nil, nil)) do return
+	pool := &app.worker.work.pool
+	hold :: proc(data: rawptr) {
+		// The admitted saves cannot start until the shutdown worker begins to drain.
+		_ = testkit.await((^Worker)(data), proc(worker: ^Worker) -> bool {
+				return intrinsics.atomic_load(&worker.stopping)
+			}, HISTORY_TEST_TIMEOUT)
+	}
+	if !testing.expect(t, tasks.add(pool, hold, &app.worker)) do return
+	submit_save :: proc(app: ^App, path: string) -> bool {
+		// One opaque black pixel is enough to exercise the PNG write.
+		OPAQUE_ALPHA :: max(u8)
+		pixel  := u8.[0, 0, 0, OPAQUE_ALPHA]
+		pixels := memory.make_slice(u8, len(pixel)) or { return false }
+		copy(pixels, pixel[:])
+		return save_submit(app, Job_Save {path = (strings.clone(path) or_else ""), shot = {rgba = pixels, size = {1, 1}}}).id != 0
+	}
+	if !testing.expect(t, submit_save(app, fixture.save_path) && submit_save(app, path_join(fixture.save_path, "cannot-write.png"))) do return
+	expected_entries := 2 // The prior entry and the recording.
+	if load_admitted {
+		if !testing.expect(t, history_start(app) && history_note(app, { kind = .Text, text = "accepted edit" }) != 0) do return
+		expected_entries += 1
+	}
+
+	for intrinsics.atomic_load(&app.worker.work.available) != 0 {
+		if !testing.expect(t, worker_send(&app.worker, Job_History(History_Trim { cap = app.settings.history_size }))) do return
+	}
+
+	testing.expect_value(t, history_start(app), load_admitted)
+	testing.expect(t, !app.history_window.loaded && intrinsics.atomic_load(&app.worker.work.available) == 0)
+
+	recorder_init(&app.recorder)
+	work :: proc(data: rawptr) {
+		recorder_finish((^Recorder)(data), {path = (strings.clone(RECORDING_PATH) or_else "")})
+	}
+	if !testing.expect(t, recorder_start(&app.recorder, { format = .Gif }, nil, nil, work)) do return
+	app.record = Record_Starting {.Gif}
+	if !testing.expect(t, tasks.wait_rest(&app.recorder.pool, HISTORY_TEST_TIMEOUT)) do return
+	app_request_quit(app)
+	#if target.OS == .Darwin { quit_follow(app) }
+	testing.expect(t, app.quit && app.saves.ops.active.count == 2, "commit Quit with both saves still admitted")
+	if !app.quit { app_record_messages(app) }
+	app_shutdown(app, &program)
+	ended = true
+	testing.expect(t, app.notice_entry != 0, "reserve the final recording ID even when ordinary slots are full")
+
+	bytes := testkit.read_fixture(t, fixture.path)
+	defer memory.free(bytes, context.allocator)
+	entries, ok := history_parse(string(bytes))
+	if !testing.expect(t, ok) do return
+	defer {
+		for &entry in collections.to_slice(&entries) { history_entry_free(&entry) }
+
+		collections.destroy(&entries)
+	}
+	testing.expect_value(t, entries.count, expected_entries)
+	matches := 0
+
+	for entry in collections.to_slice(&entries) {
+		if entry.kind == .Gif && entry.path == RECORDING_PATH && entry.id == app.notice_entry { matches += 1 }
+	}
+
+	testing.expect_value(t, matches, 1)
+	testing.expect(t, entries.count > 0 && entries.data[0].id == EXISTING_ID, "preserve the history on disk before startup")
+	saved := testkit.read_fixture(t, fixture.save_path)
+	defer memory.free(saved, os.heap_allocator())
+	testing.expect(t, strings.has_prefix(string(saved), "\x89PNG"), "the accepted pixels reach the file")
+	log_bytes := testkit.read_fixture(t, fixture.log_path)
+	defer memory.free(log_bytes, os.heap_allocator())
+	testing.expect_value(t, strings.count(string(log_bytes), "Image saved during shutdown:"), 1)
+	testing.expect_value(t, strings.count(string(log_bytes), "Image save failed during shutdown:"), 1)
+}
 
 @(private = "file")
 History_Test_Allocator :: struct {

@@ -1,0 +1,45 @@
+#module cliche
+
+#import "base:target"
+#import "std:collections"
+#import "std:log"
+#import "std:os"
+host :: #import "trame:host"
+#import "trame:ui"
+
+Window_Retirement :: struct {
+	host:    ^host.Host,
+	owner:   rawptr,
+	release: proc(rawptr),
+}
+
+// Keep the owner at its original address while the host and its detached views retire.
+app_host_retire :: proc(app: ^App, h: ^host.Host, owner: rawptr = nil, release: proc(rawptr) = nil) {
+	if collections.append(&app.retiring, Window_Retirement { host = h, .owner, .release }) != .None {
+		log.error("Cliche could not retain a closing window")
+		os.exit(1)
+	}
+	app_wake_remove(app, h.win)
+	app_standard_unfollow(app, h)
+	#if target.OS == .Darwin { ui.clipboard_cancel(&h.state) }
+	ui.file_pickers_destroy_begin(&h.state, &app.storage_close)
+	host.host_close_begin(h)
+}
+
+app_retire_reap :: proc(app: ^App) {
+	for index := 0; index < app.retiring.count; {
+		entry := app.retiring.data[index]
+		if !host.host_close_ready(entry.host) {
+			index += 1
+			continue
+		}
+		host.host_close_finish(entry.host)
+		collections.ordered_remove(&app.retiring, index)
+		if entry.release != nil { entry.release(entry.owner) }
+	}
+}
+
+// Use the resident's shutdown worker after stopping the producers, with no concurrent use of Shared.
+app_retire_wait :: proc(app: ^App) {
+	for entry in collections.to_slice(&app.retiring) { host.host_close_wait(entry.host) }
+}

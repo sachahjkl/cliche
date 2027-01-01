@@ -3,15 +3,384 @@
 #import "base:target"
 #import "std:memory"
 #import "std:os"
+filepath :: #import "std:path"
 #import "std:strings"
+time :: #import "std:temporal"
 #import "std:testing"
 #import "trame:base"
 #import "trame:config"
+#import "trame:crash"
 #import "trame:host"
 instance :: #import "trame:instance"
+#import "trame:platform"
 #import "trame:prefs_page"
+#import "trame:store"
+#import "trame:tasks"
 #import "trame:testkit"
 #import "trame:ui"
+#import "trame:update"
+
+@(private = "file")
+Restart_Workflows :: enum { Unchanged, Final, Final_Error, Refused, Pending, Pending_Error, Pending_Recovered, Reported_Error, Reported_Recovered, Unread_Retry }
+
+// Give the edited graph a distinct name so the defaults cannot satisfy the disk check.
+@(private = "file") RESTART_WORKFLOW_NAME :: "Workflow edited before restart"
+@(private = "file") RESTART_FAILED_WORKFLOW_NAME :: "Workflow in the first failed write"
+@(private = "file") Restart_Workflow_Cases :: bit_set[Restart_Workflows]
+// Set this preference after the first flush so only shutdown can write the new value.
+@(private = "file") RESTART_PREF_NAME :: "general.tray_click"
+@(private = "file") RESTART_PREF_VALUE :: "settings"
+
+@(private = "file")
+Restart_Case :: struct { fails, fails_on_close, restart: bool, workflows: Restart_Workflows }
+
+@(test)
+resident_preference_wake_retries_large_edits_and_parks_after_failure :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(t, "allocate the resident"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	config.register(&app.prefs, []config.Def {{name = "test.large-edit", kind = .String}})
+	app.image_only     = true
+	app.announcer.mode = .Window
+	program: host.Program_Start
+	defer { app_shutdown(app, &program); app_free(app) }
+
+	Probe :: struct { app: ^App, test: ^testing.T, verified: bool }
+	probe := Probe {.app, test = t}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			probe  := (^Probe)(data)
+			folder := testkit.temp_folder(probe.test, "cliche-preference-wake")
+			probe.app.prefs_path = path_join(folder, "preferences.txt", os.heap_allocator())
+			app_preferences_prepare(probe.app)
+		}, &probe) do return
+	app.anchor = platform.open_window_offscreen("Preference wake", {1, 1})
+	if !testing.expect(t, app.anchor != nil && app.prefs_writer.open) do return
+	app_preferences_wake_on_anchor(app)
+	app_anchor_events(app)
+	_ = platform.take_wake(app.anchor)
+
+	wait_turn :: proc(app: ^App) -> bool {
+		// Bound the wait for the worker to signal the offscreen anchor.
+		WAKE_TIMEOUT_MS :: 2000
+		platform.wait_deadline_set(WAKE_TIMEOUT_MS, proc(_: rawptr) {}, &app.prefs_writer)
+		defer platform.wait_deadline_clear(&app.prefs_writer)
+		app_wait(app)
+		app_anchor_events(app)
+		return platform.take_wake(app.anchor)
+	}
+
+	// Exceed the journal's 512-byte inline storage so the worker must allocate a large batch.
+	LARGE_EDIT_REPETITIONS :: 300
+	payload := strings.repeat("abc", LARGE_EDIT_REPETITIONS, context.temp_allocator) or { testing.fail_now(t, "allocate the edit"); return }
+	if !testing.expect_value(t, config.set_string(&app.prefs, "test.large-edit", payload), config.Set_Error.None) do return
+	app_prefs_save(app)
+	if !testing.expect(t, app.prefs_writer.version != app.prefs.user_version, "the first large batch is refused") do return
+	if !testing.expect(t, wait_turn(app), "the writer wakes the resident without a visible window") do return
+	app_prefs_save(app)
+	if !testing.expect_value(t, app.prefs_writer.version, app.prefs.user_version) do return
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			probe         := (^Probe)(data)
+			probe.verified = config.user_writer_verify(&probe.app.prefs_writer)
+			path := probe.app.prefs_path
+			// A directory at the destination refuses atomic replacement.
+			testing.expect_value(probe.test, os.remove(path), os.Error.None)
+			testing.expect_value(probe.test, os.make_directory_all(path), os.Error.None)
+		}, &probe) do return
+	if !testing.expect(t, probe.verified, "persist the edit in the normal loop before shutdown") do return
+
+	if !testing.expect_value(t, config.set_string(&app.prefs, "test.large-edit", "blocked"), config.Set_Error.None) do return
+	app_prefs_save(app)
+	if !testing.expect_value(t, app.prefs_writer.version, app.prefs.user_version) do return
+	if !testing.expect(t, wait_turn(app), "a failed write wakes the resident") do return
+	app_prefs_save(app)
+	// The writer reports completion after its failure callback returns. Check for any wake already queued.
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			probe := (^Probe)(data)
+			testing.expect_value(probe.test, store.writer_drain_result(&probe.app.prefs_writer.file), store.Writer_Drain_Result.Write_Failed)
+		}, &probe) do return
+	testing.expect(t, !config.user_writer_failed(&app.prefs_writer), "the normal turn consumes the failure")
+	app_anchor_events(app)
+	testing.expect(t, !platform.take_wake(app.anchor), "the same failed write does not wake the resident again")
+}
+
+@(test)
+resident_restart_requires_final_preferences :: proc(t: ^testing.T) {
+	for test_case in ([]Restart_Case { { fails = true, restart = true }, { fails_on_close = true, restart = true }, { restart = true }, {} }) {
+		restart_check(t, test_case)
+	}
+}
+
+@(test)
+resident_restart_requires_final_workflows :: proc(t: ^testing.T) {
+	cases := []Restart_Workflows {.Final, .Final_Error, .Refused, .Pending, .Pending_Error, .Pending_Recovered, .Reported_Error, .Reported_Recovered, .Unread_Retry}
+
+	for workflows in cases {
+		restart_check(t, {restart = true, .workflows})
+	}
+}
+
+@(private = "file")
+restart_check :: proc(t: ^testing.T, test_case: Restart_Case) {
+	app := memory.new(App, os.heap_allocator()) or { testing.fail_now(t, "allocate the resident"); return }
+	defer memory.free(app, os.heap_allocator())
+	snapshot: Crash_Settings
+	app.crash_settings = &snapshot
+	source   := crash.text_source(&snapshot)
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs)
+	app.flow     = Flow_Idle {}
+	app.record   = Record_Idle {}
+	app.settings = prefs_read(&app.prefs)
+	app_keymap_start(app)
+	licence_init(app, memory = true)
+	views_start(app, "")
+	defer app_free(app)
+
+	Fixture :: struct {
+		app: ^App, test: ^testing.T, test_case: Restart_Case, source: crash.Source, executable: string, ready: bool,
+		report: [CRASH_SETTINGS_BYTES]u8, report_size: int,
+	}
+	fixture := Fixture {.app, test = t, .test_case, .source}
+	program: host.Program_Start
+	ended := false
+	defer {
+		if !ended { app_shutdown(app, &program) }
+		memory.free(fixture.executable, os.heap_allocator())
+	}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture := (^Fixture)(data)
+			app     := fixture.app
+			heap    := os.heap_allocator()
+			folder  := testkit.temp_folder(fixture.test, "cliche-final-preferences")
+			app.prefs_path = path_join(folder, "prefs", heap)
+			program_folder: string
+			#if target.OS == .Darwin {
+				app.resident.bundle = path_join(folder, "Cliche.app", heap)
+				program_folder      = path_join(app.resident.bundle, "Contents/MacOS")
+				if !testing.expect_value(fixture.test, os.make_directory_all(program_folder), os.Error.None) do return
+			} else {
+				program_folder = folder
+			}
+			fixture.executable = path_join(program_folder, "replacement", heap)
+			// A directory at the destination forces the write to fail regardless of privileges.
+			if fixture.test_case.fails && !testing.expect_value(fixture.test, os.make_directory_all(app.prefs_path), os.Error.None) do return
+			if !testing.expect_value(fixture.test, config.set_string(&app.prefs, RESTART_PREF_NAME, "history"), config.Set_Error.None) do return
+			app_crash_settings_prepare(app)
+			initial_text: [CRASH_SETTINGS_BYTES]u8
+			initial_size := fixture.source.text(fixture.source.user, initial_text)
+			if !testing.expect(fixture.test, initial_size > 0, "capture the startup preferences before the first write") do return
+			app_preferences_prepare(app)
+			if !testing.expect_value(fixture.test, config.set_bool(&app.prefs, prefs_page.UPDATE_AUTO_PREF, false), config.Set_Error.None) do return
+			config.user_writer_save(&app.prefs_writer, &app.prefs)
+			store.writer_flush(&app.prefs_writer.file)
+			// The UI can have consumed the notification before the resident quits.
+			if !testing.expect_value(fixture.test, config.user_writer_failed(&app.prefs_writer), fixture.test_case.fails) do return
+			fixture.report_size = fixture.source.text(fixture.source.user, fixture.report)
+			report := string(fixture.report[:fixture.report_size])
+			if fixture.test_case.fails {
+				testing.expect_value(fixture.test, report, string(initial_text[:initial_size]))
+			} else {
+				written, error := os.read_entire_file(app.prefs_path, context.temp_allocator)
+				if !testing.expect_value(fixture.test, error, os.Error.None) do return
+				testing.expect_value(fixture.test, report, string(written))
+			}
+			if fixture.test_case.fails_on_close {
+				if !testing.expect_value(fixture.test, os.remove(app.prefs_path), os.Error.None) do return
+				if !testing.expect_value(fixture.test, os.make_directory_all(app.prefs_path), os.Error.None) do return
+			}
+			if !testing.expect_value(fixture.test, config.set_string(&app.prefs, RESTART_PREF_NAME, RESTART_PREF_VALUE), config.Set_Error.None) do return
+			if !restart_workflow_fixture(fixture.test, app, folder, fixture.test_case.workflows) do return
+			outcome, owner := instance.acquire(restart_fixture_instance(folder), nil)
+			if !testing.expect_value(fixture.test, outcome, instance.Outcome.First) do return
+			app.server    = instance.serve_start_checked(owner, app_message, app, allocator = heap)
+			fixture.ready = testing.expect(fixture.test, app.server != nil, "hold the instance until the final writes finish")
+		}, &fixture) || !fixture.ready do return
+	program.allocator  = os.heap_allocator()
+	program.executable = strings.clone(fixture.executable, program.allocator) or_else ""
+	program.launch     = restart_fixture_launch
+	if test_case.restart { app_restart(app, settings = true) }
+	app_shutdown(app, &program)
+	ended = true
+	testing.expect(t, program.executable == "", "finish the normal program exit")
+
+	Check :: struct { test: ^testing.T, app: ^App, path, last_report: string, test_case: Restart_Case, source: crash.Source }
+	check := Check {test = t, .app, path = fixture.executable, last_report = string(fixture.report[:fixture.report_size]), .test_case, .source}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			check     := (^Check)(data)
+			test_case := check.test_case
+			workflow\  _failed := test_case.workflows in Restart_Workflow_Cases {.Final_Error, .Pending_Error, .Reported_Error}
+			preferences_failed := test_case.fails || test_case.fails_on_close
+			launched     := test_case.restart && !preferences_failed && !workflow_failed
+			bytes, error := os.read_entire_file(check.path, context.temp_allocator)
+			if launched {
+				if testing.expect_value(check.test, error, os.Error.None) {
+					workflow    := test_case.workflows == .Unchanged ?"": RESTART_WORKFLOW_NAME
+					expected, _ := strings.join([]string {"--settings", RESTART_PREF_VALUE, workflow, "instance released"}, "\n", context.temp_allocator)
+					testing.expect_value(check.test, string(bytes), expected)
+				}
+			} else {
+				testing.expect(check.test, error == .Not_Found, "do not launch a replacement before the final writes succeed")
+			}
+			report: [CRASH_SETTINGS_BYTES]u8
+			report_size := check.source.text(check.source.user, report)
+			if preferences_failed {
+				testing.expect_value(check.test, string(report[:report_size]), check.last_report)
+			} else {
+				written, read_error := os.read_entire_file(check.app.prefs_path, context.temp_allocator)
+				if testing.expect_value(check.test, read_error, os.Error.None) {
+					testing.expect_value(check.test, string(report[:report_size]), string(written))
+				}
+				prefs := config.prefs_make()
+				defer config.prefs_destroy(&prefs)
+				prefs_register(&prefs, context.temp_allocator)
+				config.load_file(&prefs, check.app.prefs_path, .User)
+				testing.expect_value(check.test, config.string_of(&prefs, RESTART_PREF_NAME), RESTART_PREF_VALUE)
+			}
+			if test_case.workflows != .Unchanged && !workflow_failed {
+				saved, problem := workflows_load_from(check.app.workflows_path)
+				defer workflows_free(&saved)
+				defer memory.free(problem, context.allocator)
+				if testing.expect(check.test, problem == "" && saved.set.list.count > 0) {
+					testing.expect_value(check.test, saved.set.list.data[0].name, RESTART_WORKFLOW_NAME)
+				}
+			}
+		}, &check) do return
+}
+
+@(test)
+resident_restart_refuses_missing_preferences_path :: proc(t: ^testing.T) {
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			test := (^testing.T)(data)
+			app: App
+			app.prefs = config.prefs_make()
+			defer config.prefs_destroy(&app.prefs)
+			prefs_register(&app.prefs, context.temp_allocator)
+			empty         := memory.arena_make({})
+			app.prefs_path = prefs_file(memory.fixed_arena_allocator(&empty))
+			if !testing.expect_value(test, app.prefs_path, "") do return
+			app_preferences_prepare(&app)
+			if !testing.expect(test, !app.prefs_writer.open) do return
+			testing.expect(test, config.user_writer_stop(&app.prefs_writer, &app.prefs))
+			testing.expect_value(test, config.set_string(&app.prefs, RESTART_PREF_NAME, RESTART_PREF_VALUE), config.Set_Error.None)
+
+			marker     := path_join(testkit.temp_folder(test, "cliche-missing-preferences"), "relaunched")
+			heap       := os.heap_allocator()
+			executable := strings.clone(marker, heap) or { testing.fail_now(test, "allocate the restart path"); return }
+			program := host.Program_Start {
+				restart = true, allocator = heap, .executable,
+				launch = proc(path: string, _: []string) -> bool { return os.write_entire_file(path, {}) == .None },
+			}
+			testing.expect(test, !shutdown_preferences_save(&app, &program))
+			host.program_end(&program)
+			testing.expect(test, !os.exists(marker), "do not relaunch with unsaved preferences")
+		}, t) do return
+}
+
+@(test)
+crash_preferences_outlive_the_resident :: proc(t: ^testing.T) {
+	Fixture :: struct { test: ^testing.T, settings: Process_Crash_Settings }
+	fixture := Fixture {test = t}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture := (^Fixture)(data)
+			app     := memory.new(App, os.heap_allocator()) or { testing.fail_now(fixture.test, "allocate the resident"); return }
+			defer memory.free(app, os.heap_allocator())
+			app.prefs = config.prefs_make()
+			defer config.prefs_destroy(&app.prefs)
+			prefs_register(&app.prefs, context.temp_allocator)
+			app.crash_settings = crash_settings_claim(&fixture.settings)
+			testing.expect(fixture.test, app.crash_settings != nil)
+			testing.expect(fixture.test, crash_settings_claim(&fixture.settings) == nil)
+			testing.expect_value(fixture.test, config.set_string(&app.prefs, RESTART_PREF_NAME, RESTART_PREF_VALUE), config.Set_Error.None)
+			app_crash_settings_prepare(app)
+
+			testing.expect_value(fixture.test, config.set_string(&app.prefs, RESTART_PREF_NAME, "history"), config.Set_Error.None)
+			empty := memory.arena_make({})
+			push_context (temp_allocator = memory.fixed_arena_allocator(&empty)) { app_crash_settings_prepare(app) }
+		}, &fixture) do return
+
+	source := crash.text_source(&fixture.settings.snapshot)
+	output: [CRASH_SETTINGS_BYTES]byte
+	report := string(output[:source.text(source.user, output)])
+	testing.expect(t, strings.contains(report, "\t" + RESTART_PREF_VALUE + "\n"))
+	testing.expect(t, !strings.contains(report, "\thistory\n"))
+}
+
+@(private = "file")
+restart_fixture_instance :: proc(folder: string) -> instance.Instance_Options {
+	// One attempt detects an instance that is still held at the launch call.
+	return {name = instance.key("cliche.test", folder), wait_ms = -1}
+}
+
+@(private = "file")
+restart_fixture_launch :: proc(executable: string, args: []string) -> bool {
+	folder := filepath.parent(executable)
+	#if target.OS == .Darwin { folder = filepath.parent(filepath.parent(filepath.parent(folder))) }
+	prefs := config.prefs_make()
+	defer config.prefs_destroy(&prefs)
+	prefs_register(&prefs, context.temp_allocator)
+	config.load_file(&prefs, path_join(folder, "prefs"), .User)
+	workflow_name := ""
+	workflow_path := path_join(folder, "workflows.json")
+	if os.exists(workflow_path) {
+		saved, problem := workflows_load_from(workflow_path)
+		defer workflows_free(&saved)
+		defer memory.free(problem, context.allocator)
+		if problem == "" && saved.set.list.count > 0 {
+			workflow_name = strings.clone(saved.set.list.data[0].name, context.temp_allocator) or_else ""
+		}
+	}
+	outcome, owner := instance.acquire(restart_fixture_instance(folder), nil)
+	released       := ""
+	if outcome == .First {
+		instance.owner_stop(&owner)
+		released = "instance released"
+	}
+	argument, _ := strings.join(args, "\n", context.temp_allocator)
+	report, _   := strings.join([]string {argument, config.string_of(&prefs, RESTART_PREF_NAME), workflow_name, released}, "\n", context.temp_allocator)
+	return os.write_entire_file(executable, transmute([]u8) report) == .None
+}
+
+@(private = "file")
+restart_workflow_fixture :: proc(t: ^testing.T, app: ^App, folder: string, variant: Restart_Workflows) -> bool {
+	if variant == .Unchanged do return true
+	app.workflows_path   = path_join(folder, "workflows.json", os.heap_allocator())
+	app.workflows        = workflows_default()
+	app.workflows_loaded = true
+	app.announcer.mode   = .Window
+	// A directory at the destination refuses atomic replacement regardless of privileges.
+	recovered := variant in Restart_Workflow_Cases {.Pending_Recovered, .Reported_Recovered, .Unread_Retry}
+	reported  := variant in Restart_Workflow_Cases {.Reported_Error, .Reported_Recovered}
+	if recovered || variant in (Restart_Workflow_Cases { .Final_Error, .Pending_Error, .Reported_Error }) {
+		if !testing.expect_value(t, os.make_directory_all(app.workflows_path), os.Error.None) do return false
+	}
+	if variant != .Refused && !testing.expect(t, worker_start(&app.worker, nil, nil)) do return false
+	entry      := &app.workflows.set.list.data[0]
+	first_name := variant == .Unread_Retry ?RESTART_FAILED_WORKFLOW_NAME: RESTART_WORKFLOW_NAME
+	if !testing.expect(t, workflow_rename(app, entry, first_name)) do return false
+	if variant == .Final || variant == .Final_Error do return true
+	workflows_after_frame(app)
+	if variant == .Refused do return testing.expect(t, app.desk.write_refused && app.workflows_save_due)
+	if !testing.expect(t, app.desk.writes_pending != 0 && !app.workflows_save_due) do return false
+	if reported || recovered {
+		bound :: 5 * time.Second // Fail if the isolated worker cannot post its first write result.
+		if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, bound)) do return false
+		if !testing.expect(t, app.worker.workflow_write_failed, "the first write failed") do return false
+		if reported {
+			app_results(app)
+			if !testing.expect(t, app.desk.write_failed && app.workflows_save_due) do return false
+		}
+		if recovered && !testing.expect_value(t, os.remove(app.workflows_path), os.Error.None) do return false
+		if variant == .Unread_Retry {
+			if !testing.expect(t, workflow_rename(app, entry, RESTART_WORKFLOW_NAME)) do return false
+			workflows_after_frame(app)
+			if !testing.expect_value(t, app.desk.writes_pending, 2) do return false
+			if !testing.expect(t, tasks.wait_rest(&app.worker.work.pool, bound)) do return false
+			return testing.expect(t, !app.workflows_save_due && !app.worker.workflow_write_failed,
+				"the later write succeeds with both replies still unread")
+		}
+	}
+	return true
+}
 
 // An installer's `cliche --quit` reaches the instance's handler as instance.MESSAGE_QUIT: the interface's next turn ends
 // the loop as the Quit action does. A ping (`--status`) only proves that cliche answers: it changes nothing.
@@ -60,28 +429,40 @@ the_messages_of_an_installer :: proc(t: ^testing.T) {
 		ended := false
 		defer {
 			if !ended {
-				app_posts_close(app)
-				prefs_page.install_end_begin(&app.install)
-				app_windows_close(app)
-				app_finish(app, &program)
+				app_shutdown(app, &program)
 			}
 			app_free(app)
 		}
 		if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return
 		if !testing.expect(t, history_window_open(app, headless = true)) do return
 		if !testing.expect(t, app.install.watch != 0 && app.install.mark_renderer != nil && app.install.running != "") do return
+		updates_start(app, "")
+		updater := app.updates.updater
+		if !testing.expect(t, updater != nil) do return
+		update.retain(updater)
+		defer update.release(updater)
 		base.interface_thread_mark()
 		before := base.blocking_count_here()
 
-		app_posts_close(app)
-		testing.expect(t, !ui.post(&app.history_window.host.state, proc(_: rawptr, _: u64) {}))
-		prefs_page.install_end_begin(&app.install)
-		testing.expect(t, app.install.watch == 0 && app.install.mark_renderer == nil)
-		testing.expect(t, app.install.running != "", "only the worker releases the installation data")
-		app_windows_close(app)
-		app_finish(app, &program)
+		Probe :: struct { app: ^App, dropped: bool }
+		probe := Probe {.app}
+		state := &app.history_window.host.state
+		state.posts.on_drop = proc(data: rawptr, _: u64) {
+			probe := (^Probe)(data)
+			app   := probe.app
+			host  := &app.history_window.host
+			probe.dropped = !base.on_interface_thread() && app.install.watch == 0 &&
+			app.install.mark_renderer == nil && app.install.running != "" &&
+			app.shared.hosts == host && host.close_phase == .Withdrawn && host.win != nil &&
+			!ui.post(&host.state, proc(_: rawptr, _: u64) { assert(false) }, nil)
+		}
+		deliver :: proc(_: rawptr, _: u64) { assert(false, "shutdown must discard the reply") }
+		if !testing.expect(t, ui.post(state, deliver, &probe)) do return
+		app_shutdown(app, &program)
 		ended = true
+		testing.expect(t, probe.dropped, "the worker drops replies before releasing their window and Setup data")
 		testing.expect(t, app.install.running == "" && app.shared.hosts == nil)
+		testing.expect(t, updater.stop_flag.load(.Acquire) && app.updates.updater == nil)
 		testing.expect_value(t, base.blocking_count_here(), before)
 	}
 }

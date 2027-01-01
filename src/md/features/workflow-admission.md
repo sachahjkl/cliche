@@ -8,7 +8,13 @@ A workflow write keeps the in-memory edit dirty until the worker admits a snapsh
 the app retries after it takes worker results. A disk error stays visible and needs a new save request. Run
 previews and serialize the graph after the frame. At quit, close admission before taking the last snapshot.
 Use the reserved shutdown slot for a pending edit or save request, even if ordinary jobs occupy every slot.
-An error from an earlier attempt alone does not request another write at quit.
+An error from an earlier attempt alone does not request another write at a plain quit.
+
+A relaunch needs the latest edit on disk. Seal admission and drain the capture worker before deciding what
+still needs a write. The last workflow write supersedes earlier results, even if the interface did not read it.
+If the edit is still dirty or the last write failed, save the current graph once on the shutdown worker.
+If that save fails, finish quitting without launching the replacement.
+Check both saved files and instance release at the launch call. The replacement can read the files immediately.
 
 The serializer can return partial text after an allocation error. Discard that text before it reaches the
 writer. If serialization or atomic replacement fails at quit, report the failure and keep the previous file.

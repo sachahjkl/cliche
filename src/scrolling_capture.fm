@@ -504,15 +504,20 @@ app_scroll_act :: proc(app: ^App, act: Scroll_Act) {
 			if !stepped do return
 			act = next
 		case .Keep, .Drop:
-			app_scroll_escape_release(app)
-			intrinsics.atomic_store(&app.scroll.stop_sampling, true)
-			platform.wait_deadline_clear(app)
-			app.scroll.pending = {}
+			app_scroll_stop_sampling(app)
 			if worker_send(&app.worker, Job_Scroll_End { keep = act.kind == .Keep }) do return
 			if app.worker.started { app_scroll_defer(app, act, SCROLL_QUEUE_RETRY_MS) }
 			return
 		}
 	}
+}
+
+// Shutdown can release the stitch on the worker without waiting for a scroll reply.
+app_scroll_stop_sampling :: proc(app: ^App) {
+	app_scroll_escape_release(app)
+	intrinsics.atomic_store(&app.scroll.stop_sampling, true)
+	platform.wait_deadline_clear(app)
+	app.scroll.pending = {}
 }
 
 @(private = "file")

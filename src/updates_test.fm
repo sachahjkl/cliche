@@ -1,10 +1,74 @@
 #module cliche
 
 #import "base:target"
+#import "std:collections"
 #import "std:memory"
 #import "std:strings"
+#import "std:sync"
 #import "std:testing"
+#import "trame:config"
+#import "trame:font"
 #import "trame:host"
+#import "trame:platform"
+#import "trame:prefs_page"
+#import "trame:testkit"
+#import "trame:testkit/update_fixture"
+#import "trame:ui"
+#import "trame:update"
+
+@(test)
+updates_follow_preferences_in_a_frame_without_the_updater_lock :: proc(test: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(test, "cannot allocate Cliche"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	defer config.prefs_destroy(&app.prefs)
+	prefs_register(&app.prefs)
+	if !testing.expect_value(test, config.set_from_string(&app.prefs, prefs_page.UPDATE_AUTO_PREF, "false", .User), config.Set_Error.None) do return
+	#if target.OS != .Darwin { prefs_page.install_init(&app.install, &app.prefs, setup_options()) }
+	defer {
+		#if target.OS != .Darwin { prefs_page.install_end_begin(&app.install) }
+	}
+	app.install.known, app.install.running_it = true, true
+	pool := ui.chores()
+	if !testing.expect(test, pool != nil) do return
+	defer testing.expect(test, ui.chores_stop())
+	defer _ = testkit.run_worker(test, proc(data: rawptr) { updates_stop((^App)(data)) }, app)
+	fonts: font.State
+	font.init(&fonts)
+	defer font.destroy(&fonts)
+	state: ui.State
+	ui.init(&state, &fonts, nil)
+	defer ui.destroy(&state)
+	// The test runs a UI frame without drawing any controls.
+	FRAME_SIZE :: [2]f32 {200, 200}
+	params := ui.Build_Params {window_size = FRAME_SIZE}
+	@(nonblocking) follow :: proc(updates: ^prefs_page.Updates) {
+		_, _ = prefs_page.updates_follow(updates)
+	}
+	updater: ^update.Updater
+	{
+		// Hold startup until the frame has returned the policy to Off.
+		sync.mutex_lock(&pool.lock)
+		defer sync.mutex_unlock(&pool.lock)
+		updates_start(app, "")
+		updater = app.updates.updater
+		if !update_fixture.expect_start_queued(test, pool, updater) do return
+
+		// A frame must publish the new choice while the updater owns its mutex.
+		sync.mutex_lock(&updater.mutex)
+		defer sync.mutex_unlock(&updater.mutex)
+
+		for mode in ([]update.Auto_Mode { .Install, .Off }) {
+			choice := mode == .Install ?"true": "false"
+			testing.expect_value(test, config.set_from_string(&app.prefs, prefs_page.UPDATE_AUTO_PREF, choice, .User), config.Set_Error.None)
+			generation := updater.wake.load(.Acquire)
+			ui.build_frame(&state, params, &app.updates.toolkit, follow)
+			testing.expect_value(test, app.updates.mode, mode)
+			testing.expect(test, updater.wake.load(.Acquire) != generation, "the frame published the new policy")
+		}
+	}
+	update_fixture.expect_started(test, pool, updater)
+}
 
 @(test)
 updates_restart_uses_the_startup_executable :: proc(test: ^testing.T) {
@@ -46,5 +110,62 @@ updates_restart_uses_the_startup_executable :: proc(test: ^testing.T) {
 	testing.expect_value(test, program.executable, executable)
 	if testing.expect_value(test, len(program.restart_args), 1) {
 		testing.expect_value(test, program.restart_args[0], "--settings")
+	}
+}
+
+@(test)
+updates_restart_after_hiding_history_without_new_status :: proc(t: ^testing.T) {
+	app := memory.new(App) or { testing.fail_now(t, "cannot allocate Cliche"); return }
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	prefs_register(&app.prefs)
+	app.settings = prefs_read(&app.prefs)
+	app.flow     = Flow_Idle {}
+	app.record   = Record_Idle {}
+	app_keymap_start(app)
+	licence_init(app, memory = true)
+	views_start(app, "")
+	program: host.Program_Start
+	defer {
+		app.updates.restart = false
+		app_shutdown(app, &program)
+		app_free(app)
+	}
+	if !testkit.run_worker(t, proc(_: rawptr) { _ = ui.chores() }, nil) do return
+	if !testing.expect(t, history_window_open(app, headless = true)) do return
+	history        := &app.history_window
+	history.visible = true
+	updates_follow_status(app, true, {phase = .Installed, version = "2.0.0", serial = 1})
+	testing.expect(t, !app.quit && !app.updates.restart, "leave the open History alone")
+
+	ui.use(&history.host.state)
+	history.host.close_asked(&history.host)
+	history_after_frame(app)
+	testing.expect(t, !history.visible && !app.quit, "hiding History is local")
+	pin := Pin {visible = true}
+	if !testing.expect_value(t, collections.append(&app.pins, &pin), memory.Allocator_Error.None) do return
+	defer collections.clear(&app.pins)
+	updates_follow(app)
+	testing.expect(t, !app.quit && !app.updates.restart, "leave a visible pin alone")
+
+	pin_window := platform.open_window_offscreen("Minimized pin", {1, 1})
+	if !testing.expect(t, pin_window != nil) do return
+	defer platform.destroy_window(pin_window)
+	platform.minimize(pin_window)
+	pin.host.win = pin_window
+	updates_follow(app)
+	testing.expect(t, platform.is_minimized(pin_window) && pin.visible && !app.quit && !app.updates.restart,
+		"native minimization keeps the pin open")
+	pin.visible = false
+	updates_follow(app)
+	testing.expect(t, !app.quit && !app.updates.restart, "an open pin can retain content without being visible")
+
+	pin.visible, pin.closed = false, true
+	pins_frame(app)
+	updates_follow(app)
+	#if target.OS == .Darwin {
+		testing.expect(t, !app.quit && !app.updates.restart, "the owner chooses when to restart the bundle")
+	} else {
+		testing.expect(t, app.quit && app.updates.restart && !app.updates.settings, "restart when idle without another update status")
 	}
 }

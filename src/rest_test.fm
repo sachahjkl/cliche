@@ -68,7 +68,7 @@ gpu_rest_recreates_editor_and_overlay_textures :: proc(t: ^testing.T) {
 
 	ed := editor_open(app, headless = true)
 	if !testing.expect(t, ed != nil, "headless editor opens") do return
-	defer editor_dispose(ed)
+	defer editor_dispose_now(ed)
 
 	// 1. Open a picture, paste an image and attach a blurred copy; draw and snapshot before rest.
 	shot1 := Shot {rgba = make_test_rgba(96, 64, 180, 40, 30), size = {96, 64}, source = .Region, scale = 1}

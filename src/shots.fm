@@ -91,10 +91,10 @@ shots_record :: proc(app: ^App, folder: string) -> bool {
 	app.record        = Record_Ready {.Mp4}
 	if !record_overlay_show(app, headless = true) do return false
 	ro := &app.record_overlay
-	defer { app_host_close(app, &ro.host) }
-	failed    := !shots_write(app, &ro.host, folder, "record-ready")
+	defer { app_host_close_required(app, ro.host); memory.free(ro.host, context.allocator); ro.host = nil }
+	failed    := !shots_write(app, ro.host, folder, "record-ready")
 	app.record = Record_Recording {.Mp4, 83_000}
-	failed    |= !shots_write(app, &ro.host, folder, "record-running")
+	failed    |= !shots_write(app, ro.host, folder, "record-running")
 	return !failed
 }
 
@@ -102,8 +102,7 @@ shots_record :: proc(app: ^App, folder: string) -> bool {
 shots_settings :: proc(app: ^App, folder: string) -> bool {
 	if !history_window_open(app, headless = true) do return false
 	hw := &app.history_window
-	// (install_end: the vendor's mark is a texture of the window's renderer, freed before it goes, as in app_run)
-	defer { prefs_page.install_end(&app.install); history_window_free(app); app_host_close(app, &hw.host) }
+	defer shots_history_close(app)
 	settings_enter(app)
 	// Offscreen shots have no worker to populate the uploader list.
 	host, problem := uploader_parse(transmute([]u8) string(BUILTIN_UPLOADER), "")
@@ -139,7 +138,7 @@ shots_settings :: proc(app: ^App, folder: string) -> bool {
 shots_editor :: proc(app: ^App, folder: string) -> bool {
 	ed := editor_open(app, headless = true)
 	if ed == nil do return false
-	defer editor_dispose(ed)
+	defer editor_dispose_now(ed)
 	img, ok := pic.webp_decode(SHOTS_EDITOR_PICTURE)
 	if !ok { _ = os.write_standard_error("shots: assets/shots/autumn.webp does not decode\n"); return false }
 	// (the editor takes the pixels, as it takes a capture's)
@@ -182,7 +181,7 @@ shots_editor :: proc(app: ^App, folder: string) -> bool {
 shots_history :: proc(app: ^App, folder: string) -> bool {
 	if !history_window_open(app, headless = true) do return false
 	hw := &app.history_window
-	defer { prefs_page.install_end(&app.install); history_window_free(app); app_host_close(app, &hw.host) }
+	defer shots_history_close(app)
 	now := i64(time.instant_to_unix_nanoseconds(time.instant_now()) / 1_000_000)
 	Made :: struct { kind: History_Kind, name, url, text: string, size: [2]int, bytes, length_ms: i64 }
 	made := [8]Made {
@@ -219,7 +218,7 @@ shots_workflows :: proc(app: ^App, folder: string) -> bool {
 	if !history_window_open(app, headless = true) do return false
 	hw := &app.history_window
 	app.workflows = workflows_default()
-	defer { prefs_page.install_end(&app.install); history_window_free(app); app_host_close(app, &hw.host); workflows_free(&app.workflows) }
+	defer { shots_history_close(app); workflows_free(&app.workflows) }
 	workflow_mode_enter(app)
 	m  := &hw.workflow_mode
 	wf := workflows_find(&app.workflows, m.shown)
@@ -241,7 +240,7 @@ shots_motion :: proc(app: ^App, folder: string) -> bool {
 	if !history_window_open(app, headless = true) do return false
 	hw := &app.history_window
 	app.workflows = workflows_default()
-	defer { prefs_page.install_end(&app.install); history_window_free(app); app_host_close(app, &hw.host); workflows_free(&app.workflows) }
+	defer { shots_history_close(app); workflows_free(&app.workflows) }
 	workflow_mode_enter(app)
 
 	for _ in 0..<10 { hw.host.settle = 1; host.host_frame(&hw.host); thread.sleep(16 * time.Millisecond) }
@@ -262,6 +261,15 @@ shots_motion :: proc(app: ^App, folder: string) -> bool {
 	hw.workflow_mode.renaming = 0
 	workflow_show(app, app.workflows.set.list.data[1].id)
 	return frames(app, folder, "switch", 16)
+}
+
+@(private = "file")
+shots_history_close :: proc(app: ^App) {
+	app_host_close_required(app, &app.history_window.host, proc(app: ^App, _: ^host.Host) {
+			// The vendor mark still belongs to the window's renderer.
+			prefs_page.install_end(&app.install)
+			history_window_free(app)
+		})
 }
 
 // A few frames of `h`, then the next one captured and written as <folder>/<name>.png.

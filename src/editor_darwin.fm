@@ -9,31 +9,27 @@ lucide :: #import "trame:lucide"
 #import "trame:platform"
 #import "trame:ui"
 
-// Move the detached writes to the chores. If their queue is full, keep the batch for the next removal or app exit.
-editor_storage_flush_darwin :: proc(app: ^App) {
-	pending := &app.resident.storage_close
-	heap    := os.heap_allocator()
-	batch   := memory.new(ui.Storage_Close, heap) or { return }
-	batch^, pending^ = pending^, {}
-	finish :: proc(data: rawptr) {
-		batch := (^ui.Storage_Close)(data)
-		ui.storage_close_finish(batch)
-		memory.free(batch, os.heap_allocator())
-	}
-	if !ui.chore_submit(finish, batch) {
-		pending^ = batch^
-		memory.free(batch, heap)
-	}
-}
-
 EDITOR_OPEN_ID_DARWIN :: "open_image"
 EDITOR_OPEN_DARWIN := ui.Command {
 	id = EDITOR_OPEN_ID_DARWIN, label = i18n.later("Open…"), keys = {{.O, {.Ctrl}}}, icon = lucide.FOLDER_OPEN,
 }
 
 editor_closing_darwin :: proc(ed: ^Editor) -> bool {
-	return ed.close_due || ed.drop_due || ed.close_after_export || ed.print_cancel_due ||
+	return ed.quit_approved || ed.close_due || ed.drop_due || ed.close_after_export || ed.print_cancel_due ||
 	ed.app != nil && ui.view_is_open(&ed.app.views, EDITOR_DROP_VIEW, ed.name)
+}
+
+editor_save_export_darwin :: proc(ed: ^Editor) -> bool {
+	if !ed.visible || ed.host.win == nil || platform.is_closed(ed.host.win) do return false
+	purpose: Edit_Export_Purpose
+	if ed.export_wait {
+		purpose = ed.export_wait_for
+	} else if ed.exporting {
+		purpose = ed.export_join != nil ?ed.export_join.purpose: ed.export.purpose
+	} else {
+		return false
+	}
+	return purpose == .Save || purpose == .Save_As
 }
 
 editor_open_enabled_darwin :: proc(ed: ^Editor) -> bool {

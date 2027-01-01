@@ -2,6 +2,7 @@
 
 #import "base:intrinsics"
 #import "std:collections"
+#import "std:log"
 #import "std:memory"
 #import "std:os"
 #import "trame:i18n"
@@ -66,6 +67,16 @@ save_end :: proc(s: ^Saves, attempt: tasks.Attempt, result: Saved) -> bool {
 	collections.remove(&s.pending, attempt.id)
 	memory.free(ctrl, os.heap_allocator())
 	return accepted && phase != .Cancelled
+}
+
+// Both pools have stopped. Complete the attempt without posting to a closing window.
+save_shutdown_reply :: proc(s: ^Saves, result: Result_Saved) {
+	if !save_end(s, result.attempt, result.saved) do return
+	switch {
+	case result.problem != "": log.errorf("Image save failed during shutdown: {}", result.problem)
+	case result.error != .None: log.errorf("Image save failed during shutdown: {}", FLOW_ERROR_TEXT[result.error])
+	case: log.infof("Image saved during shutdown: {}", result.path)
+	}
 }
 
 saves_destroy :: proc(s: ^Saves) {

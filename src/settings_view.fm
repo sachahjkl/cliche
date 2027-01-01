@@ -123,16 +123,19 @@ settings_enter :: proc(app: ^App) {
 	settings_refresh_uploaders(app)
 }
 
-// Back to the history.
+// End the page's edit before the window changes mode or hides.
 settings_leave :: proc(app: ^App) {
-	app.history_window.settings_mode.open = false
+	m := &app.history_window.settings_mode
+	if !m.open do return
+	prefs_page.leave(&m.page)
+	m.open = false
 }
 
 // The keys of the settings' mode (no dialog open): Escape goes back when no preference has the keyboard; the window's
 // own commands (the palette, the sheet, close, quit) are the history's.
 settings_keys :: proc(app: ^App) {
 	m := &app.history_window.settings_mode
-	if prefs_page.escape_leaves(&m.page) { settings_leave(app) }
+	if prefs_page.escape_leaves(&m.page) { m.open = false }
 }
 
 // The settings' mode of the main window: the back bar, then the page.
@@ -144,7 +147,7 @@ settings_build :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.children_sum(), axis = .X, cross = .Center, bg = ui.color("bar background"), flags = {.Draw_Background}})
 	if ui.row(id = "###settings_bar") {
 		ui.next({width = ui.fill()})
-		if prefs_page.back_bar(&m.page, o, i18n.tr("Settings"), i18n.tr("Back to the history (Escape)"), em) { settings_leave(app) }
+		if prefs_page.back_bar(&m.page, o, i18n.tr("Settings"), i18n.tr("Back to the history (Escape)"), em) { m.open = false }
 		history_palette_button(app, em)
 	}
 	ui.next({width = ui.fill(), height = ui.px(1), bg = ui.color("border"), flags = {.Draw_Background}})

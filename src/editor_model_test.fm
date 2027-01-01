@@ -1028,7 +1028,7 @@ drop_offer_terminal_events_keep_the_next_enter :: proc(t: ^testing.T) {
 	app.settings = prefs_read(&app.prefs)
 	ed := editor_open(app, headless = true)
 	if !testing.expect(t, ed != nil, "open an offscreen editor") do return
-	defer editor_dispose(ed)
+	defer editor_dispose_now(ed)
 	win := ed.host.win
 	if !testing.expect(t, platform.is_offscreen(win) && platform.drop_target_enabled(win),
 		"editor startup enables the offscreen drop target") do return

@@ -5,9 +5,11 @@ the other platforms. AppKit supplies window chrome, the menu bar, Finder deliver
 
 An ordinary launch opens History. Closing the window hides it without ending the instance. Dock reopen restores a
 visible or minimized window first. If AppKit has no such window, it asks the desk to show History. Quit goes through
-the resident loop. Each editor can cancel the request. An accepted quit waits for image saves to reply and gives
-an active recording time to finish. The instance stops taking commands before final writes and keeps its name until
-cleanup finishes.
+the resident loop. Each editor can cancel the request. Keep the watchdog inactive while an editor asks a question.
+Ask about edits independently of any save. If a later editor cancels Quit, clear the approvals and keep the editors open.
+After the last editor answers, finish any save readback that still needs a frame in the normal loop.
+Admitting shutdown suspends frames. The shutdown worker drains saves already in its queue under the same deadline
+as the recorder and native teardown. Keep the instance name until cleanup finishes.
 
 Launch requests and Finder events use different transports. The instance server borrows a message only during delivery.
 Validate it and copy its arguments before accepting it. Refuse malformed requests, failed copies and a full inbox.
@@ -27,7 +29,8 @@ Release a host's registration when it hides so it cannot retain an assigned batc
 The anchor, History and resident editors put delivered batches in one FIFO. The desk opens one image per event turn
 and preserves each path's spelling, including combining characters. An explicit `--open` does not open History first.
 A request to quit pauses document opens. If an editor cancels Quit, restore anchor admission and wake the FIFO.
-On actual shutdown, retire the host registrations and the anchor before pumping native completions.
+On actual shutdown, withdraw the hosts and revoke the anchor's Finder registration before pumping native completions.
+Keep the anchor itself alive through the final writes.
 
 The process resolves paths, preferences, workflows and saved view state on a startup worker before creating AppKit
 windows. Secondary launches use the instance server without reading preferences from disk. History loads on the
@@ -59,20 +62,17 @@ Only a confirmed quit closes the post queues and invalidates native panel owners
 views. Detach file panel callbacks before cancelling native panels. The print worker owns its detached job until the
 native call returns. It has no reference to a closed editor.
 
-Stop an accepted recording without changing it to a discard. Join its recorder before closing admission on the
-capture worker. The interface still delivers the terminal result, including a partial recording's notice and History
-entry. Then join the capture worker and the window chores before discarding replies. Keep each host state alive until
-its last drop callback returns. Destroy native resources and remove preference watches on the interface thread.
+Stop an accepted recording without changing it to a discard. If Quit is confirmed in the same turn as a recorder
+reply, leave the reply for shutdown. Join the recorder before closing capture admission. The interface takes its
+terminal result once and reserves its History entry without using the ordinary result slots.
+Signal scrolling workers to stop under the watchdog. Their cleanup releases the stitch without an interface reply.
+Then join the capture worker and window chores. Keep each host state alive until its last drop callback returns.
+Destroy native resources and remove preference watches on the interface thread.
 
 The shutdown test reads History after the fixture worker and the resident have both stopped.
 The fixture and the resident each own a copy of the path. Neither can borrow a worker's temporary storage.
 The reader also returns owned bytes. The test checks the entry after the read worker exits, then frees those bytes.
 
-AppKit handles native completions while each final worker runs. Each worker has time to finalize media or flush
-local storage, with a deadline so a stalled native completion or disk cannot retain the profile indefinitely.
-Keep the profile lock through the last write. If a worker cannot start, exit with an error and keep its dependencies
-alive. If an admitted worker exceeds its deadline, Trame exits the process with status 124.
-
-The bundle has no Setup session. On platforms with Setup, detach it from the interface after closing the post queues
-and before destroying views. Finish its work on a worker using the same session. Release the profile before launching
-an installed copy.
+The [shared shutdown](worker-results.md#resident-shutdown) keeps AppKit available during native completions.
+The bundle has no Setup session.
+If the resident anchor fails to open, the startup cleanup uses the same final preference check before ending the program.
